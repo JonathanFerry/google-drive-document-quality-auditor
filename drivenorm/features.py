@@ -10,6 +10,9 @@ color     Like a habit, but only "from Google's picker" or "custom" is learned:
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Mapping
+
 from drivenorm.colors import GOOGLE_PALETTE
 
 HABIT = {
@@ -52,6 +55,15 @@ COLOR = {
 FOLDER = {"name style": "The shape of names in one folder, such as 'Category: Title'"}
 
 FEATURES = HABIT | PRESENCE | COLOR | FOLDER
+# Checks that are not counted in a file but can be exempted like the rest.
+STRUCTURE = {
+    "file format": "Word, Excel or PowerPoint in a Drive of Google files",
+    "location": "A file away from the folder of its kind",
+    "duplicate name": "Two files with the same name in the same folder",
+}
+CHECKS = FEATURES | STRUCTURE
+# These are read from the name, so a file that was read in part still shows them.
+NAME_PRESENCE = frozenset({"name extension", "name marker", "name spacing"})
 
 PICKER, CUSTOM = "a color from Google's picker", "a custom color"
 CONDITIONAL_DEFAULTS = frozenset({"#b7e1cd", "#f4c7c3", "#fce8b2"})
@@ -62,3 +74,15 @@ def learned_value(feature: str, value: str) -> str:
     if feature in COLOR:
         return PICKER if value in GOOGLE_PALETTE | CONDITIONAL_DEFAULTS else CUSTOM
     return value
+
+
+def tracks(feature: str, values: Mapping[str, int]) -> dict[str, Counter[str]]:
+    """What is compared with what. Each bullet level has a habit of its own: "level 2: ○"
+    is no deviation from "level 1: ●". Every other feature is one track."""
+    if feature != "bullet":
+        return {feature: Counter(values)}
+    found: dict[str, Counter[str]] = {}
+    for value, n in sorted(values.items()):
+        level = value.partition(":")[0]
+        found.setdefault(f"bullet, {level}", Counter())[value] += n
+    return found

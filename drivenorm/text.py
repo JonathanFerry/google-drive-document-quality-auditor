@@ -23,11 +23,13 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
         ("en dash", re.compile("\u2013")),
         ("minus sign", re.compile("\u2212")),
         ("non-breaking hyphen", re.compile("\u2011")),
-        ("hyphen", re.compile("-(?!>)")),
+        # Only a hyphen that does a dash's work: between spaces, or in a range such as
+        # 3-5. "well-known", 2026-01-31, phone numbers and -5 say nothing about dashes.
+        ("hyphen", re.compile(r"(?<=\S )-(?= )|(?<![\w.:/-])\d+(?:[.:]\d+)?-\d+(?![\w/-])")),
     ],
     "quotes": [
         ("curly", re.compile("[\u2018\u2019\u201c\u201d]")),
-        ("straight", re.compile("[\"']")),
+        ("straight", re.compile("(?<!\\d)[\"']")),  # 6' and 5" are feet and inches
     ],
     "hidden character": [(label, re.compile(char)) for char, label in HIDDEN.items()],
     "arrow": [

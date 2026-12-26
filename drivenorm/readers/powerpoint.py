@@ -6,14 +6,15 @@ from collections.abc import Iterable, Iterator
 from typing import IO, Any
 
 import pptx
-from lxml import etree
 from pptx.oxml.ns import qn
 
 from drivenorm.facts import FileFacts
+from drivenorm.readers import theme_fonts
 from drivenorm.text import scan_text
 
 # PowerPoint stores many bullets as letters in the Wingdings font.
 WINGDINGS = {"§": "▪", "Ø": "➢", "ü": "✓", "q": "❑", "v": "❖", "l": "●", "n": "■"}
+SMART_ART = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
 TITLES = {"title", "ctrTitle"}
 
 
@@ -41,6 +42,10 @@ class _Deck:
                     for cell in shape.table.iter_cells():
                         if not cell.is_spanned:
                             self._text(cell.text_frame, [self.defaults], fonts, f"{where}, table")
+                elif shape._element.find(f".//{SMART_ART}relIds") is not None:
+                    self.facts.notes.append(
+                        f"Slide {number}: the text of a SmartArt drawing was not read"
+                    )
             notes = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
             for paragraph in notes.paragraphs if notes is not None else []:
                 scan_text(self.facts, paragraph.text, f"{where}, speaker notes")
@@ -131,14 +136,10 @@ class _Deck:
         """What "+mj-lt" (headings) and "+mn-lt" (body) stand for in this theme."""
         key = str(master.part.partname)
         if key not in self.themes:
-            fonts = {"+mj-lt": "Calibri", "+mn-lt": "Calibri"}
-            for rel in master.part.rels.values():
-                if rel.reltype.endswith("/theme"):
-                    parser = etree.XMLParser(resolve_entities=False, no_network=True)
-                    root = etree.fromstring(rel.target_part.blob, parser)
-                    for code, part in (("+mj-lt", "majorFont"), ("+mn-lt", "minorFont")):
-                        latin = root.find(f".//{qn(f'a:{part}')}/{qn('a:latin')}")
-                        if latin is not None and latin.get("typeface"):
-                            fonts[code] = latin.get("typeface")
+            found = theme_fonts(master.part)
+            fonts = {
+                "+mj-lt": found.get("major", "Calibri"),
+                "+mn-lt": found.get("minor", "Calibri"),
+            }
             self.themes[key] = fonts
         return self.themes[key]

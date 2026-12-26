@@ -55,6 +55,11 @@ class FileFacts:
         return head if colon else ""
 
     @property
+    def partial(self) -> bool:
+        """Something in the file was not read, so "it has none" cannot be said of it."""
+        return bool(self.notes)
+
+    @property
     def is_google(self) -> bool:
         return self.format.startswith("Google")
 

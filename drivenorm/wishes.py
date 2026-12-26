@@ -34,6 +34,13 @@ DASHES = {
 }
 
 
+# "Never use X" and "avoid X" mean "remove X". "Use Y, not X" means "replace X with Y".
+AVOID = re.compile(r"(?:(?:never|do not|don't) use|avoid|no|stop using)(?: using)? (.+)")
+INSTEAD = re.compile(r"(?:use|prefer) (.+?),? (?:(?:and )?not|instead of|rather than) (.+)")
+# A line with one of these says when to leave something alone, which no rule here can.
+LIMITS = re.compile(r"\b(never|not|don't|except|unless|only if)\b")
+
+
 @dataclass
 class Line:
     """One line of the list, tidied for matching."""
@@ -41,6 +48,7 @@ class Line:
     raw: str
     text: str
     kinds: tuple[str, ...]
+    limited: bool = False
 
     @property
     def about_names(self) -> bool:
@@ -68,12 +76,21 @@ class Understood:
 def tidy(raw: str) -> Line:
     text = re.sub(r"^\s*(?:[-*•●○]\s+|\d+[.)]\s+)?(?:\[[ xX]?\]\s*)?", "", raw).strip()
     text = text.replace("“", '"').replace("”", '"').replace("’", "'").replace("‘", "'").lower()
-    text = re.sub(r"\bw/\s*", "with ", text).replace("!=", "not")
+    text = re.sub(r"\bw/\s*", "with ", text)
+    # Google leaves a heading out of the outline when it is too long to be one.
+    text = re.sub(r"\bheadings not in (the )?outline\b", "long headings", text)
     sheet = re.search(r"\b(g?sheets?|spreadsheets?|excel|cells?)\b", text)
     doc = re.search(r"\b(g?docs?|documents?|word)\b(?! titles?| names?)", text)
     slides = re.search(r"\b(g?slides?|presentations?|powerpoint|decks?)\b", text)
+    avoid, instead = AVOID.fullmatch(text), INSTEAD.fullmatch(text)
+    if avoid:
+        text = f"remove {avoid[1]}"
+    elif instead:
+        text = f"replace {instead[2]} with {instead[1]}"
+    limited = bool(LIMITS.search(text))
+    text = text.replace("!=", "not")
     kinds = tuple(k for k, hit in (("doc", doc), ("sheet", sheet), ("slide", slides)) if hit)
-    return Line(raw.strip(), text, kinds or KINDS)
+    return Line(raw.strip(), text, kinds or KINDS, limited)
 
 
 def font_name(text: str) -> str:
@@ -284,6 +301,17 @@ def describe(rule: Rule) -> str:
     return f"{rule.feature}{where}: only {shown}"
 
 
+def matchers(line: Line) -> tuple[Callable[[Line], list[Rule] | None], ...]:
+    """Most lines name what is wrong. One that starts with "use" or "keep" names what is
+    right, so what would forbid the thing it names must not see it."""
+    first = line.text.split(maxsplit=1)[0]
+    if first in ("use", "prefer"):
+        return (_link, _quotes, _font, _bullets)
+    if first in ("keep", "allow", "leave"):
+        return (_quotes,) if first == "keep" else ()
+    return () if line.limited else MATCHERS
+
+
 def understand(text: str) -> Understood:
     result = Understood()
     for raw in text.splitlines():
@@ -297,7 +325,7 @@ def understand(text: str) -> Understood:
             continue
         # Sizes and spacing in slides are not checked, so do not say that they are.
         unread = line.kinds == ("slide",) and re.search(r"\b(size|spacing)\b", line.text)
-        rules = next((r for m in MATCHERS if (r := m(line))), None)
+        rules = next((r for m in matchers(line) if (r := m(line))), None)
         if rules:
             result.rules.rules += [r for r in rules if r not in result.rules.rules]
             result.lines.append((line.raw, "; ".join(describe(r) for r in rules)))

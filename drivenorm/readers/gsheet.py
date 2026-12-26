@@ -17,8 +17,8 @@ TAB_FIELDS = (
     "conditionalFormats)"
 )
 CELL_FIELDS = (
-    "sheets(properties.title,data(rowMetadata.pixelSize,rowData.values("
-    "formattedValue,note,effectiveValue.errorValue.type,dataValidation.condition.type,"
+    "sheets(properties.title,data(startRow,rowMetadata.pixelSize,rowData.values("
+    "formattedValue,note,effectiveValue(errorValue.type,numberValue),dataValidation.condition.type,"
     "effectiveFormat(backgroundColorStyle,"
     "textFormat(fontFamily,fontSize,foregroundColorStyle)))))"
 )
@@ -55,8 +55,9 @@ def _tab(
         for c, cell in enumerate(row.get("values", [])):
             _cell(scan, r, c, cell, default_font)
     rows, columns = grid.get("rowCount", 0), grid.get("columnCount", 0)
-    if rows > max_rows:
-        facts.notes.append(f"Tab '{title}': only the first {max_rows:,} of {rows:,} rows were read")
+    read = data.get("rowsRead", min(rows, max_rows))
+    if rows > read:
+        facts.notes.append(f"Tab '{title}': only the first {read:,} of {rows:,} rows were read")
         scan.finish()
     else:
         scan.finish(rows, columns)
@@ -79,5 +80,6 @@ def _cell(scan: CellScan, row: int, column: int, cell: Json, default_font: str) 
         fill=from_google(fmt.get("backgroundColorStyle")),
         note=cell.get("note", ""),
         error="errorValue" in cell.get("effectiveValue", {}),
+        number="numberValue" in cell.get("effectiveValue", {}),
         checkbox=condition == "BOOLEAN",
     )

@@ -10,6 +10,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
 
+from drivenorm.audit import run_audit
 from drivenorm.baseline import Baseline
 from drivenorm.compare import compare
 from drivenorm.facts import FileFacts
@@ -17,6 +18,7 @@ from drivenorm.readers import gdoc
 from drivenorm.readers.local import read_office
 from drivenorm.report import describe_baseline, summary, to_text
 from drivenorm.rules import Rules
+from drivenorm.store import status_of
 from drivenorm.text import scan_name
 from drivenorm.wishes import understand
 
@@ -116,8 +118,8 @@ def run_demo() -> None:
     print("\n\n2. A friend's Word file, compared with that baseline (no rules given)\n")
     print(to_text(compare(friend, learned)))
     print("\n\n3. The whole Drive, checked for what was missed\n")
-    findings = [f for facts in drive for f in compare(facts, learned, thin=False)]
-    print(to_text(findings) + "\n\n" + summary(findings, len(drive)))
+    audit = run_audit("made-up Drive", [status_of(f) for f in drive], learned, None, max_rows=5000)
+    print(to_text(audit.findings) + "\n\n" + summary(audit))
     print("\n\n4. Rules in the person's own words, which outrank the baseline\n")
     result = understand(RULES)
     for line, meaning in result.lines:

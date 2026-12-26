@@ -19,17 +19,19 @@ from pptx.dml.color import RGBColor
 
 import drivenorm
 from drivenorm import cli, demo, drive, report
+from drivenorm.audit import run_audit
 from drivenorm.baseline import Baseline
 from drivenorm.colors import from_google
 from drivenorm.compare import compare, duplicate_names, percent
 from drivenorm.facts import FileFacts
-from drivenorm.features import FEATURES
+from drivenorm.features import CHECKS
 from drivenorm.readers import gdoc, gsheet, gslides
 from drivenorm.readers.local import Unreadable, read_office, read_path
 from drivenorm.rules import Rule, Rules, RulesError, parse_rules, to_toml
-from drivenorm.store import Store
+from drivenorm.store import Store, status_of
 from drivenorm.text import scan_name, scan_text
 from drivenorm.wishes import understand
+from tests.support import FakeGoogle, Request, doc_json, http_error, sign_in, tidy_drive
 
 
 def named(name: str, fmt: str = "Google Doc") -> dict:
@@ -295,8 +297,11 @@ def test_a_powerpoint_file_is_compared_with_google_slides():
     new = FileFacts("p", "Talk.pptx", "slide", "PowerPoint", path="Talk.pptx", in_drive=False)
     new.add("quotes", "straight", 1)
     result = {f.feature: f for f in compare(new, Baseline(Rules(), decks))}
-    assert result["file format"].advice == "Convert it to a Google Slides file"
-    assert "12 Google Slides files mainly use curly" in result["quotes"].evidence
+    assert result["file format"].advice == "Consider converting it to a Google Slides file"
+    assert (
+        "12 of 12 comparable Google Slides files (100%) mainly use curly"
+        in result["quotes"].evidence
+    )
 
 
 def test_a_switched_off_api_is_named_and_not_skipped():
@@ -345,7 +350,7 @@ def test_a_file_is_never_its_own_evidence():
     baseline = Baseline(Rules(), files)
     before = report.describe_baseline(baseline)
     evidence = next(f for f in compare(files[-3], baseline) if f.feature == "dash").evidence
-    assert "other 39" in evidence and "0% use em dash" in evidence
+    assert "39 of 39 comparable" in evidence and "none use em dash" in evidence
     assert report.describe_baseline(baseline) == before
 
 
@@ -401,7 +406,7 @@ def test_percent_never_claims_all_or_none():
 
 def test_duplicate_names_need_the_same_folder():
     a, b, c = (demo.doc_facts("Plan", folder, ["x"]) for folder in ("A", "A", "B"))
-    assert len(duplicate_names([a, b, c])) == 2
+    assert len(duplicate_names([a, b, c], Rules())) == 2
 
 
 # --- rules ------------------------------------------------------------------
@@ -491,6 +496,16 @@ WISHES = [
     ("Make all links #1155cc", "link color: only #1155cc"),
     ("Remove GSheets rows/columns", "unused grid in Sheets: none"),
     ("Replace TRUE/FALSE in Sheets w/ checkbox", "yes/no text in Sheets: none"),
+    ("Never use Arial in Docs", "font in Docs: never Arial"),
+    ("Don't use Arial in Docs", "font in Docs: never Arial"),
+    ("Avoid Arial in Docs", "font in Docs: never Arial"),
+    ("Do not use em dashes", "dash: never em dash"),
+    ("Never use curly quotes", "quotes: never curly"),
+    ("Keep curly quotes", "quotes: never straight"),
+    ("Use Arial, not Georgia, in Docs", "font in Docs: only Arial"),
+    ("Use → not ->", "arrow: never typed ->"),
+    ("Use - instead of em dashes", "dash: never em dash"),
+    ("Use #1155cc for links", "link color: only #1155cc"),
 ]  # fmt: skip
 
 
@@ -500,6 +515,18 @@ def test_plain_words_become_rules(line, meaning):
     assert not result.unknown
     assert result.lines[0][1] == meaning
     assert parse_rules(to_toml(result.rules)) == result.rules
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Keep em dashes", "Use em dashes", "Allow Arial", "Leave [TBD] alone", "Do not remove [TBD]",
+     "Never change #1155cc to #000000", "Keep hidden characters", "Use en dash instead of -",
+     "Replace em dash with - except in quotes", "Remove straight and curly quotes",
+     "Never remove file extensions", "Remove [TBD] unless it is mine", "Use the right number #"],
+)  # fmt: skip
+def test_a_line_is_never_turned_into_its_opposite(line):
+    result = understand(line)
+    assert result.unknown == [line] and not result.rules.rules
 
 
 def test_color_swap_covers_each_place_a_color_can_be():
@@ -532,70 +559,11 @@ def test_place_in_plain_words_keeps_capitals():
 # --- Drive access: an in-memory stand-in ------------------------------------
 
 
-class Request:
-    def __init__(self, answer):
-        self.answer = answer
-
-    def execute(self):
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
-
-
-def http_error(status: int, reason: str = "") -> HttpError:
-    return HttpError(SimpleNamespace(status=status, reason=reason), reason.encode())
-
-
-DOC = "application/vnd.google-apps.document"
-METAS = [
-    {"id": "root", "name": "Top", "mimeType": drive.FOLDER},
-    {"id": "f1", "name": "Notes", "mimeType": drive.FOLDER, "parents": ["root"]},
-    *(
-        {"id": f"doc{n}", "name": f"Day #{n}", "mimeType": DOC, "parents": ["f1"],
-         "modifiedTime": "t1", "webViewLink": f"https://example.test/{n}"}
-        for n in range(12)
-    ),
-    {"id": "pic", "name": "Photo", "mimeType": "image/png", "parents": ["f1"]},
-]  # fmt: skip
-
-
-class FakeGoogle:
-    """Answers reads. It has no other method, so any other call fails the test."""
-
-    def __init__(self):
-        self.reads = []
-
-    def files(self):
-        return SimpleNamespace(list=self._list, get=self._get)
-
-    def _list(self, q, fields, pageSize, pageToken):
-        page = int(pageToken or 0)
-        answer = {"files": [dict(m) for m in METAS[page * 8 : page * 8 + 8]]}
-        if (page + 1) * 8 < len(METAS):
-            answer["nextPageToken"] = str(page + 1)
-        return Request(answer)
-
-    def _get(self, fileId, fields):
-        found = next((dict(m) for m in METAS if m["id"] == fileId), None)
-        return Request(found or http_error(404))
-
-    def documents(self):
-        return SimpleNamespace(get=self._doc)
-
-    def _doc(self, documentId, includeTabsContent):
-        self.reads.append(documentId)
-        text = "One\u2014two" if documentId == "doc3" else "One - two"
-        return Request(demo.google_doc([text]))
-
-
 @pytest.fixture
 def google(monkeypatch, tmp_path):
-    fake = FakeGoogle()
-    monkeypatch.setenv("DRIVENORM_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(
-        cli.Drive, "connect", lambda token, rows: drive.Drive(fake, fake, fake, fake, max_rows=rows)
-    )
-    return fake
+    drive_ = tidy_drive(FakeGoogle(), 12)
+    drive_.change("document-number-003", doc_json("One\u2014two."))
+    return sign_in(monkeypatch, tmp_path / "home", drive_)
 
 
 def test_first_check_records_the_baseline_and_later_ones_keep_it(google, capsys):
@@ -604,12 +572,12 @@ def test_first_check_records_the_baseline_and_later_ones_keep_it(google, capsys)
     assert "First run: recording" in out
     assert "12 files checked, 1 with differences" in out
     assert "Notes/Day #3" in out
-    assert len(google.reads) == 12
+    assert len(google.reads("doc")) == 12
 
     assert cli.main(["check", "--all"]) == 0
     out = capsys.readouterr().out
     assert "First run" not in out and "0 new or changed" in out
-    assert len(google.reads) == 12
+    assert len(google.reads("doc")) == 12
 
     assert cli.main(["learn"]) == 0
     assert "--refresh" in capsys.readouterr().out
@@ -637,7 +605,7 @@ def test_check_a_local_file_without_an_account(tmp_path, monkeypatch, capsys):
     assert cli.main(["rules", str(wishes), "--save"]) == 0
     assert "earlier rules are kept" in capsys.readouterr().out
     assert cli.main(["check", str(path), "--csv", str(tmp_path / "r.csv")]) == 0
-    rows = list(csv.reader((tmp_path / "r.csv").open(encoding="utf-8-sig")))
+    rows = list(csv.reader((tmp_path / "r.csv").read_text("utf-8-sig").splitlines()))
     assert any(r[4] == "em dash (once)" and r[7] == "your rule" for r in rows)
 
 
@@ -679,12 +647,12 @@ def test_only_read_access_to_existing_files_is_asked_for():
     assert [s.rsplit("/", 1)[1] for s in drive.SCOPES] == ["drive.readonly", "drive.file"]
 
 
-def test_only_the_report_writes_to_google():
+def test_only_one_module_writes_to_google():
     api = r"(api|files\(\)|values\(\)|documents\(\)|spreadsheets\(\))"
     writes = re.compile(rf"batchUpdate\(|{api}\s*\.(create|update|append|delete|copy)\(")
     package = Path(inspect.getfile(drivenorm)).parent
     users = {p.name for p in package.rglob("*.py") if writes.search(p.read_text("utf-8"))}
-    assert users == {"report.py"}
+    assert users == {"publish.py"}
 
 
 def test_private_files_are_private(tmp_path):
@@ -699,47 +667,16 @@ def test_text_from_a_file_cannot_become_a_formula(tmp_path):
     facts = FileFacts("x", "=HYPERLINK(1)", "doc", "Google Doc", path="=HYPERLINK(1)")
     facts.add("placeholder", "[TBD]", snippet="=1+1 [TBD]")
     rules = Rules([Rule("placeholder", allowed=())])
-    findings = compare(facts, Baseline(rules))
-    report.to_csv(findings, tmp_path / "r.csv")
+    audit = run_audit("x", [status_of(facts)], Baseline(rules), None, max_rows=5)
+    report.to_csv(audit, tmp_path / "r.csv")
     assert ",=" not in (tmp_path / "r.csv").read_text("utf-8-sig")
-
-    calls = []
-
-    class Sheets:
-        def spreadsheets(self):
-            return self
-
-        def values(self):
-            return SimpleNamespace(update=lambda **k: calls.append(k) or Request({}))
-
-        def create(self, **k):
-            sheet = {"properties": {"sheetId": 1}}
-            return Request({"spreadsheetId": "s", "spreadsheetUrl": "url", "sheets": [sheet]})
-
-        def batchUpdate(self, **k):
-            return Request({})
-
-    assert report.to_google_sheet(Sheets(), findings, "t", "Arial") == "url"
-    assert calls[0]["valueInputOption"] == "RAW"
-
-
-def test_facts_survive_storage(tmp_path):
-    store = Store(tmp_path / "d.sqlite")
-    facts = demo.friends_file()
-    store.save(facts)
-    assert store.files() == [facts]
-    assert store.recorded() is None
-    store.record_baseline()
-    store.keep_only([])
-    assert store.files() == [] and store.baseline() == [facts]
-    store.close()
 
 
 def test_demo_and_feature_list(capsys):
     assert cli.main(["demo"]) == 0
     assert "not understood" in capsys.readouterr().out
     assert cli.main(["features"]) == 0
-    assert len(capsys.readouterr().out.splitlines()) == len(FEATURES)
+    assert len(capsys.readouterr().out.splitlines()) == len(CHECKS)
 
 
 def test_empty_book_is_fine():
@@ -789,8 +726,8 @@ def test_small_tabs_share_a_request_and_big_ones_do_not():
     api = drive.Drive(None, None, sheets, None)
     mime = "application/vnd.google-apps.spreadsheet"
     facts = api.read({"id": "s", "name": "S", "path": "S", "mimeType": mime})
-    assert asked == [["'A'!1:100", "'B''s'!1:100"], ["'Big'!1:5000"]]
-    assert facts.counts["font"].total() == 3
+    assert asked == [["'A'!1:100", "'B''s'!1:100"], ["'Big'!1:3846"], ["'Big'!3847:5000"]]
+    assert facts.counts["font"].total() == 4
 
 
 def test_sheets_reads_are_spread_out(monkeypatch):
