@@ -1,0 +1,7 @@
+graft tests
+graft examples
+graft benchmark
+graft docs
+graft scripts
+include CHANGELOG.md CITATION.cff CONTRIBUTING.md constraints.txt
+global-exclude *.py[cod] __pycache__ *.csv *.sqlite*
