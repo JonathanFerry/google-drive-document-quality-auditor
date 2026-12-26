@@ -10,17 +10,21 @@ from __future__ import annotations
 import os
 import random
 import re
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import google_auth_httplib2
+import httplib2
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+from httplib2.decode import DecodeLimitError, DecodeRatioError
 
 from drivenorm.facts import FileFacts
 from drivenorm.readers import gdoc, gsheet, gslides
@@ -33,9 +37,10 @@ SCOPES = [
 ]
 FOLDER = "application/vnd.google-apps.folder"
 OFFICE = "application/vnd.openxmlformats-officedocument."
+GOOGLE_SHEET = "application/vnd.google-apps.spreadsheet"
 FORMATS = {
     "application/vnd.google-apps.document": ("doc", "Google Doc"),
-    "application/vnd.google-apps.spreadsheet": ("sheet", "Google Sheet"),
+    GOOGLE_SHEET: ("sheet", "Google Sheet"),
     "application/vnd.google-apps.presentation": ("slide", "Google Slides"),
     OFFICE + "wordprocessingml.document": ("doc", "Word"),
     OFFICE + "spreadsheetml.sheet": ("sheet", "Excel"),
@@ -43,6 +48,12 @@ FORMATS = {
 }
 FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size"
 MAX_OFFICE_BYTES = 50_000_000
+# A sheet full of repeats compresses more than 100 to 1, which httplib2 takes for an
+# attack above 10 MB. These answers come from Google, so only a size cap is kept.
+MAX_ANSWER_BYTES = 1 << 30
+MAX_CELLS_AT_ONCE = 100_000
+# Google allows 60 Sheets reads a minute. Keeping to that beats being turned away.
+SECONDS_PER_SHEETS_READ = 1.05
 RETRY_STATUS = {429, 500, 502, 503, 504}
 # How Google says that an API is switched off. The wording differs by API.
 API_OFF = ("accessNotConfigured", "SERVICE_DISABLED", "has not been used in project")
@@ -81,11 +92,29 @@ def load_credentials(token_file: Path) -> Credentials:
     return credentials
 
 
-def execute(request: Any, sleep: Callable[[float], None] = time.sleep, attempts: int = 8) -> Any:
-    """Run a request, waiting longer after each 'too many requests' or server error."""
+def new_http() -> httplib2.Http:
+    return httplib2.Http(
+        timeout=120, decode_limit_safe=MAX_ANSWER_BYTES, decode_limit_hard=MAX_ANSWER_BYTES
+    )
+
+
+def execute(
+    request: Any,
+    sleep: Callable[[float], None] = time.sleep,
+    attempts: int = 10,
+    **options: Any,
+) -> Any:
+    """Run a request, waiting longer after each 'too many requests', server error or
+    lost connection. Every request but the report is a read, so repeating it is safe."""
     for attempt in range(attempts):
         try:
-            return request.execute()
+            return request.execute(**options)
+        except (OSError, httplib2.ServerNotFoundError) as error:
+            if attempt == attempts - 1:
+                raise DriveError(
+                    "The connection to Google was lost. Run this again to go on from here"
+                ) from error
+            sleep(min(2**attempt, 60) * random.uniform(0.75, 1.25))
         except HttpError as error:
             busy = error.resp.status in RETRY_STATUS or (
                 error.resp.status == 403 and any(r in str(error) for r in RETRY_REASONS)
@@ -106,12 +135,30 @@ def file_id(target: str) -> str:
     raise DriveError(f"Not a Drive link, a Drive ID or a file on this computer: {target}")
 
 
+class Pace:
+    """Lets one caller through every ``seconds``, however many threads are waiting."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds, self.next = seconds, 0.0
+        self.lock = threading.Lock()
+
+    def wait(self) -> None:
+        with self.lock:
+            now = time.monotonic()
+            turn = max(now, self.next)
+            self.next = turn + self.seconds
+        time.sleep(turn - now)
+
+
 class Drive:
     def __init__(
         self, drive: Any, docs: Any, sheets: Any, slides: Any, max_rows: int = 5000
     ) -> None:
         self.drive, self.docs, self.sheets, self.slides = drive, docs, sheets, slides
         self.max_rows = max_rows
+        self.credentials: Credentials | None = None
+        self._local = threading.local()
+        self._sheets_pace = Pace(0)
         self.known: dict[str, Json] = {}  # folders seen so far
 
     @classmethod
@@ -126,14 +173,27 @@ class Drive:
                 ("slides", "v1"),
             )
         ]
-        return cls(*services, max_rows=max_rows)
+        drive = cls(*services, max_rows=max_rows)
+        drive.credentials = credentials
+        drive._sheets_pace = Pace(SECONDS_PER_SHEETS_READ)
+        return drive
+
+    def execute(self, request: Any) -> Any:
+        """Each thread needs a connection of its own: httplib2 cannot share one."""
+        if self.credentials is None:
+            return execute(request)
+        if not hasattr(self._local, "http"):
+            self._local.http = google_auth_httplib2.AuthorizedHttp(
+                self.credentials, http=new_http()
+            )
+        return execute(request, http=self._local.http)
 
     def list_files(self) -> list[Json]:
         """Every readable file the person owns, with its path added."""
         found: list[Json] = []
         token = None
         while True:
-            answer = execute(
+            answer = self.execute(
                 self.drive.files().list(
                     q="'me' in owners and trashed = false",
                     fields=f"nextPageToken,incompleteSearch,files({FILE_FIELDS})",
@@ -160,7 +220,7 @@ class Drive:
 
     def _meta(self, fid: str) -> Json:
         try:
-            meta: Json = execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
+            meta: Json = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
             return meta
         except HttpError as error:
             if error.resp.status == 404:
@@ -198,7 +258,7 @@ class Drive:
             if fmt == "Google Doc":
                 scan_name(facts)
                 request = self.docs.documents().get(documentId=meta["id"], includeTabsContent=True)
-                return gdoc.read(execute(request), facts)
+                return gdoc.read(self.execute(request), facts)
             if fmt == "Google Sheet":
                 scan_name(facts)
                 return self._read_sheet(meta["id"], facts)
@@ -206,11 +266,13 @@ class Drive:
                 scan_name(facts)
                 decks = self.slides.presentations()
                 request = decks.get(presentationId=meta["id"], fields=gslides.FIELDS)
-                return gslides.read(execute(request), facts)
+                return gslides.read(self.execute(request), facts)
             if int(meta.get("size", 0)) > MAX_OFFICE_BYTES:
                 raise Unreadable(f"{meta['name']}: larger than {MAX_OFFICE_BYTES // 10**6} MB")
-            data = execute(self.drive.files().get_media(fileId=meta["id"]))
+            data = self.execute(self.drive.files().get_media(fileId=meta["id"]))
             return read_office(data, facts, self.max_rows)
+        except (DecodeLimitError, DecodeRatioError) as error:
+            raise Unreadable(f"{meta['name']}: Google's answer is too large") from error
         except HttpError as error:
             if error.resp.status == 403 and any(r in str(error) for r in API_OFF):
                 raise DriveError(
@@ -221,19 +283,30 @@ class Drive:
 
     def _read_sheet(self, fid: str, facts: FileFacts) -> FileFacts:
         api = self.sheets.spreadsheets()
-        book = execute(api.get(spreadsheetId=fid, fields=gsheet.TAB_FIELDS))
-        tabs = {}
-        for sheet in book.get("sheets", []):  # one tab at a time keeps each answer small
+        self._sheets_pace.wait()
+        book = self.execute(api.get(spreadsheetId=fid, fields=gsheet.TAB_FIELDS))
+        # Google allows few Sheets reads per minute, so small tabs share a request.
+        batches: list[list[str]] = []
+        room = 0
+        for sheet in book.get("sheets", []):
             props = sheet["properties"]
             grid = props.get("gridProperties", {})
             if props.get("sheetType", "GRID") != "GRID" or not grid.get("rowCount"):
                 continue
-            quoted = props["title"].replace("'", "''")
             rows = min(grid["rowCount"], self.max_rows)
-            answer = execute(
-                api.get(
-                    spreadsheetId=fid, ranges=[f"'{quoted}'!1:{rows}"], fields=gsheet.CELL_FIELDS
-                )
+            cells = rows * grid.get("columnCount", 1)
+            if not batches or cells > room:
+                batches.append([])
+                room = MAX_CELLS_AT_ONCE
+            room -= cells
+            quoted = props["title"].replace("'", "''")
+            batches[-1].append(f"'{quoted}'!1:{rows}")
+        tabs = {}
+        for ranges in batches:
+            self._sheets_pace.wait()
+            answer = self.execute(
+                api.get(spreadsheetId=fid, ranges=ranges, fields=gsheet.CELL_FIELDS)
             )
-            tabs[props["title"]] = (answer["sheets"][0].get("data") or [{}])[0]
+            for sheet in answer["sheets"]:
+                tabs[sheet["properties"]["title"]] = (sheet.get("data") or [{}])[0]
         return gsheet.read(book, tabs, facts, self.max_rows)

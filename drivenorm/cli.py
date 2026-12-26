@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import drivenorm
 from drivenorm import report
 from drivenorm.baseline import Baseline
 from drivenorm.compare import compare, duplicate_names
-from drivenorm.drive import Drive, DriveError, file_id, login
+from drivenorm.drive import GOOGLE_SHEET, Drive, DriveError, file_id, login
 from drivenorm.facts import FileFacts
 from drivenorm.features import FEATURES
 from drivenorm.readers.local import Unreadable, read_path
@@ -70,6 +71,11 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+# Files read at the same time. Spreadsheets are limited by Google, so they get
+# readers of their own and do not hold up the rest.
+READERS, SHEET_READERS = 6, 3
+
+
 def scan(drive: Drive, store: Store) -> int:
     """Read new and changed files. Returns how many could not be read."""
     files = drive.list_files()
@@ -77,14 +83,27 @@ def scan(drive: Drive, store: Store) -> int:
     todo = [f for f in files if not store.is_current(f["id"], f.get("modifiedTime", ""), f["path"])]
     print(f"{len(files):,} files in your Drive, {len(todo):,} new or changed")
     failed = 0
-    for number, meta in enumerate(todo, 1):
-        try:
-            store.save(drive.read(meta))
-        except Unreadable as error:
-            failed += 1
-            print(f"  skipped: {error}", file=sys.stderr)
-        if number % 25 == 0 or number == len(todo):
-            print(f"  read {number:,} of {len(todo):,}")
+    others, sheets = ThreadPoolExecutor(READERS), ThreadPoolExecutor(SHEET_READERS)
+    try:
+        for number, reading in enumerate(
+            as_completed(
+                [
+                    (sheets if f["mimeType"] == GOOGLE_SHEET else others).submit(drive.read, f)
+                    for f in todo
+                ]
+            ),
+            1,
+        ):
+            try:
+                store.save(reading.result())
+            except Unreadable as error:
+                failed += 1
+                print(f"  skipped: {error}", file=sys.stderr)
+            if number % 25 == 0 or number == len(todo):
+                print(f"  read {number:,} of {len(todo):,}", flush=True)
+    finally:  # after an error, do not start on the files still waiting
+        for pool in (others, sheets):
+            pool.shutdown(cancel_futures=True)
     if failed:
         print(f"{failed:,} could not be read, so they are not in the report")
     return failed

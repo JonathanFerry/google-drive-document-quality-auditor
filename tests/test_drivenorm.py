@@ -747,3 +747,57 @@ def test_empty_book_is_fine():
     out = BytesIO()
     book.save(out)
     read_office(out.getvalue(), FileFacts("x", "a.xlsx", "sheet", "Excel"), 10)
+
+
+def test_a_lost_connection_is_tried_again_and_then_said_plainly():
+    answers = [TimeoutError(), ConnectionResetError(), {"ok": 1}]
+    request = SimpleNamespace(execute=lambda: Request(answers.pop(0)).execute())
+    assert drive.execute(request, sleep=lambda _: None) == {"ok": 1}
+    with pytest.raises(drive.DriveError, match="connection"):
+        drive.execute(Request(TimeoutError()), sleep=lambda _: None)
+
+
+def test_a_very_repetitive_answer_is_not_taken_for_an_attack():
+    import gzip
+
+    from httplib2 import _decompressContent
+
+    body = b"0" * 20_000_000
+    answer = {"content-encoding": "gzip"}
+    limits = drive.new_http().limit_kwargs
+    assert len(_decompressContent(answer, gzip.compress(body), limits)) == len(body)
+
+
+def test_small_tabs_share_a_request_and_big_ones_do_not():
+    asked = []
+    sizes = {"A": 100, "B's": 100, "Big": 5000}
+    tabs = [
+        {"properties": {"title": t, "gridProperties": {"rowCount": n, "columnCount": 26}}}
+        for t, n in sizes.items()
+    ]
+
+    def get(spreadsheetId, fields, ranges=None):
+        if ranges is None:
+            return Request({"sheets": tabs})
+        asked.append(ranges)
+        names = [r.rsplit("!", 1)[0].strip("'").replace("''", "'") for r in ranges]
+        data = [{"rowData": [{"values": [cell(n)]}]} for n in names]
+        pairs = zip(names, data, strict=True)
+        return Request({"sheets": [{"properties": {"title": n}, "data": [d]} for n, d in pairs]})
+
+    sheets = SimpleNamespace(spreadsheets=lambda: SimpleNamespace(get=get))
+    api = drive.Drive(None, None, sheets, None)
+    mime = "application/vnd.google-apps.spreadsheet"
+    facts = api.read({"id": "s", "name": "S", "path": "S", "mimeType": mime})
+    assert asked == [["'A'!1:100", "'B''s'!1:100"], ["'Big'!1:5000"]]
+    assert facts.counts["font"].total() == 3
+
+
+def test_sheets_reads_are_spread_out(monkeypatch):
+    waits = []
+    monkeypatch.setattr(drive.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(drive.time, "sleep", waits.append)
+    pace = drive.Pace(2)
+    for _ in range(3):
+        pace.wait()
+    assert waits == [0, 2, 4]
