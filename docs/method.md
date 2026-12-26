@@ -13,6 +13,7 @@ A common practice is never presented as a requirement. That is why the baseline 
 **Which one wins:** a rule outranks the baseline for the same feature.
 
 - "Only these values" (`allowed`) settles a feature. The baseline stays silent.
+- "Only these values" for a smaller part of the Drive replaces the rules for a larger part. For `Reports/*`, a rule with that path counts, not the general one.
 - "Never these values" (`forbidden`) leaves the other values to the baseline, unless the most common value is itself forbidden. Then it is no measure for the rest.
 
 ## What is counted
@@ -45,8 +46,9 @@ These are conventions, chosen to be cautious. They are not significance tests, a
 
 ## What it stays silent about, and how it tells you
 
-- **Too few files, or no clear habit:** listed as "not judged", per kind of file.
+- **Too few files, or no clear habit:** listed as "not judged", for all files together and for each file in `--json`.
 - **Different, but too common to be unusual:** a mistake in 15% of your files is a habit by this method. It is in no finding, so these are listed as "too common to report". To make it count, write a rule.
+- **Your rule forbids what most files do:** then the baseline is no measure for the other values, and they are "not judged".
 - **Not read, or read in part:** listed per file, and the report is marked INCOMPLETE if a file was not read at all.
 
 So "no findings" means that nothing unusual was found among the checked features. It does not mean that the file is correct.
@@ -63,7 +65,7 @@ So "no findings" means that nothing unusual was found among the checked features
 
 `drivenorm features` explains each one. Colors are compared as "in Google's color picker" or "custom", because each file may use another color on purpose.
 
-A hyphen counts as a dash only where it does a dash's work: between spaces, or in a range such as 3-5. "Well-known", 2026-01-31 and -5 do not count.
+A hyphen counts as a dash only where it does a dash's work: between spaces, or in a range such as 3-5. "Well-known", 2026-01-31, 555-0100 and -5 do not count.
 
 ## Exemptions
 
@@ -76,7 +78,7 @@ path = "Letters/*"
 features = ["font", "location"]           # only these are off
 ```
 
-`*` matches anything, subfolders included. A file that is exempt from everything has no findings of any kind, not even about its name, place or duplicates. It is listed as "exempt", so it does not vanish. Any check in the table above can be exempted by name.
+`*` matches anything, subfolders included, and `Handouts` alone means the whole folder. If a path or name in your rules fits no file, the report says so. A file that is exempt from everything has no findings of any kind, not even about its name, place or duplicates. It is listed as "exempt", so it does not vanish. Any check in the table above can be exempted by name.
 
 ## Formats and limits
 
@@ -84,10 +86,10 @@ features = ["font", "location"]           # only these are off
 |---|---|---|
 | Google Docs, Word | text, tables, headers and footers in use, footnotes, all tabs; in Word also text boxes, content controls and tracked insertions | comments, pictures, drawings, charts, equations, suggested changes in Google Docs |
 | Google Sheets, Excel | values as shown, looks, notes, conditional colors; the first 5,000 rows per tab and 2,000,000 cells per Google file | charts, pivot settings, rows beyond the limit (this is reported) |
-| Google Slides, PowerPoint | text, tables, groups, speaker notes (characters only) | pictures, charts, SmartArt (reported in PowerPoint). Text size and spacing are not judged: they differ per slide on purpose |
+| Google Slides, PowerPoint | text, tables, groups, speaker notes (characters only) | pictures, charts, SmartArt and equations (reported in PowerPoint). Text size and spacing are not judged: they differ per slide on purpose |
 
 - The old formats `.doc`, `.xls` and `.ppt`, PDFs and photos are counted as "other types", not checked.
-- An Excel file keeps the last calculated values. A formula that was never calculated has none, so an error in it is not seen.
+- An Excel file keeps the last calculated values. A formula that was never calculated has none, so an error in it is not seen. The report counts such formulas.
 - Office colors that come from a theme are skipped.
-- Office files over 50 MB, or that unpack to more than 300 MB or 20,000 parts, are refused, and reported as unreadable.
-- Only files that you own are scanned.
+- Office files over 50 MB, or that unpack to more than 300 MB, 40 MB of XML or 20,000 parts, are refused, and reported as unreadable.
+- Only files that you own are scanned. Your files in a folder of someone else are listed under "(outside My Drive)".

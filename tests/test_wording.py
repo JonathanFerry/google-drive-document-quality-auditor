@@ -8,7 +8,7 @@ import pytest
 from drivenorm import publish, report
 from drivenorm.audit import run_audit
 from drivenorm.baseline import Baseline
-from drivenorm.compare import amount, compare, duplicate_names, percent
+from drivenorm.compare import amount, compare, duplicate_names, judge, percent
 from drivenorm.rules import Exemption, Place, Rule, Rules
 from drivenorm.store import BaselineInfo, status_of
 from tests.support import FakeGoogle, doc_json, run, sign_in, tidy_drive
@@ -236,3 +236,36 @@ def test_a_report_longer_than_one_request(monkeypatch, tmp_path, capsys):
     assert google.grids[made["id"]]["Findings"][0] == report.COLUMNS
     assert run(capsys, "check", "--all", "--sheet")[1].count("https://") == 1
     assert len(google.made) == 1
+
+
+# --- why something was not judged ---
+
+
+def why(facts, files, rules=None):
+    return [str(g) for g in judge(facts, Baseline(rules or Rules(), files)).gaps]
+
+
+def test_the_reason_changes_at_the_border():
+    mixed = [make(n, dash=["hyphen", "en dash"][n % 2]) for n in range(10)]
+    assert why(NEW, mixed[:9]) == ["dash: too few comparable files"]
+    assert why(NEW, mixed) == ["dash: no clear habit"]
+
+
+def test_what_a_rule_settles_is_not_called_unjudged():
+    never = Rules([Rule("dash", forbidden=("em dash",))])
+    assert why(NEW, [], never) == []
+
+
+def test_a_file_that_is_not_in_the_drive_has_no_folder_to_compare_with():
+    away = make(99, **{"name style": "Title"})
+    assert why(away, []) == ["name style: too few comparable files"]
+    away.in_drive = False
+    assert why(away, []) == []
+
+
+def test_an_office_file_needs_a_clear_majority_of_google_files():
+    google = [make(n) for n in range(12)]
+    word = [make(50 + n, fmt="Word") for n in range(9)]
+    levels = [compare(make(99, fmt="Word"), Baseline(Rules(), google + word[:n]))[0].level
+              for n in (8, 9)]  # fmt: skip
+    assert levels == ["review", "info"]  # 12 of 20 is 60%, 12 of 21 is not

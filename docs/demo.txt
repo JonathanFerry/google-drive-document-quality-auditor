@@ -1,0 +1,135 @@
+1. First run: the baseline of a made-up Drive
+
+Baseline of 40 files
+  40 × Google Doc
+
+Folders
+  2 folders with files, up to 2 deep
+  0 files at the top of the Drive
+  Notes: 30 of 32 files named 'Title #1'
+  Trips/Packing: 8 of 8 files named 'Category: Title'
+  'Packing List: …' files: 8 of 9 in Trips/Packing
+
+Google Docs
+  dash: hyphen (39 of 40 files, 98%)
+  quotes: curly (40 of 40 files, 100%)
+  font: Georgia (39 of 40 files, 98%)
+  body text size: 12 pt (40 of 40 files, 100%)
+  line spacing: 1.15 (40 of 40 files, 100%)
+  tab name: Tab 1 (40 of 40 files, 100%)
+  name separator: not enough to judge (9 files)
+  name numbering: #1 (30 of 31 files, 97%)
+
+
+2. A friend's Word file, compared with that baseline (no rules given)
+
+Packing List: Trip Fjord.docx
+  [review] file format: Word
+      why: Your baseline has no other Word files and 40 Google Docs
+      do: Consider converting it to a Google Doc
+  [review] dash: em dash (once)
+      why: 39 of 40 comparable Google Docs (98%) mainly use hyphen; 1 uses em dash
+      where: paragraph 1  “The trail is closed—take the bridge instead.”
+      do: Use hyphen, unless this is deliberate
+  [review] font: Calibri (111 characters)
+      why: 39 of 40 comparable Google Docs (98%) mainly use Georgia; 1 uses Calibri
+      where: paragraph 1  “The trail is closed—take the bridge instead.”
+      do: Use Georgia, unless this is deliberate
+  [review] body text size: 11 pt (111 characters)
+      why: 40 of 40 comparable Google Docs (100%) mainly use 12 pt; none use 11 pt
+      where: paragraph 1  “The trail is closed—take the bridge instead.”
+      do: Use 12 pt, unless this is deliberate
+  [review] quotes: straight (2 times)
+      why: 40 of 40 comparable Google Docs (100%) mainly use curly; none use straight
+      where: paragraph 2  “The ranger said "wait here" and left.”
+      do: Use curly, unless this is deliberate
+  [review] hidden character: no-break space (once)
+      why: 40 of 40 comparable Google Docs (100%) have none
+      where: paragraph 3  “Meet at noon. [TBD]”
+      do: Remove or fix it, unless it is deliberate
+  [review] placeholder: [TBD] (once)
+      why: 40 of 40 comparable Google Docs (100%) have none
+      where: paragraph 3  “Meet at noon. [TBD]”
+      do: Remove or fix it, unless it is deliberate
+  [review] location: not in your Drive yet
+      why: 8 of your 9 other 'Packing List: …' files are in Trips/Packing
+      do: Consider putting it in Trips/Packing
+  [info] not judged: bullet, level 1, name separator
+      why: Too few comparable files
+
+
+3. The whole Drive, checked for what was missed
+
+Notes/Field Notes #7
+  [review] dash: em dash (once)
+      why: 39 of 39 comparable Google Docs (100%) mainly use hyphen; none use em dash
+      where: paragraph 1  “Day 7—the river was low.”
+      do: Use hyphen, unless this is deliberate
+
+Notes/Field Notes (31)
+  [review] name numbering: (1) (once)
+      why: 30 of 30 comparable Google Docs (100%) mainly use #1; none use (1)
+      do: Use #1, unless this is deliberate
+  [review] name style: Title (1)
+      why: 30 of the 31 other files in this folder are named 'Title #1'
+      do: Rename it to match 'Title #1', unless this is deliberate
+  [review] font: Calibri (44 characters)
+      why: 39 of 39 comparable Google Docs (100%) mainly use Georgia; none use Calibri
+      where: paragraph 1  “Day 31 - home.”
+      do: Use Georgia, unless this is deliberate
+
+Notes/Packing List: Trip Weald
+  [review] location: Notes
+      why: 8 of your 8 other 'Packing List: …' files are in Trips/Packing
+      do: Consider putting it in Trips/Packing
+
+40 files checked, 3 with differences: 0 to fix, 5 to review
+Report 077293dcbdc6ca42 · baseline made-up · rules e3b0c44298fc
+
+
+4. Rules in the person's own words, which outrank the baseline
+
+  Replace en dash with -
+    -> dash: never en dash
+  Use Georgia in Docs
+    -> font in Docs: only Georgia
+  Remove [TBD]
+    -> placeholder: never [TBD]
+  Files named "Packing List: *" belong in "Trips/Packing"
+    -> location: Packing List: * in Trips/Packing
+  Make everything look nicer
+    -> not understood, so not used
+
+Packing List: Trip Fjord.docx
+  [fix] location: not in your Drive yet
+      why: Your rule
+      do: Put it in Trips/Packing
+  [review] file format: Word
+      why: Your baseline has no other Word files and 40 Google Docs
+      do: Consider converting it to a Google Doc
+  [review] dash: em dash (once)
+      why: 39 of 40 comparable Google Docs (98%) mainly use hyphen; 1 uses em dash
+      where: paragraph 1  “The trail is closed—take the bridge instead.”
+      do: Use hyphen, unless this is deliberate
+  [review] font: Calibri (111 characters)
+      why: Your rule; 1 of 40 comparable Google Docs (2%) also have this
+      where: paragraph 1  “The trail is closed—take the bridge instead.”
+      do: Use Georgia, unless the file should keep its own font
+  [review] body text size: 11 pt (111 characters)
+      why: 40 of 40 comparable Google Docs (100%) mainly use 12 pt; none use 11 pt
+      where: paragraph 1  “The trail is closed—take the bridge instead.”
+      do: Use 12 pt, unless this is deliberate
+  [review] quotes: straight (2 times)
+      why: 40 of 40 comparable Google Docs (100%) mainly use curly; none use straight
+      where: paragraph 2  “The ranger said "wait here" and left.”
+      do: Use curly, unless this is deliberate
+  [review] hidden character: no-break space (once)
+      why: 40 of 40 comparable Google Docs (100%) have none
+      where: paragraph 3  “Meet at noon. [TBD]”
+      do: Remove or fix it, unless it is deliberate
+  [review] placeholder: [TBD] (once)
+      why: Your rule; 0 of 40 comparable Google Docs (0%) also have this
+      where: paragraph 3  “Meet at noon. [TBD]”
+      do: Fill in the missing text, or delete the tag
+  [info] not judged: bullet, level 1, name separator
+      why: Too few comparable files

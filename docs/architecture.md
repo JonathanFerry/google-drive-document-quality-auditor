@@ -44,14 +44,14 @@ stateDiagram-v2
 
 **The facts are dropped the moment a file becomes stale**, in the same transaction that takes over the new file list. If reading it again then fails, the report says "not checked". It cannot show the old findings as if they were current.
 
-Facts are reused only if all of these are the same: the file's modification time, its path, the extraction version, and for spreadsheets the row limit. The current code has extraction version 2.
+Facts are reused only if all of these are the same: the file's modification time, its path, the extraction version, and for spreadsheets the row limit. The current code has extraction version 3.
 
 ## The baseline
 
 - It is a copy, made when you record it. Later scans do not move it, so "normal" does not drift.
 - It is replaced in one database transaction: all of it or, after a crash, none of it.
 - Its ID is a hash of its contents. The same files give the same ID.
-- `learn --refresh` keeps the old one if any file could not be read. A first baseline with gaps is recorded and says so in every report.
+- It is recorded only from a scan that read every file. `--allow-incomplete` accepts the gaps, and every report then names them. It happens while other scans are locked out.
 - A baseline from another extraction version is refused, because its counts mean something else.
 - Rules and exemptions are applied when it is used. Changing them needs no new scan.
 - Reports made by this tool are never part of it: each carries a mark, and the store remembers their IDs.
@@ -68,9 +68,9 @@ Every output shows the same record. `--json` writes all of it:
 | `created`, `scope`, `complete` | When, what, and whether every file was read |
 | `drivenorm_version`, `extraction_version`, `schema` | Which program, and how it reads |
 | `baseline` | ID, time, number of files, files it misses |
-| `ruleset` | Hash of the rules, their number, and all settings |
+| `ruleset` | Hash of the rules, their number, all settings, and paths in rules that fit no file |
 | `coverage` | How many files are complete, partial, stale, unreadable, exempt, or of another type |
-| `not_judged`, `too_common_to_report`, `limits` | What the findings do not cover |
+| `not_judged`, `too_common_to_report`, `limits` | What the findings do not cover, in all. Each file also has its own list |
 | `files` | Per file: ID, status, reason, modification time, scan time |
 | `findings` | Per finding: `finding_id`, file ID, level, basis, value, evidence, place, example |
 
@@ -80,9 +80,9 @@ A `finding_id` stays the same for as long as the file has the same deviation, ev
 
 Making one takes several requests, and any reply can get lost.
 
-1. **Look first.** The file carries the report ID as a property. If a finished report with this ID exists, its link is returned.
+1. **Look first.** The file carries the report ID as a property. If a finished report with this ID exists and its findings are unchanged, its link is returned. If someone edited it, it is left alone and a new one is made.
 2. **Create once.** After an unclear error the Drive is searched for the ID before anything is made again.
-3. **Unfinished until proven.** Its name starts with "INCOMPLETE" until all rows are written and counted back.
+3. **Unfinished until proven.** Its name starts with "INCOMPLETE" until every cell is written and read back.
 4. **Finish later.** The same check finds an unfinished report and completes it.
 
 What remains: if Google makes the file but does not list it within 12 seconds, a second one is made. The unfinished one keeps its name.

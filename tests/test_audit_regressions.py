@@ -244,6 +244,7 @@ RULE = '[[rule]]\nfeature = "font"\n'
         "[[exempt]]\npath = 3",
         RULE + "forbidden = []",
         RULE + 'allowed = ["A"]\npath = 3',
+        '[[exempt]]\npath = "A"\nfeatures = []',
         RULE + 'allowed = ["A"]\nadvice = 3',
         RULE + 'allowed = ["A"]\nkinds = []',
         '[[rule]]\nfeature = "dash"\nforbidden = ["emdash"]',

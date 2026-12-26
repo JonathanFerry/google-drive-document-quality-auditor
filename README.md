@@ -1,121 +1,96 @@
 # drive-normalizer
 
-A command-line tool that learns what is normal in *your* Google Drive, then
-reports the files that differ. It changes nothing.
+[![tests](https://github.com/JonathanFerry/drive-normalizer/actions/workflows/tests.yml/badge.svg)](https://github.com/JonathanFerry/drive-normalizer/actions/workflows/tests.yml)
 
-It answers questions like these:
+Hundreds of documents, one house style, and a few files that don't follow it. Which ones, and how do you know?
 
-- A friend sent a Word file. What would make it look out of place in my Drive?
-- I cleaned up hundreds of documents by hand. Which ones did I miss?
+This command-line tool audits a collection of Google and Office files. It learns the conventions the files already follow, takes any written rules you have, and reports each file that deviates, with the numbers behind the claim. **It changes nothing.**
 
 ```text
 Packing List: Trip Fjord.docx
   [review] file format: Word
-      why: Your Drive has no other Word files and 40 Google Docs
-      do: Convert it to a Google Doc
+      why: Your baseline has no other Word files and 40 Google Docs
+      do: Consider converting it to a Google Doc
   [review] dash: em dash (once)
-      why: 98% of your other 40 Google Docs mainly use hyphen; 2% use em dash
+      why: 39 of 40 comparable Google Docs (98%) mainly use hyphen; 1 uses em dash
       where: paragraph 1  “The trail is closed—take the bridge instead.”
       do: Use hyphen, unless this is deliberate
-  [review] location: not in your Drive yet
-      why: 8 of your 9 other 'Packing List: …' files are in Trips/Packing
-      do: Put it in Trips/Packing
 ```
 
-That is part of `drivenorm demo`, which runs offline on made-up files.
+It works like statistical quality control, applied to documents: measure the population, set limits, flag what falls outside, and keep "unusual" apart from "breaks a requirement". There is no AI model in it.
 
-Jonathan Ferry designed, directed and verified this project.
-[Claude Code](https://claude.com/claude-code) (Anthropic's Claude) wrote most
-of the code as his co-author.
-
-## Two ways to say what is normal
-
-**1. Your Drive says it.** The first run records a baseline: the fonts, dashes,
-quotes, bullets, colors, row heights and spacing you use, how you name files,
-and which folders they live in. No style is built in. In a Drive full of em
-dashes, the odd one out is the hyphen.
-
-**2. You say it.** Write your rules in plain words, one per line:
-
-```text
-Use Georgia in Docs
-Replace em dash with -
-Files named "Invoice: *" belong in "Records/Invoices"
+```mermaid
+flowchart LR
+    D[Google Drive<br>read-only] --> F[Facts per file:<br>fonts, dashes, names ...]
+    O[Office files] --> F
+    F --> B[Baseline:<br>what most files do]
+    B --> C{Compare}
+    F --> C
+    R[Your rules] --> C
+    C -->|breaks a rule| X[to fix]
+    C -->|unusual| Y[to review]
+    C -->|could not be judged| Z[listed as such]
 ```
 
-`drivenorm rules my-rules.txt` shows what each line became and lists any it did
-not understand. `--save` starts using them. This is pattern matching on your
-own computer, not an AI model. For full control, write the
-[rules file](examples/rules.toml) yourself.
+Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code) (Anthropic's Claude) wrote most of the code as co-author.
 
-Your rules outrank the baseline, so a mistake that most of your files share can
-still be reported.
+## Try it offline
 
-## Use
-
-Needs Python 3.11+.
+No Google account needed. Python 3.11 or newer:
 
 ```bash
-pip install .
-drivenorm demo                      # no account needed
+git clone https://github.com/JonathanFerry/drive-normalizer.git && cd drive-normalizer
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e . -c constraints.txt
+drivenorm demo
 ```
 
-For your own Drive, make an OAuth client of the type "Desktop app" in a
-[Google Cloud project](https://console.cloud.google.com/apis/credentials) with
-the Drive, Docs, Sheets and Slides APIs turned on, and download its file. Then:
+The demo runs the real program on made-up files. [Its full output](docs/demo.txt)
+
+## What it does
+
+- **Learns the conventions.** Fonts, sizes, dashes, quotes, bullets, colors, spacing, names and folders. No style is built in. [How it decides](docs/method.md)
+- **Takes your rules in plain words**, such as `Replace em dash with -`. They outrank the baseline. Lines it does not understand are listed and never guessed at.
+- **Shows its evidence.** Every finding has the counts, the place in the file, a stable ID and whether it rests on your rule or on the baseline.
+- **Admits what it didn't check.** Files that were unread, read in part or changed since, and habits it had too little data for, are listed. An incomplete report says INCOMPLETE.
+- **Can be traced.** A report records the baseline's ID, a hash of the rules, versions and settings. The same input gives the same report ID.
+- **Survives trouble.** Interrupted scans go on where they stopped. A baseline is replaced as a whole or not at all, and a lost reply does not lead to a second report. [Design](docs/architecture.md)
+
+## How good is it?
+
+Measured on made-up Drives whose mistakes are known. The answer key is made without the tool, and the held-out set was locked before the tool was run on it:
+
+HOLDOUT_TABLE
+
+In words: a flag is usually right, but many mistakes are missed, mostly in small collections and where a mistake is common. That is the price of not guessing. The report lists nearly all of those gaps. These files are synthetic and come from the same author as the tool, so expect other numbers on a real Drive. [Method, every number and the limits](docs/validation.md)
+
+## Use it on your own Drive
+
+You need a free Google Cloud project of your own ([setup](docs/usage.md#set-up-google-access-once-about-10-minutes), about 10 minutes).
 
 ```bash
 drivenorm login client_secret.json
 drivenorm learn                     # record the baseline
-drivenorm check --all --sheet       # check everything; report in a new Google Sheet
-drivenorm check LINK                # check one file in Drive
+drivenorm check --all --csv out.csv # check everything
 drivenorm check ~/Downloads/a.docx  # check a file before you upload it
 ```
 
-| Command | What it does |
-|---|---|
-| `learn` | Records the baseline. `--refresh` replaces it after a cleanup. |
-| `baseline` | Shows what counts as normal, in plain words. |
-| `rules FILE` | Turns your list into rules. `--save` uses them. |
-| `check` | Reports differences for a link, a file, `--folder PATH` or `--all`. |
-| `features` | Lists everything that is checked. |
+[All commands, rules, exit codes and what to do when something goes wrong](docs/usage.md)
 
-## How it decides
+## Privacy and limits
 
-- **It counts files, not characters,** so one long document cannot set the norm.
-- **A file is never its own evidence.** It is left out while it is judged.
-- **A difference needs a clear norm:** at least 10 files to compare with, one
-  habit in 60% of them, and the odd value in no more than 10%. Otherwise it
-  says "not enough to judge" or nothing. You can change these numbers.
-- **The baseline stays put** until you refresh it, so new files do not slowly
-  shift what counts as normal.
-- **Office files never set the norm.** They are what gets compared.
+- It asks Google for permission to read your files and to manage files it made itself, such as a report. Google does not let it change anything else. Nothing is sent anywhere but to Google. [Details](docs/security.md)
+- "Unusual" is not "wrong". Handouts and forms often differ on purpose, and you can exempt them.
+- A mistake that most of your files share looks normal. Only a rule can catch it.
+- Charts, pictures and drawings are not read. [What is read in which format](docs/method.md#formats-and-limits)
+- It is a personal tool. It has not been validated for regulated use (GxP, 21 CFR Part 11).
 
-## Safety and privacy
+## Tests
 
-- It asks Google for two permissions: to read your files, and to manage files
-  *it made* (the report). Google does not let it change any other file.
-- The sign-in, baseline and rules stay in `~/.config/drivenorm`, readable only
-  by you. They hold file names and short snippets, so do not share them.
-- Nothing is sent anywhere except to Google.
+TEST_COUNT tests cover COVERAGE of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
-## Limits
+## More
 
-- It reads Google Docs, Sheets and Slides, and `.docx`, `.xlsx` and `.pptx`.
-- In slides it does not check text size or line spacing, which differ from slide
-  to slide on purpose, or text inside pictures.
-- It reports; it does not fix. Fixing is the next step.
-- It reads the first 5,000 rows of each tab (`--max-rows`) and says when it
-  stopped early.
-- "Different" is not "wrong". Handouts and forms often differ on purpose, and
-  you can [exempt](examples/rules.toml) them.
-- Only files you own are read, not ones shared with you.
-
-## Develop
-
-```bash
-pip install -e ".[dev]"
-pytest && ruff check .
-```
+[Usage](docs/usage.md) · [Method](docs/method.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Security](docs/security.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [How to cite](CITATION.cff)
 
 Licensed under [Apache-2.0](LICENSE).

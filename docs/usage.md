@@ -13,8 +13,8 @@
 | Command | What it does |
 |---|---|
 | `login CLIENT_FILE` | Signs in to Google. |
-| `learn` | Reads your Drive and records the baseline. |
-| `learn --refresh` | Replaces the baseline, for example after a cleanup. If a file could not be read, the old baseline stays, unless you add `--allow-incomplete`. |
+| `learn` | Reads your Drive and records the baseline. If a file could not be read, nothing is recorded, unless you add `--allow-incomplete`. |
+| `learn --refresh` | Replaces the baseline, for example after a cleanup. With unread files the old one stays, in the same way. |
 | `baseline` | Shows what counts as normal, in plain words. |
 | `rules FILE` | Shows what your list, or a `.toml` rules file, means. |
 | `rules FILE --save` | Uses those rules from now on. The earlier ones are kept as a dated copy, and their settings and exemptions stay in force. If a line was not understood, nothing is saved unless you add `--accept-partial`. |
@@ -23,6 +23,8 @@
 | `check --folder PATH` | Checks one folder and its subfolders. |
 | `check --all` | Checks all files you own. |
 | `demo` | Shows a report on made-up files. Needs no account. |
+
+`--csv` and `--json` never replace a file that is not an earlier report.
 
 Options of `check`:
 
@@ -56,7 +58,7 @@ Replace em dash with -
 Files named "Invoice: *" belong in "Records/Invoices"
 ```
 
-This is pattern matching on your own computer, not an AI model. Always run it without `--save` first: it shows what each line became. Lines with a condition ("unless", "except") and lines it does not know are listed as not understood and are never guessed at.
+This is pattern matching on your own computer, not an AI model. A line has to start with a word such as Use, Replace, Remove or Change. Always run it without `--save` first and read what each line became. Lines with a limit ("unless", "except", "outside") and lines it does not know are listed as not understood and are never used.
 
 For settings, exemptions and rules for one folder, write the [rules file](../examples/rules.toml) yourself. `drivenorm rules FILE.toml` checks it.
 

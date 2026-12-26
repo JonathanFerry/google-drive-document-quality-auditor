@@ -18,7 +18,7 @@ from drivenorm.readers import gdoc
 from drivenorm.readers.local import read_office
 from drivenorm.report import describe_baseline, summary, to_text
 from drivenorm.rules import Rules
-from drivenorm.store import status_of
+from drivenorm.store import FACTS_VERSION, BaselineInfo, status_of
 from drivenorm.text import scan_name
 from drivenorm.wishes import understand
 
@@ -118,7 +118,9 @@ def run_demo() -> None:
     print("\n\n2. A friend's Word file, compared with that baseline (no rules given)\n")
     print(to_text(compare(friend, learned)))
     print("\n\n3. The whole Drive, checked for what was missed\n")
-    audit = run_audit("made-up Drive", [status_of(f) for f in drive], learned, None, max_rows=5000)
+    info = BaselineInfo("made-up", "2026-01-01", len(learned), 0, FACTS_VERSION, 5000)
+    files = [status_of(f) for f in drive]
+    audit = run_audit("made-up Drive", files, learned, info, max_rows=5000)
     print(to_text(audit.findings) + "\n\n" + summary(audit))
     print("\n\n4. Rules in the person's own words, which outrank the baseline\n")
     result = understand(RULES)

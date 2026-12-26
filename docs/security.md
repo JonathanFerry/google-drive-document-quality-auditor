@@ -35,7 +35,7 @@ A document from someone else can be hostile. What is done about it, each with a 
 
 | Risk | Measure |
 |---|---|
-| A small file that unpacks to a huge one | Refused above 300 MB or 20,000 parts, before unpacking |
+| A small file that unpacks to a huge one | Refused above 300 MB, 40 MB of XML or 20,000 parts, before unpacking. At the limit, a spreadsheet takes about 1.4 GB of memory |
 | XML that multiplies itself or reads other files | Such entities are not expanded |
 | One cell at the far corner of a sheet | Only cells that exist are visited |
 | A huge answer from Google | Cut off at 200 MB; the file is "not checked" |
