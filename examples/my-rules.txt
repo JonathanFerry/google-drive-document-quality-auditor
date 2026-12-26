@@ -1,0 +1,11 @@
+# One rule per line, in plain words. Try it: drivenorm rules examples/my-rules.txt
+Use Georgia in Docs
+Replace em dash with -
+Remove smart quotes from Sheets
+Remove [TBD]
+Replace "(#)" titles with "#"
+Clear square bullets in Docs
+Make all links #1155cc
+Remove unused rows and columns in Sheets
+Files named "Invoice: *" belong in "Records/Invoices"
+Standardize text size

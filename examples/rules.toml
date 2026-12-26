@@ -1,0 +1,38 @@
+# A rules file in full. `drivenorm rules examples/rules.toml` checks it, and
+# --save starts using it. Every part is optional.
+
+[settings]
+min_files = 10         # fewer files than this is "not enough to judge"
+min_folder_files = 5   # the same, for one folder
+norm_share = 0.6       # a norm needs this share of the files
+rare_share = 0.1       # a value is unusual when no more than this share uses it
+
+# Only these values pass.
+[[rule]]
+feature = "font"
+kinds = ["doc"]            # "doc" or "sheet"; both when left out
+allowed = ["Georgia"]
+level = "review"           # "fix" (clearly wrong) or "review" (a person decides)
+advice = "Use Georgia"
+
+# Only these values fail. The baseline still judges the others.
+[[rule]]
+feature = "dash"
+forbidden = ["em dash"]
+advice = "Use -"
+
+# A rule for one part of the Drive. * matches anything, subfolders included.
+[[rule]]
+feature = "name style"
+path = "Reports/*"
+allowed = ["Title #1"]
+
+# Where files with a certain name belong.
+[[place]]
+name = "Invoice: *"
+folder = "Records/Invoices"
+
+# Files that are meant to look different. Without features, nothing is checked.
+[[exempt]]
+path = "Handouts/*"
+features = ["font", "body text size"]

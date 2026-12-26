@@ -1,0 +1,64 @@
+"""What is checked, and how a baseline learns each part.
+
+habit     Files choose between values (Arial or Georgia). A file is reported
+          when it uses a value that few others use and there is a clear norm.
+presence  Something a file has or has not (an error cell). It is reported when
+          few files have it. If most files have it, that is normal here.
+color     Like a habit, but only "from Google's picker" or "custom" is learned:
+          one file's shade of blue says nothing about another's.
+"""
+
+from __future__ import annotations
+
+from drivenorm.colors import GOOGLE_PALETTE
+
+HABIT = {
+    "dash": "Dashes: hyphen, en dash, em dash, minus sign",
+    "quotes": "Straight or curly quotes",
+    "arrow": "Arrows typed as -> or =>, or as symbols",
+    "font": "Font of the text",
+    "font of empty cells": "Font set on cells with nothing in them",
+    "body text size": "Text size in documents",
+    "text size": "Text size in spreadsheets",
+    "line spacing": "Line spacing of normal text",
+    "bullet": "Bullet symbol at each list level",
+    "link color": "Color of links",
+    "row height": "Height of spreadsheet rows",
+    "tab name": "Name of a document's only tab",
+    "name separator": "How a file name splits category and title",
+    "name numbering": "How numbered files are written: #1, - 1, (1) or 1",
+    "dash in name": "Dashes in file names",
+}
+PRESENCE = {
+    "hidden character": "No-break spaces, zero-width spaces and the like",
+    "box symbol": "Box characters such as □ and ❏",
+    "placeholder": "Tags such as [TBD]",
+    "long heading": "Headings long enough to be body text",
+    "yes/no text": "Columns of X, yes or no that could be checkboxes",
+    "error cell": "Cells that show an error",
+    "unused grid": "Empty rows and columns after the data",
+    "import note": "Notes left behind by an Excel import",
+    "name extension": "Office extensions on Google files",
+    "name marker": "A * at the end of a file name",
+    "name spacing": "Extra spaces in a file name",
+}
+COLOR = {
+    "text color": "Color of text",
+    "highlight color": "Highlight color in documents",
+    "cell color": "Fill color of cells",
+    "conditional formatting color": "Colors set by conditional formatting",
+}
+# Judged against the file's own folder, not the whole Drive.
+FOLDER = {"name style": "The shape of names in one folder, such as 'Category: Title'"}
+
+FEATURES = HABIT | PRESENCE | COLOR | FOLDER
+
+PICKER, CUSTOM = "a color from Google's picker", "a custom color"
+CONDITIONAL_DEFAULTS = frozenset({"#b7e1cd", "#f4c7c3", "#fce8b2"})
+
+
+def learned_value(feature: str, value: str) -> str:
+    """The value as the baseline counts it."""
+    if feature in COLOR:
+        return PICKER if value in GOOGLE_PALETTE | CONDITIONAL_DEFAULTS else CUSTOM
+    return value

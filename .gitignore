@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Anything that could hold a sign-in or someone's Drive contents. The tool keeps
+# these in ~/.config/drivenorm; this is a second line of defense.
+**/credentials*.json
+**/client_secret*.json
+**/token*.json
+*.sqlite*
+*.csv
+*.docx
+*.xlsx
+*.gdoc
+*.gsheet
+/rules.toml
+/my-rules.txt
+.env*
+.claude/

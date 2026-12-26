@@ -1,0 +1,72 @@
+"""What one file looks like: countable facts, with one example of each."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+
+SNIPPET_LENGTH = 80
+
+
+def clip(text: str, length: int = SNIPPET_LENGTH) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= length else text[: length - 1] + "…"
+
+
+def snippet_around(text: str, start: int) -> str:
+    """A short piece of ``text`` with the character at ``start`` in it."""
+    return clip(text[max(0, start - 30) : start + 50])
+
+
+@dataclass
+class FileFacts:
+    """Counts per feature. ``counts["dash"]["em dash"] == 14`` means 14 em dashes."""
+
+    file_id: str
+    name: str
+    kind: str  # "doc", "sheet" or "other": what it is compared with
+    format: str  # "Google Doc", "Word", "Excel", ...
+    path: str = ""
+    url: str = ""
+    modified: str = ""
+    counts: dict[str, Counter[str]] = field(default_factory=dict)
+    examples: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
+    in_drive: bool = True
+    notes: list[str] = field(default_factory=list)  # what could not be read
+
+    def add(
+        self, feature: str, value: str, n: int = 1, *, where: str = "", snippet: str = ""
+    ) -> None:
+        if n <= 0:
+            return
+        self.counts.setdefault(feature, Counter())[value] += n
+        self.examples.setdefault(feature, {}).setdefault(value, (where, clip(snippet)))
+
+    @property
+    def folder(self) -> str:
+        # A Drive name may contain a slash, so the name is cut off, not split off.
+        return self.path.removesuffix(self.name).rstrip("/")
+
+    @property
+    def category(self) -> str:
+        """'Invoice' in 'Invoice: March'."""
+        head, colon, _ = self.name.partition(": ")
+        return head if colon else ""
+
+    @property
+    def is_google(self) -> bool:
+        return self.format.startswith("Google")
+
+    def to_json(self) -> str:
+        return json.dumps(self.__dict__, ensure_ascii=False)
+
+    @classmethod
+    def from_json(cls, raw: str) -> FileFacts:
+        data = json.loads(raw)
+        data["counts"] = {k: Counter(v) for k, v in data["counts"].items()}
+        data["examples"] = {
+            f: {v: (e[0], e[1]) for v, e in by_value.items()}
+            for f, by_value in data["examples"].items()
+        }
+        return cls(**data)
