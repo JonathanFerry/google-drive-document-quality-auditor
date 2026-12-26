@@ -20,6 +20,7 @@ COLUMNS = ["Level", "File", "Folder", "What", "Found", "Evidence", "Suggestion",
            "First place", "Example", "Link", "Finding ID", "File ID", "Modified"]  # fmt: skip
 RUN_COLUMNS = ["Report", "Created", "Complete", "Baseline", "Rules", "Version"]
 FILE_COLUMNS = ["Status", "File", "Folder", "Type", "Detail", "Modified", "Read", "Link", "File ID"]
+SHOWN = 10  # common habits listed in the terminal
 # Characters that a terminal obeys, and marks that make text read in another order.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
@@ -49,9 +50,16 @@ def summary(audit: Audit) -> str:
         lines.append(f"{audit.unsupported:,} of other types, such as PDFs, are not checked")
     if audit.baseline and audit.baseline.not_read:
         lines.append(f"The baseline misses {audit.baseline.not_read:,} files that were not read")
+    shared = sum(map(len, audit.common.values()))
+    if shared:
+        lines.append(f"{shared:,} habits differ from the norm but are too common to report:")
+        listed = [f"  {KIND_NAMES[k]}: {v}" for k, vs in audit.common.items() for v in vs]
+        lines += listed[:SHOWN]
+        if shared > SHOWN:
+            lines.append(f"  … and {shared - SHOWN:,} more; --json and --sheet list them all")
     base = f"baseline {audit.baseline.baseline_id}" if audit.baseline else "no baseline"
     lines.append(f"Report {audit.report_id} · {base} · rules {audit.rules}")
-    return "\n".join(lines)
+    return "\n".join(printable(line) for line in lines)
 
 
 def to_text(findings: Sequence[Finding]) -> str:
@@ -138,6 +146,11 @@ def about(audit: Audit) -> list[list[str]]:
         *([f"Setting {k}", f"{v}"] for k, v in audit.settings.items()),
         ["Rows read per tab", f"at most {audit.max_rows:,}"],
         *([f"Not judged in {KIND_NAMES[k]}", ", ".join(v)] for k, v in audit.unjudged.items()),
+        *(
+            ["Too common to report", f"{KIND_NAMES[k]}: {v}"]
+            for k, vs in audit.common.items()
+            for v in vs
+        ),
         ["drivenorm / extraction version", _version(audit)],
         *(["Please note", limit] for limit in LIMITS),
     ]

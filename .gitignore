@@ -25,6 +25,8 @@ htmlcov/
 *.csv
 *.docx
 *.xlsx
+!tests/data/*.docx
+!tests/data/*.xlsx
 *.gdoc
 *.gsheet
 /rules.toml

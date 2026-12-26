@@ -15,7 +15,7 @@ from typing import Any
 
 import drivenorm
 from drivenorm.baseline import Baseline
-from drivenorm.compare import NOTE, Finding, compare, duplicate_names
+from drivenorm.compare import NOTE, THIN, Finding, compare, duplicate_names
 from drivenorm.store import (
     COMPLETE,
     FACTS_VERSION,
@@ -55,6 +55,7 @@ class Audit:
     settings: dict[str, float]
     max_rows: int
     unjudged: dict[str, list[str]] = field(default_factory=dict)
+    common: dict[str, list[str]] = field(default_factory=dict)
     unsupported: int = 0
     created: str = field(default_factory=now)
 
@@ -96,6 +97,7 @@ class Audit:
             "max_rows": self.max_rows,
             "coverage": {**self.statuses, "unsupported type": self.unsupported},
             "not_judged": self.unjudged,
+            "too_common_to_report": self.common,
             "limits": list(LIMITS),
             "files": [
                 {k: v for k, v in f.__dict__.items() if k != "facts"} for f in self.files
@@ -126,7 +128,14 @@ def run_audit(
     files.sort(key=lambda f: (f.path, f.file_id))
     readable = [f.facts for f in files if f.facts]
     alone = len(files) == 1
-    findings = [found for facts in readable for found in compare(facts, baseline, thin=alone)]
+    findings: list[Finding] = []
+    unjudged = {} if alone else {k: set(v) for k, v in baseline.unjudged().items()}
+    for facts in readable:
+        for found in compare(facts, baseline):
+            if found.feature == THIN and not alone:  # said once for all files
+                unjudged.setdefault(facts.kind, set()).update(found.found.split(", "))
+            else:
+                findings.append(found)
     if duplicates:
         findings += duplicate_names(readable, rules)
     for f in files:
@@ -144,5 +153,6 @@ def run_audit(
         scope, files, findings, info, rules.fingerprint,
         len(rules.rules) + len(rules.places) + len(rules.exemptions),
         dict(rules.settings.__dict__), max_rows,
-        {} if alone else baseline.unjudged(), unsupported,
+        {k: sorted(v) for k, v in sorted(unjudged.items())},
+        {} if alone else baseline.common(), unsupported,
     )  # fmt: skip

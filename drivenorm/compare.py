@@ -100,6 +100,7 @@ class _File:
         if not self.facts.is_google and not self.exempt("file format"):
             yield self.format()
         thin: list[str] = []
+        place = [] if self.exempt("location") else list(self.place())
         for feature, values in self.facts.counts.items():
             if self.exempt(feature):
                 continue
@@ -110,15 +111,15 @@ class _File:
             if any(r.allowed is not None for r in rules):
                 continue
             if feature in FOLDER:
-                yield from self.name_style()
+                if not place:  # the names of a folder it is not at home in say nothing
+                    yield from self.name_style()
                 continue
             for track, part in tracks(feature, values).items():
                 if self.baseline.total(self.facts.kind, track) < self.rules.settings.min_files:
                     thin.append(track)
                 else:
                     yield from self.by_baseline(feature, track, part)
-        if not self.exempt("location"):
-            yield from self.place()
+        yield from place
         if thin:
             kind = KIND_NAMES[self.facts.kind]
             few = f"Fewer than {self.rules.settings.min_files} comparable {kind}"

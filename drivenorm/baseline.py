@@ -151,6 +151,26 @@ class Baseline:
         """What files of this kind have shown, in a fixed order."""
         return sorted({t for (k, t), n in self.files_with.items() if k == kind and n})
 
+    def common(self) -> dict[str, list[str]]:
+        """Per kind, what differs from the habit but is too common to be called unusual.
+        It is in no finding, and a mistake that many files share would hide there."""
+        found: dict[str, list[str]] = {}
+        for kind in sorted({k for k, _ in self.files_with}):
+            for track in self.tracks(kind):
+                norm = self.norm(kind, track)
+                if not norm:
+                    continue
+                if track in PRESENCE:
+                    others = {track: norm.total - norm.files}
+                else:
+                    used = self.files_using[kind, track]
+                    others = {f"{track}: {v}": used[v] for v in sorted(used) if v != norm.value}
+                for label, n in others.items():
+                    if n and not self.is_rare(n, norm.total):
+                        said = f"{label} ({n:,} of {norm.total:,} files)"
+                        found.setdefault(kind, []).append(said)
+        return found
+
     def unjudged(self) -> dict[str, list[str]]:
         """Per kind, what the baseline cannot judge: too few files, or no clear habit."""
         kinds = sorted({k for k, _ in self.files_with})
