@@ -244,7 +244,11 @@ class FakeGoogle:
         tab = range.split("!")[0].strip("'")
 
         def answer():
-            return {"values": [r[:1] for r in self.grids[spreadsheetId][tab]]}
+            # Like Google, without the empty cells at the end of a row.
+            width = 1 if range.endswith(":A") else 26
+            rows = [r[:width] for r in self.grids[spreadsheetId][tab]]
+            return {"values": [r[: max((n + 1 for n, v in enumerate(r) if v), default=0)]
+                               for r in rows]}  # fmt: skip
 
         return self._answer("values get", spreadsheetId, answer)
 

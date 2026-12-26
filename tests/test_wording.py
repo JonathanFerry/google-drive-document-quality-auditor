@@ -106,28 +106,32 @@ def test_duplicates_respect_either_kind_of_exemption():
 # --- habits that are too common to be unusual ---
 
 
+def shared(*files):
+    audit = run_audit(
+        "x", [status_of(f) for f in files], Baseline(Rules(), files), None, max_rows=5
+    )
+    return audit.common, audit.unjudged
+
+
 def many(having):
     files = [make(n, dash="em dash" if n < having else "hyphen") for n in range(20)]
     for f in files[:having]:
         f.add("placeholder", "[TBD]")
-    return Baseline(Rules(), files)
+    return shared(*files)
 
 
 def test_a_mistake_that_many_files_share_is_listed():
-    assert many(3).common() == {
-        "doc": ["dash: em dash (3 of 20 files)", "placeholder (3 of 20 files)"]
-    }
-    assert many(2).common() == many(0).common() == {}  # unusual enough for findings; none
-    assert "dash" in many(10).unjudged()["doc"] and many(10).common() == {}
+    both = ["dash: em dash (3 of 20 files)", "placeholder (3 of 20 files)"]
+    assert many(3) == ({"doc": both}, {})
+    assert many(2) == many(0) == ({}, {})  # unusual enough for findings; none
+    assert many(10) == ({}, {"doc": ["dash", "placeholder"]})
 
 
 def test_each_kind_of_file_is_listed_apart():
     files = [make(n, dash="em dash" if n < 3 else "hyphen") for n in range(20)]
     sheets = [make(50 + n, kind="sheet", fmt="Google Sheet", dash="hyphen") for n in range(4)]
-    baseline = Baseline(Rules(), files + sheets)
-    assert list(baseline.common()) == ["doc"]
-    assert baseline.unjudged() == {"sheet": ["dash"]}
-    assert baseline.tracks("sheet") == ["dash"]
+    common, unjudged = shared(*files, *sheets)
+    assert list(common) == ["doc"] and unjudged == {"sheet": ["dash"]}
 
 
 def test_the_summary_lists_the_first_ten_and_counts_the_rest():

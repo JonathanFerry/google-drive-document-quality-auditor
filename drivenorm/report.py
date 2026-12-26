@@ -22,7 +22,7 @@ RUN_COLUMNS = ["Report", "Created", "Complete", "Baseline", "Rules", "Version"]
 FILE_COLUMNS = ["Status", "File", "Folder", "Type", "Detail", "Modified", "Read", "Link", "File ID"]
 SHOWN = 10  # common habits listed in the terminal
 # Characters that a terminal obeys, and marks that make text read in another order.
-CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
 
 
 def row(f: Finding) -> list[str]:
@@ -57,6 +57,11 @@ def summary(audit: Audit) -> str:
         lines += listed[:SHOWN]
         if shared > SHOWN:
             lines.append(f"  … and {shared - SHOWN:,} more; --json and --sheet list them all")
+    if audit.idle:
+        more = f" and {len(audit.idle) - SHOWN:,} more" if len(audit.idle) > SHOWN else ""
+        lines.append(
+            f"{len(audit.idle):,} of your rules fit no file: {', '.join(audit.idle[:SHOWN])}{more}"
+        )
     base = f"baseline {audit.baseline.baseline_id}" if audit.baseline else "no baseline"
     lines.append(f"Report {audit.report_id} · {base} · rules {audit.rules}")
     return "\n".join(printable(line) for line in lines)
@@ -96,6 +101,15 @@ def to_csv(audit: Audit, path: Path) -> None:
     writer.writerow(COLUMNS + RUN_COLUMNS)
     writer.writerows([_plain(v) for v in row(f) + run] for f in audit.findings)
     write_private(path, "\ufeff" + out.getvalue())  # the mark tells Excel that it is UTF-8
+
+
+def replaceable(path: Path) -> bool:
+    """Is there nothing at this place yet, or an earlier report? Any other file is kept."""
+    if not path.is_file() or not path.stat().st_size:
+        return True
+    with path.open("rb") as old:
+        start = old.read(200)
+    return start.startswith((("\ufeff" + ",".join(COLUMNS)).encode(), b'{\n "report_id"'))
 
 
 def to_json(audit: Audit, path: Path) -> None:
@@ -141,8 +155,11 @@ def about(audit: Audit) -> list[list[str]]:
     ]
     if b and b.not_read:
         lines.append(["Baseline misses", f"{b.not_read:,} files that could not be read"])
+    if b:
+        lines.append(["Rows read per tab for the baseline", f"at most {b.max_rows:,}"])
     lines += [
         ["Rules", f"{audit.rules}, {audit.rule_count:,} in all"],
+        *(["Rule that fits no file", idle] for idle in audit.idle),
         *([f"Setting {k}", f"{v}"] for k, v in audit.settings.items()),
         ["Rows read per tab", f"at most {audit.max_rows:,}"],
         *([f"Not judged in {KIND_NAMES[k]}", ", ".join(v)] for k, v in audit.unjudged.items()),

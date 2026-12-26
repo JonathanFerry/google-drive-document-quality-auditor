@@ -6,7 +6,8 @@
     Files named "Invoice: *" belong in "Records/Invoices"
 
 This is pattern matching on this computer, not an AI model: nothing is sent
-anywhere, and a line it does not recognize is reported, never guessed at.
+anywhere. A line is used only if it starts with a word that says what to do and holds
+no word that limits it. Every other line is reported, never guessed at.
 """
 
 from __future__ import annotations
@@ -38,7 +39,22 @@ DASHES = {
 AVOID = re.compile(r"(?:(?:never|do not|don't) use|avoid|no|stop using)(?: using)? (.+)")
 INSTEAD = re.compile(r"(?:use|prefer) (.+?),? (?:(?:and )?not|instead of|rather than) (.+)")
 # A line with one of these says when to leave something alone, which no rule here can.
-LIMITS = re.compile(r"\b(never|not|don't|except|unless|only if)\b")
+LIMITS = re.compile(
+    r"\b(never|not|don't|except|unless|but|if|when|outside|out of|apart from|aside from|other than|"
+    r"besides|ignore|skip|fine|ok|okay|allowed|acceptable|optional|where)\b"
+)
+# What a line can open with. These name what is right ...
+WANTED = ("use", "prefer", "keep")
+# ... and these name what is wrong, or what has to be the same everywhere.
+UNWANTED = frozenset({
+    "address", "change", "clean", "clear", "convert", "correct", "delete", "demote", "ensure",
+    "find", "fix", "make", "normalise", "normalize", "organise", "organize", "remove", "rename",
+    "repair", "replace", "resolve", "set", "standardise", "standardize", "standardized", "swap",
+    "switch", "trim", "turn", "unresolved",
+})  # fmt: skip
+
+
+SPLIT = re.compile(r"\b(?:with|to|into)\b")
 
 
 @dataclass
@@ -57,12 +73,12 @@ class Line:
     @property
     def target(self) -> str:
         """What comes after 'with' or 'to'."""
-        parts = re.split(r"\b(?:with|to|into)\b", self.text, maxsplit=1)
+        parts = SPLIT.split(self.text, maxsplit=1)
         return parts[1].strip() if len(parts) == 2 else ""
 
     @property
     def source(self) -> str:
-        return re.split(r"\b(?:with|into)\b", self.text, maxsplit=1)[0]
+        return SPLIT.split(self.text, maxsplit=1)[0]
 
 
 @dataclass
@@ -82,6 +98,7 @@ def tidy(raw: str) -> Line:
     sheet = re.search(r"\b(g?sheets?|spreadsheets?|excel|cells?)\b", text)
     doc = re.search(r"\b(g?docs?|documents?|word)\b(?! titles?| names?)", text)
     slides = re.search(r"\b(g?slides?|presentations?|powerpoint|decks?)\b", text)
+    text = re.sub(r"^always (?!be\b)", "", text)
     avoid, instead = AVOID.fullmatch(text), INSTEAD.fullmatch(text)
     if avoid:
         text = f"remove {avoid[1]}"
@@ -94,28 +111,30 @@ def tidy(raw: str) -> Line:
 
 
 def font_name(text: str) -> str:
+    text = text.lower()
     return FONT_ALIASES.get(text) or next(f for f in FONTS if f.lower() == text)
+
+
+def _fonts(text: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(font_name(m[0]) for m in FONT.finditer(text)))
 
 
 def _font(line: Line) -> list[Rule] | None:
     if not re.search(r"\bfonts?\b", line.text) and not FONT.search(line.text):
         return None
-    wanted = FONT.search(line.target) or (
-        FONT.search(line.text) if re.search(r"\b(use|only|everything in)\b", line.text) else None
-    )
+    wanted = _fonts(line.target)
+    if not wanted and re.search(r"\b(use|only|everything in)\b", line.text):
+        wanted = _fonts(line.text)
     if not wanted:
-        unwanted = (
-            FONT.search(line.text) if re.match(r"(change|remove|replace)\b", line.text) else None
-        )
+        unwanted = _fonts(line.text) if re.match(r"(change|remove|replace)\b", line.text) else ()
         if not unwanted:
             return None
-        font = font_name(unwanted[0])
-        return [Rule("font", line.kinds, "review", "Use your usual font", forbidden=(font,))]
-    font = font_name(wanted[0])
-    advice = f"Use {font}, unless the file should keep its own font"
-    rules = [Rule("font", line.kinds, "review", advice, (font,))]
+        return [Rule("font", line.kinds, "review", "Use your usual font", forbidden=unwanted)]
+    said = " or ".join(wanted)
+    advice = f"Use {said}, unless the file should keep its own font"
+    rules = [Rule("font", line.kinds, "review", advice, wanted)]
     if "sheet" in line.kinds:
-        rules.append(Rule("font of empty cells", ("sheet",), "fix", f"Use {font}", (font,)))
+        rules.append(Rule("font of empty cells", ("sheet",), "fix", f"Use {said}", wanted))
     return rules
 
 
@@ -137,7 +156,7 @@ def _quotes(line: Line) -> list[Rule] | None:
     straight = bool(re.search(r"\b(regular|straight|plain)\b", line.source))
     if curly == straight:
         return None
-    if re.match(r"(use|keep)\b", line.text):
+    if line.text.startswith(WANTED):
         curly = not curly
     bad, good = ("curly", "straight") if curly else ("straight", "curly")
     return [Rule("quotes", line.kinds, "fix", f"Use {good} quotes", forbidden=(bad,))]
@@ -304,12 +323,12 @@ def describe(rule: Rule) -> str:
 def matchers(line: Line) -> tuple[Callable[[Line], list[Rule] | None], ...]:
     """Most lines name what is wrong. One that starts with "use" or "keep" names what is
     right, so what would forbid the thing it names must not see it."""
-    first = line.text.split(maxsplit=1)[0]
-    if first in ("use", "prefer"):
-        return (_link, _quotes, _font, _bullets)
-    if first in ("keep", "allow", "leave"):
-        return (_quotes,) if first == "keep" else ()
-    return () if line.limited else MATCHERS
+    first = re.split(r"[\s:,]", line.text, maxsplit=1)[0]
+    if line.limited or first not in (*WANTED, *UNWANTED):
+        return ()
+    if first in WANTED:
+        return (_quotes,) if first == "keep" else (_link, _quotes, _font, _bullets)
+    return MATCHERS
 
 
 def understand(text: str) -> Understood:

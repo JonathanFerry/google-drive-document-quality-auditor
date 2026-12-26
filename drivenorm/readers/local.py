@@ -19,6 +19,8 @@ FORMATS = {
 MAX_BYTES = 50_000_000
 MAX_UNPACKED = 300_000_000  # an Office file is a zip; a small one can unpack to a huge one
 MAX_PARTS = 20_000
+# Reading XML takes 10 to 30 times its size in memory. Pictures are never unpacked.
+MAX_XML = 40_000_000
 
 
 class Unreadable(ValueError):
@@ -30,10 +32,19 @@ def _check_zip(data: bytes) -> None:
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
             parts = archive.infolist()
+            if len(parts) <= MAX_PARTS:
+                xml = sum(p.file_size for p in parts if _may_be_xml(archive, p))
     except zipfile.BadZipFile as error:
         raise Unreadable("damaged, protected by a password, or not an Office file") from error
-    if len(parts) > MAX_PARTS or sum(p.file_size for p in parts) > MAX_UNPACKED:
+    if len(parts) > MAX_PARTS or sum(p.file_size for p in parts) > MAX_UNPACKED or xml > MAX_XML:
         raise Unreadable("unpacks to far more than a normal document")
+
+
+def _may_be_xml(archive: zipfile.ZipFile, part: zipfile.ZipInfo) -> bool:
+    """By its first bytes, because the name of a part can say anything."""
+    with archive.open(part) as source:
+        start = source.read(64).lstrip(b"\xef\xbb\xbf\xff\xfe\0 \t\r\n")
+    return not start or start.startswith(b"<")
 
 
 def read_office(data: bytes, facts: FileFacts, max_rows: int) -> FileFacts:

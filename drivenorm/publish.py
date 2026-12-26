@@ -3,7 +3,7 @@
 A report is made in steps that can each fail, so:
   - The file carries the report's ID as a property from the moment it exists. After a
     lost reply the Drive is searched for that ID before anything is made again.
-  - It is called INCOMPLETE until every row has been written and counted back.
+  - It is called INCOMPLETE until every row has been written and read back.
   - Running the same check again finishes an unfinished report, or gives the link of
     the finished one.
 """
@@ -27,6 +27,8 @@ from drivenorm.drive import (
 )
 from drivenorm.report import tables
 
+Rows = list[list[str]]
+
 STATE_KEY = "drivenormState"
 UNFINISHED = "INCOMPLETE - "
 FIELDS = "id,name,webViewLink,properties,createdTime"
@@ -36,15 +38,24 @@ RECHECKS = 3  # a new file can take a moment to show up in a search
 
 
 def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callable[[str], None]
-            ) -> str:  # fmt: skip
-    """Returns the link. ``remember`` is told the file's ID as soon as there is one."""
-    found = _find(drive, audit.report_id)
-    if found and found["properties"].get(STATE_KEY) == "complete":
-        return str(found["webViewLink"])
-    report = found or _create(drive, audit.report_id, UNFINISHED + title)
+            ) -> tuple[str, bool]:  # fmt: skip
+    """Returns the link, and whether the report is new. ``remember`` is told the file's ID
+    as soon as there is one."""
+    found, tabs = _find(drive, audit.report_id), tables(audit)
+    done = [f for f in found if f["properties"].get(STATE_KEY) == "complete"]
+    for report in done:
+        # Someone may have changed it since. Then it is theirs: leave it, and make a new one.
+        if _same(drive, report["id"], "Findings", tabs["Findings"]):
+            return str(report["webViewLink"]), False
+    unfinished = [f for f in found if f not in done]
+    report = (
+        unfinished[0]
+        if unfinished
+        else _create(drive, audit.report_id, UNFINISHED + title, {f["id"] for f in found})
+    )
     remember(report["id"])
     try:
-        _fill(drive, report["id"], tables(audit), font)
+        _fill(drive, report["id"], tabs, font)
         body = {"name": title, "properties": {STATE_KEY: "complete"}}
         drive.execute(drive.drive.files().update(fileId=report["id"], body=body, fields="id"))
     except HttpError as error:
@@ -52,18 +63,35 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
             f"The report was not finished (Google answered {error.resp.status}). It is called "
             f"'{report['name']}'. Run the same check again to finish it"
         ) from error
-    return str(report["webViewLink"])
+    return str(report["webViewLink"]), True
 
 
-def _find(drive: Drive, report_id: str) -> dict[str, Any] | None:
-    """The report with this ID; the oldest, should there be several."""
+def _find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
+    """The reports with this ID, the oldest first."""
     q = f"trashed = false and properties has {{ key='{REPORT_KEY}' and value='{report_id}' }}"
     request = drive.drive.files().list(q=q, fields=f"files({FIELDS})", pageSize=10)
     files = drive.execute(request).get("files", [])
-    return min(files, key=lambda f: (f.get("createdTime", ""), f["id"])) if files else None
+    return sorted(files, key=lambda f: (f.get("createdTime", ""), f["id"]))
 
 
-def _create(drive: Drive, report_id: str, name: str) -> dict[str, Any]:
+def _same(drive: Drive, fid: str, title: str, rows: Rows) -> bool:
+    """Is every cell there? Spaces and control characters are left out, because Google may
+    store them in another way."""
+
+    def plain(rows: Rows) -> Rows:
+        cells = [["".join(c for c in v if c.isprintable() and c != " ") for v in r] for r in rows]
+        return [r[: max((n + 1 for n, v in enumerate(r) if v), default=0)] for r in cells]
+
+    request = drive.sheets.spreadsheets().values().get(spreadsheetId=fid, range=f"'{title}'!A1:Z")
+    try:
+        return plain(drive.execute(request).get("values", [])) == plain(rows)
+    except HttpError as error:
+        if error.resp.status == 400:  # there is no such tab any more
+            return False
+        raise
+
+
+def _create(drive: Drive, report_id: str, name: str, known: set[str]) -> dict[str, Any]:
     body = {
         "name": name,
         "mimeType": GOOGLE_SHEET,
@@ -80,15 +108,15 @@ def _create(drive: Drive, report_id: str, name: str) -> dict[str, Any]:
                 raise
             for check in range(RECHECKS):  # it may have been made all the same
                 time.sleep(2 * (check + 1))
-                found = _find(drive, report_id)
-                if found:
-                    return found
+                made_after_all = [f for f in _find(drive, report_id) if f["id"] not in known]
+                if made_after_all:
+                    return made_after_all[0]
             if attempt == CREATE_ATTEMPTS:
                 raise DriveError("Google did not make the report. Run this again") from error
     raise AssertionError("unreachable")
 
 
-def _fill(drive: Drive, fid: str, tabs: dict[str, list[list[str]]], font: str) -> None:
+def _fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
     """Every step sets a state, so doing it twice gives the same as doing it once."""
     api = drive.sheets.spreadsheets()
     fields = "sheets.properties(sheetId,title)"
@@ -126,11 +154,9 @@ def _fill(drive: Drive, fid: str, tabs: dict[str, list[list[str]]], font: str) -
                     body={"values": rows[start : start + BATCH]},
                 )
             )
-        answer = drive.execute(values.get(spreadsheetId=fid, range=f"'{title}'!A1:A"))
-        written = len(answer.get("values", []))
-        if written != len(rows):
+        if not _same(drive, fid, title, rows):
             raise DriveError(
-                f"The report has {written:,} rows in '{title}' instead of {len(rows):,}. "
+                f"The report's tab '{title}' is not what was sent. "
                 "Run the same check again to finish it"
             )
     look = {"textFormat": {"fontFamily": font}}
@@ -148,7 +174,7 @@ def _fill(drive: Drive, fid: str, tabs: dict[str, list[list[str]]], font: str) -
     change(requests)
 
 
-def _grid(sheet_id: int, rows: list[list[str]]) -> dict[str, Any]:
+def _grid(sheet_id: int, rows: Rows) -> dict[str, Any]:
     # Google does not allow a tab in which every row is frozen.
     size = {"rowCount": max(len(rows), 2), "columnCount": len(rows[0]), "frozenRowCount": 1}
     fields = ",".join(f"gridProperties.{k}" for k in size)

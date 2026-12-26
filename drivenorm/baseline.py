@@ -12,7 +12,7 @@ not be read and, for things a file may simply not have, files read only in part.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import NamedTuple
 
@@ -41,8 +41,13 @@ def top(counter: Counter[str]) -> tuple[str, int] | None:
 
 
 class Baseline:
-    def __init__(self, rules: Rules, files: Iterable[FileFacts] = ()) -> None:
+    """``paths`` says where files are now, if they moved since the baseline was recorded:
+    a file that was put in an exempt folder no longer counts."""
+
+    def __init__(self, rules: Rules, files: Iterable[FileFacts] = (),
+                 paths: Mapping[str, str] | None = None) -> None:  # fmt: skip
         self.rules = rules
+        self.paths = paths or {}
         self.files: dict[str, FileFacts] = {}
         self.formats: Counter[str] = Counter()
         self.files_with: Counter[Key] = Counter()
@@ -54,16 +59,19 @@ class Baseline:
         self.folder_styles: defaultdict[str, Counter[str]] = defaultdict(Counter)
         self.category_folders: defaultdict[str, Counter[str]] = defaultdict(Counter)
         for facts in files:
-            if facts.file_id not in self.files and not rules.exempt(facts.path):
+            if facts.file_id not in self.files and not rules.exempt(self._path(facts)):
                 self.files[facts.file_id] = facts
                 self._count(facts, 1)
+
+    def _path(self, facts: FileFacts) -> str:
+        return self.paths.get(facts.file_id, facts.path)
 
     def __len__(self) -> int:
         return len(self.files)
 
     def _count(self, facts: FileFacts, sign: int) -> None:
         def exempt(check: str) -> bool:
-            return self.rules.exempt(facts.path, check)
+            return self.rules.exempt(self._path(facts), check)
 
         if not exempt("file format"):
             self.formats[facts.format] += sign
@@ -150,29 +158,3 @@ class Baseline:
     def tracks(self, kind: str) -> list[str]:
         """What files of this kind have shown, in a fixed order."""
         return sorted({t for (k, t), n in self.files_with.items() if k == kind and n})
-
-    def common(self) -> dict[str, list[str]]:
-        """Per kind, what differs from the habit but is too common to be called unusual.
-        It is in no finding, and a mistake that many files share would hide there."""
-        found: dict[str, list[str]] = {}
-        for kind in sorted({k for k, _ in self.files_with}):
-            for track in self.tracks(kind):
-                norm = self.norm(kind, track)
-                if not norm:
-                    continue
-                if track in PRESENCE:
-                    others = {track: norm.total - norm.files}
-                else:
-                    used = self.files_using[kind, track]
-                    others = {f"{track}: {v}": used[v] for v in sorted(used) if v != norm.value}
-                for label, n in others.items():
-                    if n and not self.is_rare(n, norm.total):
-                        said = f"{label} ({n:,} of {norm.total:,} files)"
-                        found.setdefault(kind, []).append(said)
-        return found
-
-    def unjudged(self) -> dict[str, list[str]]:
-        """Per kind, what the baseline cannot judge: too few files, or no clear habit."""
-        kinds = sorted({k for k, _ in self.files_with})
-        found = {k: [t for t in self.tracks(k) if not self.norm(k, t)] for k in kinds}
-        return {k: ts for k, ts in found.items() if ts}

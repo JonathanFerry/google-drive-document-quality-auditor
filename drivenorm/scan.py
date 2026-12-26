@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from typing import Any
+from typing import Any, Literal
 
 from drivenorm.drive import GOOGLE_SHEET, Drive
 from drivenorm.facts import FileFacts
@@ -17,8 +17,10 @@ from drivenorm.store import Store
 READERS, SHEET_READERS = 6, 3
 
 
-def scan(drive: Drive, store: Store) -> int:
+def scan(drive: Drive, store: Store, record: Literal["no", "if complete", "yes"] = "no") -> int:
     """Read new and changed files. Returns how many files could not be read.
+
+    ``record`` makes the result the baseline, before another scan can change it.
 
     An error that every file would meet stops the scan. What was read by then is kept,
     and the next scan goes on from there.
@@ -49,4 +51,7 @@ def scan(drive: Drive, store: Store) -> int:
                 if not job.cancelled() and not job.exception():
                     store.save(job.result(), drive.max_rows)
         store.finish(drive.unsupported)
-        return store.not_read()
+        missed = store.not_read()
+        if record == "yes" or (record == "if complete" and not missed):
+            store.record_baseline(drive.max_rows)
+        return missed

@@ -11,20 +11,36 @@ import math
 import re
 import tomllib
 from dataclasses import dataclass, field
-from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from drivenorm.colors import GOOGLE_PALETTE
-from drivenorm.features import CHECKS, COLOR, FEATURES
+from drivenorm.features import CHECKS, COLOR, FEATURES, KINDS_WITH
 from drivenorm.text import PATTERNS
 
 KINDS = ("doc", "sheet", "slide")
 PALETTE_WORD = "google palette"
+FONTS = frozenset({"font", "font of empty cells"})
 
 
 class RulesError(ValueError):
     """The rules file says something this tool cannot use."""
+
+
+@lru_cache(maxsize=4096)
+def _pattern(pattern: str) -> re.Pattern[str]:
+    return re.compile(".*".join(map(re.escape, pattern.split("*"))), re.S)
+
+
+def matches(text: str, pattern: str) -> bool:
+    """``*`` stands for anything. Every other character, also [ and ?, is itself."""
+    return _pattern(pattern).fullmatch(text) is not None
+
+
+def inside(path: str, pattern: str) -> bool:
+    """Is this file at ``pattern``, or in a folder that fits it?"""
+    return matches(path, pattern) or matches(path, f"{pattern}/*")
 
 
 @dataclass(frozen=True)
@@ -38,9 +54,18 @@ class Rule:
     path: str = "*"
 
     def applies(self, kind: str, path: str) -> bool:
-        return kind in self.kinds and fnmatchcase(path, self.path)
+        return kind in self.kinds and inside(path, self.path)
+
+    @property
+    def narrowness(self) -> int:
+        """A longer path stands for a smaller part of the Drive."""
+        return len(self.path.replace("*", ""))
 
     def breaks(self, value: str) -> bool:
+        if self.feature in FONTS:  # Google and Word take a font by its name in any case
+            value = value.casefold()
+            named = {v.casefold() for v in self.allowed or self.forbidden}
+            return (value in named) == (self.allowed is None)
         if self.allowed is None:
             return value in self.forbidden
         if value in self.allowed:
@@ -62,7 +87,7 @@ class Exemption:
     features: tuple[str, ...] = ()  # empty: every check, and the file leaves the baseline
 
     def covers(self, path: str, check: str) -> bool:
-        return fnmatchcase(path, self.path) and (not self.features or check in self.features)
+        return inside(path, self.path) and (not self.features or check in self.features)
 
 
 @dataclass(frozen=True)
@@ -82,11 +107,23 @@ class Rules:
     settings: Settings = field(default_factory=Settings)
 
     def find(self, kind: str, path: str, feature: str) -> list[Rule]:
-        return [r for r in self.rules if r.feature == feature and r.applies(kind, path)]
+        """The rules for one feature of one file. "Only these values" for a part of the
+        Drive replaces what is said about a larger part."""
+        found = [r for r in self.rules if r.feature == feature and r.applies(kind, path)]
+        closest = max((r.narrowness for r in found if r.allowed is not None), default=0)
+        return [r for r in found if r.narrowness >= closest]
 
     def exempt(self, path: str, check: str = "") -> bool:
         """Is this check off for this path? Without a check: are all of them off?"""
         return any(e.covers(path, check) for e in self.exemptions)
+
+    def without_files(self, files: list[tuple[str, str]]) -> list[str]:
+        """Paths and names in the rules that fit none of these (path, name) pairs. Often
+        that is a typing mistake, and the rule would do nothing without a word."""
+        paths = [e.path for e in self.exemptions] + [r.path for r in self.rules]
+        idle = [p for p in dict.fromkeys(paths) if not any(inside(path, p) for path, _ in files)]
+        names = dict.fromkeys(p.name for p in self.places)
+        return idle + [n for n in names if not any(matches(name, n) for _, name in files)]
 
     @property
     def fingerprint(self) -> str:
@@ -146,6 +183,19 @@ def _check(name: str, known: dict[str, str]) -> str:
     return name
 
 
+def _path(raw: Any, what: str) -> str:
+    return _text(_text(raw, what).strip().strip("/"), what)
+
+
+def _same(feature: str, value: str) -> str:
+    """A value the way the readers write it: 1.0 is 1, 11.0 pt is 11 pt, #ABCDEF is #abcdef."""
+    if value.startswith("#") and feature in {*COLOR, "link color"}:
+        return value.lower()
+    if feature in ("line spacing", "body text size", "text size"):
+        return re.sub(r"^(\d+)(?:\.0+|(\.\d*?[1-9])0+)(?= pt$|$)", r"\1\2", value)
+    return value
+
+
 def _rule(raw: Any) -> Rule:
     keys = {"feature", "kinds", "allowed", "forbidden", "level", "advice", "path"}
     raw = _table(raw, keys, "rule")
@@ -156,12 +206,17 @@ def _rule(raw: Any) -> Rule:
     kinds = _texts(raw.get("kinds", list(KINDS)), f"{what}: kinds")
     if not kinds or set(kinds) - set(KINDS):
         raise RulesError(f"{what}: kinds can be {', '.join(KINDS)}")
+    having = KINDS_WITH.get(feature, KINDS)
+    if "kinds" in raw and set(kinds) - set(having):
+        raise RulesError(f"{what}: only files of the kind {' or '.join(having)} have it")
     if raw.get("level", "fix") not in ("fix", "review"):
         raise RulesError(f"{what}: level must be fix or review")
     allowed = _texts(raw["allowed"], f"{what}: allowed") if "allowed" in raw else None
     forbidden = _texts(raw.get("forbidden", []), f"{what}: forbidden")
     if allowed is None and not forbidden:
         raise RulesError(f"{what}: forbidden is empty, so the rule would do nothing")
+    allowed = None if allowed is None else tuple(_same(feature, v) for v in allowed)
+    forbidden = tuple(_same(feature, v) for v in forbidden)
     for value in (*(allowed or ()), *forbidden):
         if not re.fullmatch(VALUES.get(feature, "(?s).+"), value):
             raise RulesError(
@@ -175,7 +230,7 @@ def _rule(raw: Any) -> Rule:
         _text(raw["advice"], f"{what}: advice") if "advice" in raw else "",
         allowed,
         forbidden,
-        _text(raw.get("path", "*"), f"{what}: path"),
+        _path(raw.get("path", "*"), f"{what}: path"),
     )
 
 
@@ -203,15 +258,25 @@ def _contradictions(rules: list[Rule]) -> None:
             groups.setdefault((rule.feature, kind, rule.path), []).append(rule)
     for (feature, kind, path), group in groups.items():
         allowed = [_expand(r.allowed) for r in group if r.allowed is not None]
-        forbidden = {v for r in group for v in r.forbidden}
+        # What a larger part of the Drive allows can be forbidden in this one, but not all of it.
+        wider = [
+            r for (f, k, p), rs in groups.items()
+            if (f, k) == (feature, kind) and p != path and inside(path, p)
+            for r in rs if r.allowed
+        ]  # fmt: skip
+        none_left = not allowed and any(
+            all(any(r.breaks(v) for r in group) for v in _expand(w.allowed)) for w in wider
+        )
         named = {v for r in group for v in r.allowed or ()}
+        clash = any(r.breaks(v) for r in group if r.allowed is None for v in named)
         nothing_left = len(allowed) > 1 and any(allowed) and not set.intersection(*allowed)
-        if named & forbidden or nothing_left:
+        if clash or nothing_left or none_left:
             place = "" if path == "*" else f" in {path}"
             raise RulesError(f"the rules for '{feature}' of a {kind}{place} contradict each other")
 
 
-def _expand(values: tuple[str, ...]) -> set[str]:
+def _expand(values: tuple[str, ...] | None) -> set[str]:
+    values = values or ()
     return set(values) | (set(GOOGLE_PALETTE) if PALETTE_WORD in values else set())
 
 
@@ -234,7 +299,7 @@ def parse_rules(text: str) -> Rules:
         names = _texts(raw.get("features", []), "exempt: features")
         if "features" in raw and not names:
             raise RulesError("exempt: features is empty. Leave it out to exempt a file from all")
-        path = _text(raw.get("path"), "exempt: path")
+        path = _path(raw.get("path"), "exempt: path")
         exemptions.append(Exemption(path, tuple(_check(n, CHECKS) for n in names)))
     return Rules(rules, places, exemptions, settings)
 

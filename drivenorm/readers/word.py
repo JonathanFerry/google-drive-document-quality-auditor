@@ -53,6 +53,10 @@ HIGHLIGHTS = {
 }
 # Text boxes are stored twice: once for new versions of Word, once here for old ones.
 FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+NOT_READ = {
+    "{http://schemas.openxmlformats.org/drawingml/2006/chart}chart": "charts",
+    "{http://schemas.openxmlformats.org/drawingml/2006/diagram}relIds": "SmartArt drawings",
+}
 LIST_STYLE = re.compile(r"List Bullet ([2-5])$")
 NOT_BODY = ("Heading", "Title", "Subtitle")
 
@@ -77,6 +81,9 @@ class _Word:
 
     def read(self) -> None:
         self._part(self.document.element.body, self.document, "paragraph {}")
+        for tag, what in NOT_READ.items():
+            if next(self.document.element.body.iter(tag), None) is not None:
+                self.facts.notes.append(f"The text of {what} was not read")
         even = self.document.settings.odd_and_even_pages_header_footer
         for section in self.document.sections:
             first = section.different_first_page_header_footer
@@ -107,7 +114,8 @@ class _Word:
         """Runs of this paragraph, also inside links and insertions, but not those of a
         text box that happens to be anchored in it."""
         for r in paragraph._p.iter(qn("w:r")):
-            if next(r.iterancestors(qn("w:p"))) is paragraph._p:
+            moved_away = next(r.iterancestors(qn("w:moveFrom")), None) is not None
+            if next(r.iterancestors(qn("w:p"))) is paragraph._p and not moved_away:
                 yield Run(r, paragraph)
 
     def _paragraph(self, paragraph: Paragraph, where: str) -> None:

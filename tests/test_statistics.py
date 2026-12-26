@@ -25,7 +25,7 @@ def make(n, folder="T", kind="doc", fmt="Google Doc", notes=(), name=None, **cou
 
 
 def flagged(facts, files, rules=None):
-    found = compare(facts, Baseline(rules or Rules(), files), thin=False)
+    found = compare(facts, Baseline(rules or Rules(), files))
     return {f.feature: f for f in found if f.level != "info"}
 
 

@@ -445,7 +445,7 @@ def test_exempt_folder_and_rule_path():
     """)
     baseline = Baseline(rules, demo.demo_drive())
     handout = demo.doc_facts("Sheet", "Handouts", ["One\u2014two"], "Impact")
-    assert set(found(handout, baseline)) == {"dash"}
+    assert set(found(handout, baseline)) - {"not judged"} == {"dash"}
     assert "font" in found(demo.demo_drive()[0], baseline)
 
 

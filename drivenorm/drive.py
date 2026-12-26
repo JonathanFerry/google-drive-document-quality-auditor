@@ -52,6 +52,8 @@ FORMATS = {
     OFFICE + "presentationml.presentation": ("slide", "PowerPoint"),
 }
 FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size,ownedByMe,trashed,properties"
+# Your files can be in a folder that someone shared with you. That is not the top of yours.
+OUTSIDE = "(outside My Drive)"
 REPORT_KEY = "drivenormReport"  # a property on every report this tool makes
 APIS = (("drive", "v3"), ("docs", "v1"), ("sheets", "v4"), ("slides", "v1"))
 ACCOUNT_KEY = "drivenorm_account"
@@ -244,6 +246,7 @@ class Drive:
         self._local = threading.local()
         self._sheets_pace = Pace(0)
         self.known: dict[str, Json] = {}  # folders seen so far
+        self._root: str | None = None  # the ID of the top folder
 
     @classmethod
     def connect(cls, token_file: Path, max_rows: int) -> Drive:
@@ -343,22 +346,28 @@ class Drive:
 
     def path(self, meta: Json) -> str:
         names = [meta["name"]]
-        parents = meta.get("parents")
+        if self._root is None:
+            self._root = self._meta("root")["id"]
         seen: set[str] = set()
-        while parents and parents[0] not in seen:
-            seen.add(parents[0])
-            if parents[0] not in self.known:
-                try:
-                    self.known[parents[0]] = self._meta(parents[0])
-                except DriveError as error:
-                    if isinstance(error.__cause__, HttpError) and "No file" in str(error):
-                        break  # someone else's folder
-                    raise
-            parent = self.known[parents[0]]
-            parents = parent.get("parents")
-            if parents:  # the top folder has no parent, and its name says nothing
-                names.append(parent["name"])
+        while (parent := next(iter(meta.get("parents", [])), None)) != self._root:
+            if parent is None or parent in seen or not (above := self._folder(parent)):
+                names.append(OUTSIDE)
+                break
+            seen.add(parent)
+            meta = above
+            names.append(meta["name"])
         return "/".join(reversed(names))
+
+    def _folder(self, fid: str) -> Json | None:
+        """None for a folder of someone else that this account cannot open."""
+        if fid not in self.known:
+            try:
+                self.known[fid] = self._meta(fid)
+            except DriveError as error:
+                if isinstance(error.__cause__, HttpError) and "No file" in str(error):
+                    return None
+                raise
+        return self.known[fid]
 
     def read(self, meta: Json) -> FileFacts:
         kind, fmt = FORMATS[meta["mimeType"]]

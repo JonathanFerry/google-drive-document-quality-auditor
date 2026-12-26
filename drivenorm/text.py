@@ -23,8 +23,7 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
         ("en dash", re.compile("\u2013")),
         ("minus sign", re.compile("\u2212")),
         ("non-breaking hyphen", re.compile("\u2011")),
-        # Only a hyphen that does a dash's work: between spaces, or in a range such as
-        # 3-5. "well-known", 2026-01-31, phone numbers and -5 say nothing about dashes.
+        # Only a hyphen that does a dash's work: between spaces, or in a range. See _used.
         ("hyphen", re.compile(r"(?<=\S )-(?= )|(?<![\w.:/-])\d+(?:[.:]\d+)?-\d+(?![\w/-])")),
     ],
     "quotes": [
@@ -43,10 +42,25 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
 }
 
 
+def _used(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
+    """Every match, but of two numbers with a hyphen only those that are a range, such as
+    3-5 or 9:30-5. Not 2026-01, 978-3 or a phone number."""
+
+    def counts(match: re.Match[str]) -> bool:
+        first, hyphen, last = match[0].partition("-")
+        if not (first and hyphen):
+            return True
+        phone = len(first) == 3 and len(last) == 4
+        rises = ":" in first or float(first) < int(last)
+        return rises and not phone and not (last.startswith("0") and len(last) > 1)
+
+    return [m for m in pattern.finditer(text) if counts(m)]
+
+
 def scan_text(facts: FileFacts, text: str, where: str) -> None:
     for feature, patterns in PATTERNS.items():
         for value, pattern in patterns:
-            found = list(pattern.finditer(text))
+            found = _used(pattern, text)
             if found:
                 facts.add(
                     feature,
@@ -57,10 +71,11 @@ def scan_text(facts: FileFacts, text: str, where: str) -> None:
                 )
 
 
+_NUMBER = r"(?!(?:19|20)\d\d\b)\d+"  # a year is part of the title
 _NUMBERING = [
     ("#1", re.compile(r" #\d+(\.\d+)?$")),
-    ("- 1", re.compile(r" [-\u2013\u2014] \d+$")),
-    ("(1)", re.compile(r" ?\(\d+\)$")),
+    ("- 1", re.compile(rf" [-\u2013\u2014] {_NUMBER}$")),
+    ("(1)", re.compile(rf" ?\({_NUMBER}\)$")),
     ("1", re.compile(r"[^\d.:/-] \d{1,3}$")),
 ]
 _EXTENSION = re.compile(r"\.(docx?|xlsx?|pptx?)$", re.I)
@@ -94,7 +109,7 @@ def scan_name(facts: FileFacts) -> None:
         separator = "dash"
         add("name separator", "dash with spaces")
     for label, pattern in PATTERNS["dash"]:
-        if pattern.search(name):
+        if _used(pattern, name):
             add("dash in name", label)
     style = {"colon": "Category: Title", "dash": "Category - Title", "": "Title"}[separator]
     add("name style", f"{style} {numbering}".strip())

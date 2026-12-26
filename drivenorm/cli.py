@@ -70,7 +70,7 @@ def parser() -> argparse.ArgumentParser:
     learn = commands.add_parser("learn", help="record how your Drive looks now, as the baseline")
     learn.add_argument("--refresh", action="store_true", help="replace the recorded baseline")
     learn.add_argument("--allow-incomplete", action="store_true",
-                       help="replace it even when some files could not be read")  # fmt: skip
+                       help="record it even when some files could not be read")  # fmt: skip
 
     commands.add_parser("baseline", help="show the recorded baseline")
 
@@ -135,11 +135,16 @@ class Session:
 
     def baseline(self) -> Baseline:
         rules = load_rules(rules_file())
-        return Baseline(rules, self.store.baseline() if self.signed_in else ())
+        if not self.signed_in:
+            return Baseline(rules)
+        return Baseline(rules, self.store.baseline(), self.store.paths())
 
     def close(self) -> None:
         if self._store:
             self._store.close()
+
+
+NONE_RECORDED = "no baseline was recorded"
 
 
 def run_learn(session: Session, refresh: bool, allow_incomplete: bool) -> int:
@@ -149,14 +154,13 @@ def run_learn(session: Session, refresh: bool, allow_incomplete: bool) -> int:
               "drivenorm learn --refresh")  # fmt: skip
         return 0
     load_rules(rules_file())  # a mistake in the rules is better found before a long scan
-    missed = scan(session.drive, session.store)
-    if missed and old and not allow_incomplete:
-        print(f"\n{missed:,} files could not be read, so your old baseline of "
-              f"{old.recorded[:10]} was kept. Run this again, or accept the gaps with "
-              "--allow-incomplete")  # fmt: skip
+    missed = scan(session.drive, session.store, "yes" if allow_incomplete else "if complete")
+    if missed and not allow_incomplete:
+        said = f"your old baseline of {old.recorded[:10]} was kept" if old else NONE_RECORDED
+        print(f"\n{missed:,} files could not be read, so {said}. Run this again, or accept the "
+              "gaps with --allow-incomplete")  # fmt: skip
         return 1
-    info = session.store.record_baseline()
-    print("\n" + report.describe_baseline(session.baseline(), info))
+    print("\n" + report.describe_baseline(session.baseline(), session.store.baseline_info()))
     return 1 if missed else 0
 
 
@@ -235,25 +239,33 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
     remote = [t for t in args.target if not Path(t).expanduser().is_file()]
     for target in remote:
         file_id(target)
+    for path in (args.csv, args.json):
+        if path and not report.replaceable(path):
+            raise DriveError(f"{path} is not a report by drivenorm, so it is not replaced")
+    if args.csv and args.json and args.csv.resolve() == args.json.resolve():
+        raise DriveError("--csv and --json need two different files")
     load_rules(rules_file())
     files = [read_target(p, args.max_rows) for p in local]
 
     needs_scan = args.all or args.folder
-    info = None
+    info, missed = None, 0
     if needs_scan or remote or session.signed_in:
         info = session.baseline_info() if session.signed_in else None
         first_time = info is None
         if needs_scan or first_time:
             if first_time:
                 print("First run: recording how your Drive looks now, as the baseline")
-            scan(session.drive, session.store)
+            missed = scan(session.drive, session.store, "if complete" if first_time else "no")
             if first_time:
-                info = session.store.record_baseline()
+                info = session.store.baseline_info()
             print()
+            if first_time and missed:
+                print(f"{missed:,} files could not be read, so {NONE_RECORDED}")
     baseline = session.baseline()
     if not len(baseline):
         said = "only your rules apply" if baseline.rules.rules else "nothing can be compared"
-        print(f"No baseline yet, so {said}. Run: drivenorm login, then drivenorm learn\n")
+        todo = "drivenorm learn" if session.signed_in else "drivenorm login, then drivenorm learn"
+        print(f"No baseline yet, so {said}. Run: {todo}\n")
 
     scope = "single files"
     if needs_scan:
@@ -268,6 +280,7 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
 
     audit = run_audit(
         scope, files, baseline, info, max_rows=args.max_rows, duplicates=needs_scan,
+        whole=args.all,
         unsupported=session.store.unsupported if args.all else 0,
     )  # fmt: skip
     if args.csv:
@@ -280,11 +293,12 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
         norm = baseline.norm("sheet", "font")
         title = f"Drive check {datetime.now():%Y-%m-%d %H.%M}"
         font = norm.value if norm else "Arial"
-        print("Saved", publish(session.drive, audit, title, font, session.store.add_report))
+        link, new = publish(session.drive, audit, title, font, session.store.add_report)
+        print("Saved" if new else "The same report was already saved:", link)
     if not (args.csv or args.json or args.sheet):
         print(report.to_text(audit.findings) + "\n")
     print(report.summary(audit))
-    return 0 if audit.complete else 1
+    return 0 if audit.complete and (info or not missed) else 1
 
 
 def run(args: argparse.Namespace) -> int:

@@ -8,14 +8,23 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import drivenorm
 from drivenorm.baseline import Baseline
-from drivenorm.compare import NOTE, THIN, Finding, compare, duplicate_names
+from drivenorm.compare import (
+    COMMON,
+    NOTE,
+    Finding,
+    Gap,
+    duplicate_names,
+    judge,
+    not_judged,
+)
+from drivenorm.features import PRESENCE
 from drivenorm.store import (
     COMPLETE,
     FACTS_VERSION,
@@ -56,6 +65,8 @@ class Audit:
     max_rows: int
     unjudged: dict[str, list[str]] = field(default_factory=dict)
     common: dict[str, list[str]] = field(default_factory=dict)
+    gaps: dict[str, list[Gap]] = field(default_factory=dict)  # by file ID
+    idle: list[str] = field(default_factory=list)  # paths and names in rules that fit no file
     unsupported: int = 0
     created: str = field(default_factory=now)
 
@@ -93,14 +104,17 @@ class Audit:
             "scope": self.scope,
             "complete": self.complete,
             "baseline": self.baseline.__dict__ if self.baseline else None,
-            "ruleset": {"id": self.rules, "rules": self.rule_count, "settings": self.settings},
+            "ruleset": {"id": self.rules, "rules": self.rule_count, "settings": self.settings,
+                        "fit_no_file": self.idle},
             "max_rows": self.max_rows,
             "coverage": {**self.statuses, "unsupported type": self.unsupported},
             "not_judged": self.unjudged,
             "too_common_to_report": self.common,
             "limits": list(LIMITS),
             "files": [
-                {k: v for k, v in f.__dict__.items() if k != "facts"} for f in self.files
+                {k: v for k, v in f.__dict__.items() if k != "facts"}
+                | {"not_judged": [str(g) for g in self.gaps.get(f.file_id, [])]}
+                for f in self.files
             ],
             "findings": [{"finding_id": f.finding_id, **f.__dict__} for f in self.findings],
         }  # fmt: skip
@@ -119,6 +133,7 @@ def run_audit(
     max_rows: int,
     unsupported: int = 0,
     duplicates: bool = False,
+    whole: bool = False,
 ) -> Audit:
     rules = baseline.rules
     files = [
@@ -127,15 +142,21 @@ def run_audit(
     ]
     files.sort(key=lambda f: (f.path, f.file_id))
     readable = [f.facts for f in files if f.facts]
-    alone = len(files) == 1
     findings: list[Finding] = []
-    unjudged = {} if alone else {k: set(v) for k, v in baseline.unjudged().items()}
+    unjudged: defaultdict[str, set[str]] = defaultdict(set)
+    common: defaultdict[str, set[str]] = defaultdict(set)
+    gaps: dict[str, list[Gap]] = {}
     for facts in readable:
-        for found in compare(facts, baseline):
-            if found.feature == THIN and not alone:  # said once for all files
-                unjudged.setdefault(facts.kind, set()).update(found.found.split(", "))
+        verdict = judge(facts, baseline)
+        findings += verdict.findings
+        gaps[facts.file_id] = verdict.gaps
+        if len(files) == 1:  # otherwise it is said once for all files
+            findings += not_judged(facts, verdict.gaps)
+        for gap in verdict.gaps:
+            if gap.why == COMMON:
+                common[facts.kind].add(_with_numbers(gap, facts.kind, baseline))
             else:
-                findings.append(found)
+                unjudged[facts.kind].add(gap.track)
     if duplicates:
         findings += duplicate_names(readable, rules)
     for f in files:
@@ -154,5 +175,16 @@ def run_audit(
         len(rules.rules) + len(rules.places) + len(rules.exemptions),
         dict(rules.settings.__dict__), max_rows,
         {k: sorted(v) for k, v in sorted(unjudged.items())},
-        {} if alone else baseline.common(), unsupported,
+        {k: sorted(v) for k, v in sorted(common.items())}, gaps,
+        rules.without_files([(f.path, f.name) for f in files]) if whole else [], unsupported,
     )  # fmt: skip
+
+
+def _with_numbers(gap: Gap, kind: str, baseline: Baseline) -> str:
+    if gap.track == "location":
+        n, total = baseline.folders[""], baseline.folders.total()
+    else:
+        total = baseline.total(kind, gap.track)
+        having = baseline.files_with[kind, gap.track]
+        n = having if gap.track in PRESENCE else baseline.using(kind, gap.track, gap.value)
+    return f"{gap.label} ({n:,} of {total:,} files)"

@@ -15,6 +15,8 @@ from drivenorm.text import scan_text
 # PowerPoint stores many bullets as letters in the Wingdings font.
 WINGDINGS = {"§": "▪", "Ø": "➢", "ü": "✓", "q": "❑", "v": "❖", "l": "●", "n": "■"}
 SMART_ART = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
+# python-pptx leaves out what is stored in two versions, for new and for old programs.
+NEWER = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
 TITLES = {"title", "ctrTitle"}
 
 
@@ -46,6 +48,12 @@ class _Deck:
                     self.facts.notes.append(
                         f"Slide {number}: the text of a SmartArt drawing was not read"
                     )
+                elif getattr(shape, "has_chart", False):
+                    self.facts.notes.append(f"Slide {number}: the text of a chart was not read")
+            if any(text.text for new in slide._element.iter(NEWER) for text in new.iter(qn("a:t"))):
+                self.facts.notes.append(
+                    f"Slide {number}: the text of an equation or another newer object was not read"
+                )
             notes = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
             for paragraph in notes.paragraphs if notes is not None else []:
                 scan_text(self.facts, paragraph.text, f"{where}, speaker notes")

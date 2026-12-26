@@ -136,7 +136,7 @@ def test_ctrl_c_keeps_what_was_read(google, capsys):
 
 def test_a_first_baseline_with_gaps_says_so(google, capsys):
     google.fail["doc", FILE] = http_error(403, "cannotDownload")
-    code, said = run(capsys, "learn")
+    code, said = run(capsys, "learn", "--allow-incomplete")
     assert code == 1 and "incomplete: 1 files could not be read" in said
     code, said = run(capsys, "check", "--all")
     assert code == 1 and "INCOMPLETE" in said and "baseline misses 1" in said
@@ -319,7 +319,7 @@ def test_a_step_that_keeps_failing_leaves_a_report_that_says_so(google, capsys, 
 def test_rows_that_did_not_arrive_are_noticed(google, capsys, monkeypatch):
     monkeypatch.setattr(google, "_values_get", lambda **_: Request({"values": [["Level"]]}))
     code, said = run(capsys, "check", "--all", "--sheet")
-    assert code == 2 and "1 rows in 'Files' instead of 15" in said
+    assert code == 2 and "is not what was sent" in said
     assert one_report(google)["name"].startswith("INCOMPLETE")
 
 

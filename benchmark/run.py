@@ -64,7 +64,7 @@ class Unit:
     basis: str  # what the key rests on: "your rule" or "baseline"
     said_basis: str
     note: str  # how the mistake looks, or why it is none
-    disclosed: bool  # the report says that this was not judged, or not in full
+    disclosed: bool  # the report says so for this file: not judged, or not read in full
 
 
 def fingerprint(drives: Iterable[Drive]) -> str:
@@ -122,11 +122,11 @@ def score(d: Drive, report: dict[str, Any]) -> tuple[list[Unit], Counter[str]]:
         said[key] = finding["basis"]
         if key[1] not in known[key[0]].shows:
             rest["flags outside the key"] += 1  # nothing of the kind is in the file
+    # What the report says about this one file: "dash: em dash: too common to be unusual".
     gaps = {
-        (kind, PROPERTY.get(text.split(":")[0].split(" (")[0].split(",")[0], ""))
-        for part in ("not_judged", "too_common_to_report")
-        for kind, listed in report[part].items()
-        for text in listed
+        (f["file_id"], PROPERTY.get(text.split(":")[0].split(",")[0], ""))
+        for f in report["files"]
+        for text in f["not_judged"]
     }
     statuses = {f["file_id"]: f["status"] for f in report["files"]}
     units = []
@@ -145,7 +145,7 @@ def score(d: Drive, report: dict[str, Any]) -> tuple[list[Unit], Counter[str]]:
             units.append(
                 Unit(d.spec.name, d.spec.files, f.format, name, name in f.planted,
                      (f.id, name) in said, basis, said.get((f.id, name), ""), note,
-                     (f.kind, name) in gaps or too_long)
+                     (f.id, name) in gaps or too_long)
             )  # fmt: skip
     return units, rest
 
@@ -222,10 +222,15 @@ def measure(which: str) -> dict[str, Any]:
             "files read in part", "files read in part disclosed", "flags outside the key")},
         "missed": {
             "in all": sum(u.deviation and not u.flagged for u in units),
-            "of a kind the report says it could not judge": sum(
+            "listed as not judged for that file": sum(
                 u.deviation and not u.flagged and u.disclosed for u in units
             ),
         },
+        # For comparison: listing everything as "not judged" would disclose every miss too.
+        "listed as not judged, of all without a deviation": [
+            sum(u.disclosed for u in units if not u.deviation),
+            sum(not u.deviation for u in units),
+        ],
         "by basis": by(lambda u: u.basis),
         "by property": by(lambda u: u.property),
         "by format": by(lambda u: u.format),
@@ -270,7 +275,8 @@ def show(result: dict[str, Any]) -> str:
     missed = result["missed"]
     lines += ["", *(f"missed {k}: {n}" for k, n in missed.items())]
     lines += ["", f"flagged for no reason: {result['flagged for no reason']}"]
-    for name in ("basis stated correctly", "same findings in another file order"):
+    for name in ("basis stated correctly", "same findings in another file order",
+                 "listed as not judged, of all without a deviation"):  # fmt: skip
         lines.append(f"{name}: {result[name][0]} of {result[name][1]}")
     lines += [f"{name}: {n}" for name, n in result["completeness"].items()]
     return "\n".join(lines)

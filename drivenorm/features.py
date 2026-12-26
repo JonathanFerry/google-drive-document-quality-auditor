@@ -55,6 +55,20 @@ COLOR = {
 FOLDER = {"name style": "The shape of names in one folder, such as 'Category: Title'"}
 
 FEATURES = HABIT | PRESENCE | COLOR | FOLDER
+# What only some kinds of file can have. Everything else is read in all of them.
+KINDS_WITH = {
+    "body text size": ("doc",),
+    "line spacing": ("doc",),
+    "tab name": ("doc",),
+    "long heading": ("doc",),
+    "bullet": ("doc", "slide"),
+    "highlight color": ("doc", "slide"),
+    **dict.fromkeys(
+        ("text size", "row height", "font of empty cells", "cell color", "yes/no text",
+         "conditional formatting color", "error cell", "unused grid", "import note"),
+        ("sheet",),
+    ),
+}  # fmt: skip
 # Checks that are not counted in a file but can be exempted like the rest.
 STRUCTURE = {
     "file format": "Word, Excel or PowerPoint in a Drive of Google files",

@@ -24,7 +24,7 @@ from drivenorm.files import private_folder
 
 # Raise this when a reader starts to collect something else: every file is read
 # again, and a baseline from another version is refused.
-FACTS_VERSION = 2
+FACTS_VERSION = 3
 SCHEMA_VERSION = 2
 
 COMPLETE, PARTIAL, UNREADABLE, STALE = "complete", "partial", "unreadable", "stale"
@@ -57,6 +57,7 @@ class BaselineInfo:
     files: int
     not_read: int  # files that were in the Drive but could not be counted
     facts_version: int
+    max_rows: int = 0  # read from each spreadsheet tab
 
     @property
     def current(self) -> bool:
@@ -217,13 +218,17 @@ class Store:
             for row in rows
         ]
 
+    def paths(self) -> dict[str, str]:
+        return dict(self.db.execute("SELECT id, path FROM files"))
+
     # -- the baseline ------------------------------------------------------------
 
     def not_read(self) -> int:
         return int(self.db.execute("SELECT COUNT(*) FROM files WHERE facts IS NULL").fetchone()[0])
 
-    def record_baseline(self) -> BaselineInfo:
-        """Make the last scan the baseline, all of it or (after an error) none of it."""
+    def record_baseline(self, max_rows: int = 0) -> BaselineInfo:
+        """Make the last scan the baseline, all of it or (after an error) none of it.
+        Call it while ``scanning``, so that no other scan can empty the table first."""
         digest = hashlib.sha256(f"{FACTS_VERSION}\n".encode())
         with self.db:
             missing = self.not_read()
@@ -235,7 +240,8 @@ class Store:
             for (raw,) in self.db.execute("SELECT facts FROM baseline ORDER BY id"):
                 digest.update(json.dumps(json.loads(raw), sort_keys=True).encode())
                 count += 1
-            info = BaselineInfo(digest.hexdigest()[:12], now(), count, missing, FACTS_VERSION)
+            info = BaselineInfo(digest.hexdigest()[:12], now(), count, missing,
+                                FACTS_VERSION, max_rows)  # fmt: skip
             self._set("baseline", json.dumps(info.__dict__))
         return info
 

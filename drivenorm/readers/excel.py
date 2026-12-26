@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import zipfile
 from typing import IO, Any
 
 import openpyxl
+from lxml import etree
 from openpyxl.cell.cell import MergedCell
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -13,13 +15,34 @@ from drivenorm.readers.cells import CellScan
 
 POINTS_TO_PIXELS = 4 / 3
 DEFAULT_ROW_POINTS = 15.0
+MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
 def read(source: IO[bytes], facts: FileFacts, max_rows: int) -> FileFacts:
     book = openpyxl.load_workbook(source, data_only=True)
     for tab in book.worksheets:
         _tab(facts, tab, max_rows)
+    if empty := _without_result(source):
+        facts.notes.append(
+            f"Formulas without a saved result: {empty:,}. If they show an error, it was not seen"
+        )
     return facts
+
+
+def _without_result(source: IO[bytes]) -> int:
+    """Formulas that no program has calculated yet. openpyxl shows them as empty cells."""
+    count = 0
+    with zipfile.ZipFile(source) as archive:
+        for name in archive.namelist():
+            if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+                with archive.open(name) as part:
+                    for _, cell in etree.iterparse(part, tag=f"{MAIN}c", resolve_entities=False):
+                        if cell.find(f"{MAIN}f") is not None:
+                            # An empty result is a result when it is a text.
+                            seen = cell.findtext(f"{MAIN}v") or cell.get("t") == "str"
+                            count += not seen
+                        cell.clear()
+    return count
 
 
 def _tab(facts: FileFacts, tab: Worksheet, max_rows: int) -> None:
@@ -31,6 +54,8 @@ def _tab(facts: FileFacts, tab: Worksheet, max_rows: int) -> None:
         facts.notes.append(
             f"Tab '{tab.title}': only the first {max_rows:,} of {tab.max_row:,} rows were read"
         )
+    if tab._charts:
+        facts.notes.append(f"Tab '{tab.title}': the text of charts was not read")
     default_height = tab.sheet_format.defaultRowHeight or DEFAULT_ROW_POINTS
     for row in sorted({c.row for c in cells}):
         height = tab.row_dimensions[row].height or default_height
