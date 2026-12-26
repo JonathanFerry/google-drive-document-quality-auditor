@@ -62,7 +62,7 @@ drivenorm demo                      # no account needed
 
 For your own Drive, make an OAuth client of the type "Desktop app" in a
 [Google Cloud project](https://console.cloud.google.com/apis/credentials) with
-the Drive, Docs and Sheets APIs turned on, and download its file. Then:
+the Drive, Docs, Sheets and Slides APIs turned on, and download its file. Then:
 
 ```bash
 drivenorm login client_secret.json
@@ -101,8 +101,9 @@ drivenorm check ~/Downloads/a.docx  # check a file before you upload it
 
 ## Limits
 
-- It reads Google Docs, Google Sheets, `.docx` and `.xlsx`. Slides are not read
-  yet.
+- It reads Google Docs, Sheets and Slides, and `.docx`, `.xlsx` and `.pptx`.
+- In slides it does not check text size or line spacing, which differ from slide
+  to slide on purpose, or text inside pictures.
 - It reports; it does not fix. Fixing is the next step.
 - It reads the first 5,000 rows of each tab (`--max-rows`) and says when it
   stopped early.

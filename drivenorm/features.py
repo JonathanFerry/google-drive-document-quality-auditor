@@ -44,7 +44,7 @@ PRESENCE = {
 }
 COLOR = {
     "text color": "Color of text",
-    "highlight color": "Highlight color in documents",
+    "highlight color": "Highlight color in documents and slides",
     "cell color": "Fill color of cells",
     "conditional formatting color": "Colors set by conditional formatting",
 }

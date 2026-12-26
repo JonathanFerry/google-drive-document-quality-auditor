@@ -11,8 +11,8 @@ from drivenorm.baseline import Baseline
 from drivenorm.facts import FileFacts
 from drivenorm.features import COLOR, FOLDER, PRESENCE, learned_value
 
-KIND_NAMES = {"doc": "Google Docs", "sheet": "Google Sheets"}
-SINGULAR = {"doc": "Google Doc", "sheet": "Google Sheet"}
+KIND_NAMES = {"doc": "Google Docs", "sheet": "Google Sheets", "slide": "Google Slides files"}
+SINGULAR = {"doc": "Google Doc", "sheet": "Google Sheet", "slide": "Google Slides file"}
 LEVELS = ("fix", "review", "info")
 
 
@@ -48,8 +48,8 @@ BY_CHARACTER = {"font", "body text size", "text color", "highlight color"}
 
 
 def amount(feature: str, kind: str, n: int) -> str:
-    """Documents count these by character, everything else by occurrence."""
-    if kind == "doc" and feature in BY_CHARACTER:
+    """Documents and slides count these by character, everything else by occurrence."""
+    if kind != "sheet" and feature in BY_CHARACTER:
         return f"{n:,} character{'' if n == 1 else 's'}"
     return "once" if n == 1 else f"{n:,} times"
 
@@ -102,7 +102,7 @@ class _File:
     def format(self) -> Finding:
         f = self.facts
         same = self.baseline.formats[f.format]
-        google = self.baseline.formats[SINGULAR[f.kind]]
+        google = self.baseline.formats[SINGULAR[f.kind].removesuffix(" file")]
         evidence = (
             f"Your Drive has {same or 'no'} other {f.format} file{'' if same == 1 else 's'} "
             f"and {files(google, f.kind)}"

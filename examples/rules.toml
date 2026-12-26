@@ -10,7 +10,7 @@ rare_share = 0.1       # a value is unusual when no more than this share uses it
 # Only these values pass.
 [[rule]]
 feature = "font"
-kinds = ["doc"]            # "doc" or "sheet"; both when left out
+kinds = ["doc"]            # "doc", "sheet" or "slide"; all when left out
 allowed = ["Georgia"]
 level = "review"           # "fix" (clearly wrong) or "review" (a person decides)
 advice = "Use Georgia"

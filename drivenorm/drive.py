@@ -23,7 +23,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from drivenorm.facts import FileFacts
-from drivenorm.readers import gdoc, gsheet
+from drivenorm.readers import gdoc, gsheet, gslides
 from drivenorm.readers.local import Unreadable, read_office
 from drivenorm.text import scan_name
 
@@ -36,12 +36,16 @@ OFFICE = "application/vnd.openxmlformats-officedocument."
 FORMATS = {
     "application/vnd.google-apps.document": ("doc", "Google Doc"),
     "application/vnd.google-apps.spreadsheet": ("sheet", "Google Sheet"),
+    "application/vnd.google-apps.presentation": ("slide", "Google Slides"),
     OFFICE + "wordprocessingml.document": ("doc", "Word"),
     OFFICE + "spreadsheetml.sheet": ("sheet", "Excel"),
+    OFFICE + "presentationml.presentation": ("slide", "PowerPoint"),
 }
 FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size"
 MAX_OFFICE_BYTES = 50_000_000
 RETRY_STATUS = {429, 500, 502, 503, 504}
+# How Google says that an API is switched off. The wording differs by API.
+API_OFF = ("accessNotConfigured", "SERVICE_DISABLED", "has not been used in project")
 RETRY_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
 
 Json = dict[str, Any]
@@ -103,8 +107,10 @@ def file_id(target: str) -> str:
 
 
 class Drive:
-    def __init__(self, drive: Any, docs: Any, sheets: Any, max_rows: int = 5000) -> None:
-        self.drive, self.docs, self.sheets = drive, docs, sheets
+    def __init__(
+        self, drive: Any, docs: Any, sheets: Any, slides: Any, max_rows: int = 5000
+    ) -> None:
+        self.drive, self.docs, self.sheets, self.slides = drive, docs, sheets, slides
         self.max_rows = max_rows
         self.known: dict[str, Json] = {}  # folders seen so far
 
@@ -113,7 +119,12 @@ class Drive:
         credentials = load_credentials(token_file)
         services = [
             build(name, version, credentials=credentials, cache_discovery=False)
-            for name, version in (("drive", "v3"), ("docs", "v1"), ("sheets", "v4"))
+            for name, version in (
+                ("drive", "v3"),
+                ("docs", "v1"),
+                ("sheets", "v4"),
+                ("slides", "v1"),
+            )
         ]
         return cls(*services, max_rows=max_rows)
 
@@ -175,7 +186,9 @@ class Drive:
 
     def read(self, meta: Json) -> FileFacts:
         if meta["mimeType"] not in FORMATS:
-            raise Unreadable(f"{meta['name']}: not a Doc, Sheet, .docx or .xlsx file")
+            raise Unreadable(
+                f"{meta['name']}: not a Google Doc, Sheet or Slides file, or .docx, .xlsx or .pptx"
+            )
         kind, fmt = FORMATS[meta["mimeType"]]
         facts = FileFacts(
             meta["id"], meta["name"], kind, fmt, path=meta["path"],
@@ -189,14 +202,20 @@ class Drive:
             if fmt == "Google Sheet":
                 scan_name(facts)
                 return self._read_sheet(meta["id"], facts)
+            if fmt == "Google Slides":
+                scan_name(facts)
+                decks = self.slides.presentations()
+                request = decks.get(presentationId=meta["id"], fields=gslides.FIELDS)
+                return gslides.read(execute(request), facts)
             if int(meta.get("size", 0)) > MAX_OFFICE_BYTES:
                 raise Unreadable(f"{meta['name']}: larger than {MAX_OFFICE_BYTES // 10**6} MB")
             data = execute(self.drive.files().get_media(fileId=meta["id"]))
             return read_office(data, facts, self.max_rows)
         except HttpError as error:
-            if error.resp.status == 403 and "accessNotConfigured" in str(error):
+            if error.resp.status == 403 and any(r in str(error) for r in API_OFF):
                 raise DriveError(
-                    "Turn on the Drive, Docs and Sheets APIs in your Google Cloud project"
+                    "Turn on the Drive, Docs, Sheets and Slides APIs in your Google Cloud project,"
+                    " then run this again"
                 ) from error
             raise Unreadable(f"{meta['name']}: Google answered {error.resp.status}") from error
 

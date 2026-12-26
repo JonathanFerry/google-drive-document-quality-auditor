@@ -2,6 +2,7 @@
 Use Georgia in Docs
 Replace em dash with -
 Remove smart quotes from Sheets
+Remove straight quotes from Slides
 Remove [TBD]
 Replace "(#)" titles with "#"
 Clear square bullets in Docs

@@ -15,7 +15,7 @@ from typing import Any
 from drivenorm.colors import GOOGLE_PALETTE
 from drivenorm.features import FEATURES
 
-KINDS = ("doc", "sheet")
+KINDS = ("doc", "sheet", "slide")
 PALETTE_WORD = "google palette"
 
 

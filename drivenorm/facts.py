@@ -25,7 +25,7 @@ class FileFacts:
 
     file_id: str
     name: str
-    kind: str  # "doc", "sheet" or "other": what it is compared with
+    kind: str  # "doc", "sheet" or "slide": what it is compared with
     format: str  # "Google Doc", "Word", "Excel", ...
     path: str = ""
     url: str = ""

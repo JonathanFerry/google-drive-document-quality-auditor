@@ -11,9 +11,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import openpyxl
+import pptx
 import pytest
 from googleapiclient.errors import HttpError
 from openpyxl.styles import Font, PatternFill
+from pptx.dml.color import RGBColor
 
 import drivenorm
 from drivenorm import cli, demo, drive, report
@@ -22,7 +24,7 @@ from drivenorm.colors import from_google
 from drivenorm.compare import compare, duplicate_names, percent
 from drivenorm.facts import FileFacts
 from drivenorm.features import FEATURES
-from drivenorm.readers import gdoc, gsheet
+from drivenorm.readers import gdoc, gsheet, gslides
 from drivenorm.readers.local import Unreadable, read_office, read_path
 from drivenorm.rules import Rule, Rules, RulesError, parse_rules, to_toml
 from drivenorm.store import Store
@@ -206,6 +208,107 @@ def test_excel_file(tmp_path):
     assert dict(facts.counts["row height"]) == {"20 px": 4}
 
 
+def slide_text(*paragraphs, **shape):
+    """Paragraphs as (text, style, bullet), the way the Slides API lists them."""
+    row = []
+    for text, style, bullet in paragraphs:
+        row.append({"paragraphMarker": {"bullet": bullet} if bullet else {}})
+        row.append({"textRun": {"content": text + "\n", "style": style}})
+    return {"shape": {"text": {"textElements": row}, **shape}}
+
+
+def test_google_slides_inherit_from_layout_and_master():
+    def parent(name):
+        return {"placeholder": {"type": "BODY", "parentObjectId": name}}
+
+    second = {"nestingLevel": 1, "glyph": "○"}
+    pink = {"opaqueColor": {"rgbColor": {"red": 1}}}
+    theme = {"opaqueColor": {"themeColor": "DARK1"}}
+    master = slide_text(
+        ("", {"fontFamily": "Lora", "foregroundColor": pink}, {"glyph": "●"}),
+        ("", {"fontFamily": "Oswald"}, second),
+    )
+    layout = slide_text(("", {}, None), **parent("m"))
+    body = slide_text(
+        ("say \u201chi\u201d", {}, {"glyph": "●"}),
+        ("deep", {}, second),
+        ("one", {"foregroundColor": theme}, {"glyph": "1."}),
+        ("go", {"link": {"url": "u"}, "foregroundColor": theme}, None),
+        **parent("l"),
+    )
+    loose = slide_text(('a "b"', {"backgroundColor": pink}, None))
+    table = {
+        "table": {"tableRows": [{"tableCells": [slide_text(("x\u2014y", {}, None))["shape"]]}]}
+    }
+    notes = {
+        "notesProperties": {"speakerNotesObjectId": "n"},
+        "pageElements": [{"objectId": "n", **slide_text(("it's", {"fontFamily": "Z"}, None))}],
+    }
+    deck = {
+        "masters": [{"pageElements": [{"objectId": "m", **master}]}],
+        "layouts": [{"pageElements": [{"objectId": "l", **layout}]}],
+        "slides": [
+            {"pageElements": [body, {"elementGroup": {"children": [loose, table]}}],
+             "slideProperties": {"notesPage": notes}},
+        ],
+    }  # fmt: skip
+    facts = gslides.read(deck, FileFacts("x", "x", "slide", "Google Slides"))
+    assert dict(facts.counts["font"]) == {"Lora": 8 + 3 + 2, "Oswald": 4, "Arial": 5 + 3}
+    assert dict(facts.counts["quotes"]) == {"curly": 2, "straight": 2 + 1}
+    assert dict(facts.counts["bullet"]) == {"level 1: ●": 1, "level 2: ○": 1}
+    assert dict(facts.counts["text color"]) == {"#ff0000": 8}
+    assert dict(facts.counts["link color"]) == {"no color set": 1}
+    assert dict(facts.counts["highlight color"]) == {"#ff0000": 5}
+    assert facts.examples["dash"]["em dash"][0] == "slide 1, table"
+    assert "body text size" not in facts.counts
+
+
+def test_powerpoint_file(tmp_path):
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "The \u201cplan\u201d"
+    body = slide.placeholders[1].text_frame
+    body.text = "First"
+    run = body.paragraphs[0].runs[0]
+    run.font.name, run.font.color.rgb = "Verdana", RGBColor(0, 0xB0, 0x50)
+    box = slide.shapes.add_group_shape().shapes.add_textbox(0, 0, 9, 9)
+    box.text_frame.text = 'a "b"'
+    table = slide.shapes.add_table(1, 1, 0, 0, 9, 9).table
+    table.cell(0, 0).text = "x\u2014y"
+    slide.notes_slide.notes_text_frame.text = "it's"
+    path = tmp_path / "talk.pptx"
+    deck.save(path)
+    facts = read_path(path, 10)
+    assert (facts.kind, facts.format) == ("slide", "PowerPoint")
+    assert dict(facts.counts["font"]) == {"Calibri": 10 + 5 + 3, "Verdana": 5}
+    assert dict(facts.counts["quotes"]) == {"curly": 2, "straight": 3}
+    assert dict(facts.counts["bullet"]) == {"level 1: •": 1}
+    assert dict(facts.counts["text color"]) == {"#00b050": 5}
+    assert facts.counts["dash"]["em dash"] == 1
+
+
+def test_a_powerpoint_file_is_compared_with_google_slides():
+    decks = []
+    for n in range(12):
+        decks.append(FileFacts(f"d{n}", f"D{n}", "slide", "Google Slides", path=f"T/D{n}"))
+        decks[-1].add("quotes", "curly", 3)
+    new = FileFacts("p", "Talk.pptx", "slide", "PowerPoint", path="Talk.pptx", in_drive=False)
+    new.add("quotes", "straight", 1)
+    result = {f.feature: f for f in compare(new, Baseline(Rules(), decks))}
+    assert result["file format"].advice == "Convert it to a Google Slides file"
+    assert "12 Google Slides files mainly use curly" in result["quotes"].evidence
+
+
+def test_a_switched_off_api_is_named_and_not_skipped():
+    off = http_error(403, "Google Slides API has not been used in project 1 before")
+    decks = SimpleNamespace(get=lambda **_: Request(off))
+    api = drive.Drive(None, None, None, SimpleNamespace(presentations=lambda: decks))
+    meta = {"id": "s", "name": "Talk", "path": "Talk"}
+    meta["mimeType"] = "application/vnd.google-apps.presentation"
+    with pytest.raises(drive.DriveError, match="Slides API"):
+        api.read(meta)
+
+
 def test_damaged_and_unknown_files_are_refused_plainly(tmp_path):
     with pytest.raises(Unreadable, match="could not be read"):
         read_office(b"not a zip", FileFacts("x", "a.docx", "doc", "Word"), 10)
@@ -366,6 +469,9 @@ def test_mistakes_in_a_rules_file_are_refused(text):
 WISHES = [
     ("1. Remove smart quotes from GSheets", "quotes in Sheets: never curly"),
     ("- Remove regular quotes from GDocs", "quotes in Docs: never straight"),
+    ("Remove regular quotes from GSlides", "quotes in Slides: never straight"),
+    ("Replace != TNR in GDoc/GSlides w/ TNR", "font in Docs and Slides: only Times New Roman"),
+    ("Clear square bullets", "bullet in Docs and Slides: only the normal ● ○ ■"),
     ("Use curly quotes in Docs", "quotes in Docs: never straight"),
     ("Replace em dash (\"—\") w/ \"-\"", "dash: never em dash"),
     ("Replace minus sign (\"−\") w/ \"-\"", "dash: never minus sign"),
@@ -403,12 +509,12 @@ def test_color_swap_covers_each_place_a_color_can_be():
 
 def test_unknown_and_vague_lines_are_not_guessed():
     result = understand(
-        "Organize my photos\nStandardize text size\nRemove smart quotes from GSlides\n"
+        "Organize my photos\nStandardize text size\nStandardize text size in Slides\n"
         "Address files with duplicate names\n"
     )
     assert result.unknown == [
         "Organize my photos",
-        "Remove smart quotes from GSlides (Google Slides are not read yet)",
+        "Standardize text size in Slides",
     ]
     assert [line for line, _ in result.covered] == [
         "Standardize text size",
@@ -487,7 +593,7 @@ def google(monkeypatch, tmp_path):
     fake = FakeGoogle()
     monkeypatch.setenv("DRIVENORM_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(
-        cli.Drive, "connect", lambda token, rows: drive.Drive(fake, fake, fake, max_rows=rows)
+        cli.Drive, "connect", lambda token, rows: drive.Drive(fake, fake, fake, fake, max_rows=rows)
     )
     return fake
 

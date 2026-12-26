@@ -21,11 +21,11 @@ GOOGLE_PALETTE = frozenset("#" + c for c in (_PICKER + _THEME).split())
 
 
 def from_google(color: dict[str, Any] | None) -> str | None:
-    """A color from the Docs or Sheets API. Channels that are 0 are left out by
+    """A color from the Docs, Sheets or Slides API. Channels that are 0 are left out by
     the API, so ``{"rgbColor": {}}`` is black, and no color at all is ``None``."""
     if not color:
         return None
-    color = color.get("color", color)
+    color = color.get("color") or color.get("opaqueColor") or color
     if "themeColor" in color:
         return None  # a theme color is Google's own
     rgb = color.get("rgbColor")

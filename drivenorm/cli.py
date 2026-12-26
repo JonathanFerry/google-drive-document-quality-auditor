@@ -57,7 +57,7 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("features", help="list everything that is checked")
 
     check = commands.add_parser("check", help="report how files differ")
-    check.add_argument("target", nargs="*", help="a Drive link or ID, or a .docx or .xlsx file")
+    check.add_argument("target", nargs="*", help="a Drive link, or a .docx, .xlsx or .pptx file")
     check.add_argument("--all", action="store_true", help="check your whole Drive")
     check.add_argument("--folder", metavar="PATH", help="check one folder, e.g. Reports/2025")
     check.add_argument("--csv", type=Path, metavar="FILE", help="save the report as a CSV file")

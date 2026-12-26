@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from drivenorm.features import CONDITIONAL_DEFAULTS
 from drivenorm.rules import KINDS, PALETTE_WORD, Place, Rule, Rules
 
+TEXT_KINDS = ("doc", "slide")
 FONT_ALIASES = {"tnr": "Times New Roman"}
 FONTS = """Arial|Arimo|Calibri|Cambria|Cardo|Century Gothic|Comic Sans MS|Courier New|EB Garamond|
 Georgia|Helvetica|Inter|Lato|Lora|Merriweather|Montserrat|Nunito|Open Sans|Oswald|
@@ -70,9 +71,9 @@ def tidy(raw: str) -> Line:
     text = re.sub(r"\bw/\s*", "with ", text).replace("!=", "not")
     sheet = re.search(r"\b(g?sheets?|spreadsheets?|excel|cells?)\b", text)
     doc = re.search(r"\b(g?docs?|documents?|word)\b(?! titles?| names?)", text)
-    slides = re.search(r"\b(g?slides?|presentations?)\b", text)
-    kinds = tuple(k for k, hit in (("doc", doc), ("sheet", sheet)) if hit)
-    return Line(raw.strip(), text, kinds or (() if slides else KINDS))
+    slides = re.search(r"\b(g?slides?|presentations?|powerpoint|decks?)\b", text)
+    kinds = tuple(k for k, hit in (("doc", doc), ("sheet", sheet), ("slide", slides)) if hit)
+    return Line(raw.strip(), text, kinds or KINDS)
 
 
 def font_name(text: str) -> str:
@@ -159,15 +160,20 @@ def _separator(line: Line) -> list[Rule] | None:
     return [Rule("name separator", KINDS, "fix", advice, forbidden=("dash with spaces",))]
 
 
+def _color_places(line: Line) -> list[tuple[str, tuple[str, ...]]]:
+    """Where a color can be, in the kinds of file the line is about."""
+    places = (("text color", KINDS), ("highlight color", TEXT_KINDS), ("cell color", ("sheet",)))
+    found = [(f, tuple(k for k in kinds if k in line.kinds)) for f, kinds in places]
+    return [(f, kinds) for f, kinds in found if kinds]
+
+
 def _hex_swap(line: Line) -> list[Rule] | None:
     old, new = HEX.search(line.source), HEX.search(line.target)
     if not old or not new:
         return None
     return [
         Rule(feature, kinds, "fix", f"Use {new[0]}", forbidden=(old[0],))
-        for feature, kinds in (("text color", line.kinds), ("highlight color", ("doc",)),
-                               ("cell color", ("sheet",)))
-        if set(kinds) & set(line.kinds)
+        for feature, kinds in _color_places(line)
     ]  # fmt: skip
 
 
@@ -191,10 +197,11 @@ def _palette(line: Line) -> list[Rule] | None:
     if not highlight and not ("color" in line.text and "custom" in line.text):
         return None
     advice = "Use the nearest color in Google's picker"
-    wanted = (("highlight color", "doc"),) if highlight else (
-        ("text color", "doc"), ("text color", "sheet"), ("cell color", "sheet"),
-        ("highlight color", "doc"))  # fmt: skip
-    return [Rule(f, (k,), "fix", advice, (PALETTE_WORD,)) for f, k in wanted if k in line.kinds]
+    return [
+        Rule(f, kinds, "fix", advice, (PALETTE_WORD,))
+        for f, kinds in _color_places(line)
+        if not highlight or f == "highlight color"
+    ]
 
 
 def _tab(line: Line) -> list[Rule] | None:
@@ -221,10 +228,13 @@ def _never(feature: str, pattern: str, level: str, advice: str,
 
 
 def _bullets(line: Line) -> list[Rule] | None:
-    if "bullet" not in line.text or "color" in line.text or "doc" not in line.kinds:
+    if "bullet" not in line.text or "color" in line.text:
+        return None
+    kinds = tuple(k for k in TEXT_KINDS if k in line.kinds)
+    if not kinds:
         return None
     advice = "Use the normal bullet for that level (● ○ ■)"
-    return [Rule("bullet", ("doc",), "fix", advice, STANDARD_BULLETS)]
+    return [Rule("bullet", kinds, "fix", advice, STANDARD_BULLETS)]
 
 
 # The first one that recognizes a line wins, so the narrow ones come first.
@@ -264,7 +274,8 @@ DUPLICATE = re.compile(r"\bduplicates?\b.*\bnames?\b|\bnames?\b.*\bduplicates?\b
 
 
 def describe(rule: Rule) -> str:
-    where = "" if rule.kinds == KINDS else f" in {rule.kinds[0].capitalize()}s"
+    kinds = " and ".join(f"{k.capitalize()}s" for k in rule.kinds)
+    where = "" if rule.kinds == KINDS else f" in {kinds}"
     if rule.allowed is None:
         return f"{rule.feature}{where}: never {' or '.join(rule.forbidden)}"
     if not rule.allowed:
@@ -284,15 +295,16 @@ def understand(text: str) -> Understood:
             result.rules.places.append(Place(place[1], place[2].strip("/")))
             result.lines.append((line.raw, f"location: {place[1]} in {place[2]}"))
             continue
-        rules = next((r for m in MATCHERS if line.kinds and (r := m(line))), None)
+        # Sizes and spacing in slides are not checked, so do not say that they are.
+        unread = line.kinds == ("slide",) and re.search(r"\b(size|spacing)\b", line.text)
+        rules = next((r for m in MATCHERS if (r := m(line))), None)
         if rules:
             result.rules.rules += [r for r in rules if r not in result.rules.rules]
             result.lines.append((line.raw, "; ".join(describe(r) for r in rules)))
         elif DUPLICATE.search(line.text):
             result.covered.append((line.raw, "always checked"))
-        elif line.kinds and CONSISTENT.search(line.text):
+        elif CONSISTENT.search(line.text) and not unread:
             result.covered.append((line.raw, "no exact value given, so your baseline decides"))
         else:
-            only_slides = "" if line.kinds else " (Google Slides are not read yet)"
-            result.unknown.append(line.raw + only_slides)
+            result.unknown.append(line.raw)
     return result
