@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime
 import math
 import re
+import unicodedata
 import zipfile
 from collections import Counter
 from collections.abc import Iterable
@@ -24,6 +25,7 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 from lxml import etree
+from openpyxl.styles.colors import COLOR_INDEX
 from openpyxl.styles.numbers import is_date_format
 from openpyxl.utils.datetime import to_excel
 
@@ -44,7 +46,7 @@ TARGETS = {
 # Every other part of an Office file is a reason to leave it alone.
 _COMMON = (r"docMetadata/LabelInfo\.xml|"
            r"\[Content_Types\]\.xml|.*\.rels|docProps/.*\.(xml|jpeg|jpg|png|emf|wmf)|"
-           r"customXml/.*\.xml")  # fmt: skip
+           r"customXml/.*\.xml|(word|xl|ppt)/printerSettings/.*")  # fmt: skip
 PARTS = {
     "Word": rf"{_COMMON}|word/(document|styles|stylesWithEffects|settings|webSettings|fontTable|"
     r"numbering|footnotes|endnotes|(header|footer)\d*|theme/theme\d*)\.xml",
@@ -53,7 +55,7 @@ PARTS = {
     "PowerPoint": rf"{_COMMON}|ppt/(presentation|presProps|viewProps|tableStyles|"
     r"slides/slide\d+|slideLayouts/slideLayout\d+|slideMasters/slideMaster\d+|"
     r"notesMasters/notesMaster\d+|handoutMasters/handoutMaster\d+|theme/theme\d+)\.xml|"
-    r"ppt/(printerSettings/.*|revisionInfo\.xml|changesInfos/.*\.xml)",
+    r"ppt/(revisionInfo\.xml|changesInfos/.*\.xml)",
 }
 NAMES = {
     "comments": "comments",
@@ -94,11 +96,15 @@ ELEMENTS = {
 }  # fmt: skip
 ALWAYS_LOST = (
     "The Google file gets a new link: links to the old file lead to the trash. Its creation date "
-    "is new. Not compared: page layout, column widths, tab colors, and in slides positions, sizes "
-    "and colors. So look at the new file. The Word, Excel or PowerPoint file stays in Google's "
-    "trash for 30 days, where you can restore it."
+    "is new. Not compared: page layout, borders, column widths, tab colors, colors of rows or "
+    "columns without cells, and in slides positions, sizes and colors. So look at the new file. "
+    "The Word, Excel or PowerPoint file stays in Google's trash for 30 days, where you can "
+    "restore it."
 )
 LOOKS = ("font", "body text size", "text size", "bullet", "highlight color")
+RUN_LOOKS = ("font", "body text size", "highlight color", "text color", "link color")
+FIELD_LINK = re.compile(r'HYPERLINK\s+"([^"]+)"(?:\s+\\l\s+"([^"]+)")?')
+THEME = "a color of the theme"
 WRITTEN = re.compile(r"word/(document|(header|footer)\d*|footnotes|endnotes)\.xml")
 
 
@@ -107,10 +113,35 @@ class Texts(FileFacts):
     """Facts that also keep the text, for as long as the conversion takes."""
 
     texts: list[tuple[str, str]] = field(default_factory=list)
+    # For each paragraph its runs, and what each run looks like.
+    runs: list[list[dict[str, str]]] = field(default_factory=list)
 
     def saw(self, where: str, text: str) -> None:
         if text.strip():
             self.texts.append((where, text))
+            self.runs.append([])
+
+    def add(
+        self, feature: str, value: str, n: int = 1, *, where: str = "", snippet: str = ""
+    ) -> None:
+        super().add(feature, value, n, where=where, snippet=snippet)
+        if self.kind == "sheet" or not self.runs:
+            return
+        if feature == "font":  # the first thing that a reader says about each run
+            self.runs[-1].append({"text": _bare(snippet)})
+        if feature in RUN_LOOKS and self.runs[-1]:
+            self.runs[-1][-1][feature] = value
+
+    def tinted(self) -> None:
+        if self.runs and self.runs[-1]:
+            self.runs[-1][-1]["text color"] = THEME
+
+    def letters(self, look: str) -> Counter[tuple[str, tuple[str, ...]]]:
+        """Each paragraph with this look of each of its letters."""
+        return Counter(
+            ("".join(r["text"] for r in runs),
+             tuple(_plain(look, r) for r in runs for _ in r["text"]))
+            for runs in self.runs if runs)  # fmt: skip
 
 
 def _facts(meta: Json) -> Texts:
@@ -139,7 +170,8 @@ def risks(facts: FileFacts, data: bytes) -> list[str]:
             if name.endswith(".rels") and b'TargetMode="External"' in archive.read(name):
                 rels = etree.fromstring(archive.read(name), _parser())
                 if any(r.get("TargetMode") == "External"
-                       and not r.get("Type", "").endswith("/hyperlink") for r in rels):  # fmt: skip
+                       and not r.get("Type", "").endswith(("/hyperlink", "/attachedTemplate"))
+                       for r in rels):  # fmt: skip
                     found["content from outside the file"] = None
             if name.endswith(".xml") and not name.startswith(("docProps", "customXml", "[")):
                 root = etree.fromstring(archive.read(name), _parser())
@@ -170,12 +202,15 @@ def _special(name: str, tag: str, element: Any) -> str:
             return "hidden tabs"
     if tag == "sld" and element.get("show") in ("0", "false"):
         return "hidden slides"
+    if tag == "hlinkClick" and element.get("action"):
+        return "links to a place in the file"
     if not WRITTEN.fullmatch(name):
         return ""
     if tag == "instrText" and "HYPERLINK" in (element.text or ""):
-        return ""
+        return "" if FIELD_LINK.search(element.text) else "links to a place in the file"
     if tag == "hyperlink":
-        return "links to a place in the file" if element.get(qn("w:anchor")) else ""
+        inside = element.get(qn("w:anchor")) and not element.get(qn("r:id"))
+        return "links to a place in the file" if inside else ""
     if tag == "pgSz" and element.get(qn("w:orient")) == "landscape":
         return "landscape pages"
     if tag == "sectPr" and element.getparent().tag != qn("w:body"):
@@ -222,15 +257,51 @@ def differences(old: Texts, data: bytes, new: Any, meta: Json) -> list[str]:
     for look in LOOKS:
         if set(old.counts.get(look, ())) != set(facts.counts.get(look, ())):
             said.append(look)
+    if not lost and not added:
+        looks = ("font", "highlight color") if slides else RUN_LOOKS[:-1]
+        said += [look for look in looks if look not in said
+                 and not _same_letters(old.letters(look), facts.letters(look))]  # fmt: skip
+    if slides and _slide_links(data) != set(_links(new)):
+        said.append("the links")
     if facts.kind == "doc":
-        black = {"#000000"}  # the same as no color
-        colors = [set(f.counts.get("text color", ())) - black for f in (old, facts)]
-        if colors[0] != colors[1]:
-            said.append("text color")
         said += [what for what, a, b in _structure(data, new) if a != b]
     elif len(new.get("slides", [])) != _slides(data):
         said.append("the number of slides")
     return said
+
+
+def _plain(look: str, run: dict[str, str]) -> str:
+    if look == "text color" and "link color" in run:
+        return "a link"  # each program has its own color for them
+    value = run.get(look, "")
+    return "" if (look, value) == ("text color", "#000000") else value  # the same as none
+
+
+def _same_letters(old: Counter[Any], new: Counter[Any]) -> bool:
+    """A color of the theme can be any color in Google Docs, but it has to be one."""
+    left = list((new - old).elements())
+    for text, looks in (old - new).elements():
+        for other in left:
+            if other[0] == text and all(
+                a == b or "a link" in (a, b) or (a == THEME and b)
+                for a, b in zip(looks, other[1], strict=False)
+            ):
+                left.remove(other)
+                break
+        else:
+            return False
+    return not left
+
+
+def _slide_links(data: bytes) -> set[str]:
+    links = set()
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        for name in archive.namelist():
+            if re.fullmatch(r"ppt/slides/_rels/slide\d+\.xml\.rels", name):
+                links |= {r.get("Target", "").rstrip("/")
+                          for r in etree.fromstring(archive.read(name), _parser())
+                          if r.get("Type", "").endswith("/hyperlink")}  # fmt: skip
+    return links
 
 
 def _slides(data: bytes) -> int:
@@ -241,9 +312,7 @@ def _slides(data: bytes) -> int:
 def _structure(data: bytes, doc: Json) -> list[tuple[str, Any, Any]]:
     body = docx.Document(BytesIO(data))
     grid = [(len(t.rows), len(t.columns)) for t in body.tables]
-    links = {r.target_ref.rstrip("/") for part in body.part.package.iter_parts()
-             for r in part.rels.values()
-             if r.reltype.endswith("/hyperlink") and r.is_external}  # fmt: skip
+    links = {link for part in body.part.package.iter_parts() for link in _word_links(part)}
     outline = [
         (int(p.style.name[-1]), " ".join(p.text.split()))
         for p in body.paragraphs
@@ -267,8 +336,28 @@ def _structure(data: bytes, doc: Json) -> list[tuple[str, Any, Any]]:
             *_dress(list(_word_looks(body)), list(_google_looks(doc)))]  # fmt: skip
 
 
+def _word_links(part: Any) -> Iterable[str]:
+    links = {i: r.target_ref for i, r in part.rels.items()
+             if r.reltype.endswith("/hyperlink") and r.is_external}  # fmt: skip
+    root = getattr(part, "element", None)
+    for link in root.iter(qn("w:hyperlink")) if root is not None else ():
+        target, place = link.get(qn("r:id")), link.get(qn("w:anchor"))
+        if target in links and place and "#" not in links[target]:
+            links[target] += f"#{place}"
+    for code in root.iter(qn("w:instrText")) if root is not None else ():
+        for url, place in FIELD_LINK.findall(code.text or ""):
+            links[url, place] = f"{url}#{place}" if place else url
+    return [link.rstrip("/") for link in links.values()]
+
+
 MARKS = ("bold", "italic", "underline", "strike")
-SIDES = {"CENTER": "CENTER", "RIGHT": "END", "JUSTIFY": "JUSTIFIED"}
+SIDES = {
+    "center": "CENTER",
+    "right": "END",
+    "end": "END",
+    "both": "JUSTIFIED",
+    "distribute": "JUSTIFIED",
+}
 Look = tuple[str, ...]  # the text of a paragraph, its bold part and so on, its side, its list
 
 
@@ -319,8 +408,8 @@ def _word_looks(body: Any) -> Iterable[Look]:
                     parts[mark] += run.text
         if not text.strip():
             continue
-        side = first(f.alignment for f in (p.paragraph_format, *(s.paragraph_format
-                                                                 for s in styles)))  # fmt: skip
+        side = first(e.find(f"{qn('w:pPr')}/{qn('w:jc')}")
+                     for e in (element, *(s.element for s in styles)))  # fmt: skip
         listed = first(
             e.find(f"{qn('w:pPr')}/{qn('w:numPr')}")
             for e in (element, *(s.element for s in styles))
@@ -333,8 +422,8 @@ def _word_looks(body: Any) -> Iterable[Look]:
             fmt = formats.get((of, at), "")
             if of != "0":
                 kind = f"{'bullet' if fmt == 'bullet' else 'number'} {at}"
-        yield (_bare(text), *(_bare(parts[m]) for m in MARKS),
-               SIDES.get(side.name if side is not None else "", "START"), kind)  # fmt: skip
+        aligned = SIDES.get(side.get(qn("w:val")) if side is not None else "", "START")
+        yield (_bare(text), *(_bare(parts[m]) for m in MARKS), aligned, kind)
 
 
 def _google_looks(doc: Json) -> Iterable[Look]:
@@ -414,6 +503,8 @@ def _sheet(data: bytes, new: Book) -> list[str]:
                 said["the formulas"] = None
             if cell.value is not None:
                 said |= dict.fromkeys(_cell_looks(formula, made))
+            elif not _same_color("cell color", _fill(formula), Book.value("cell color", made)):
+                said["cell color"] = None
             if not _same_value(cell.value, made.get("effectiveValue", {})):
                 said["the values of cells"] = None
             if cell.value is not None and (cell.font.name, cell.font.sz) != _font(made):
@@ -449,27 +540,54 @@ def _cell_looks(old: Any, new: Json) -> Iterable[str]:
     side = {"left": "LEFT", "center": "CENTER", "right": "RIGHT"}.get(old.alignment.horizontal)
     if side and look.get("horizontalAlignment") != side:
         yield "alignment"
-    seen = Book.value("text color", new), Book.value("cell color", new)
-    fill = old.fill.fgColor if old.fill.fill_type == "solid" else None
-    for what, was, now in (("text color", old.font.color, seen[0]), ("cell color", fill, seen[1])):
-        was_, plain = _color(was), ("#000000" if what == "text color" else "#ffffff")
-        theme = was is not None and was.type == "theme" and was.theme != (what == "text color")
-        if (was_ or plain) != (now or plain) and not (theme and now):
-            yield what
+    if not _same_color("text color", old.font.color, Book.value("text color", new)):
+        yield "text color"
+    if not _same_color("cell color", _fill(old), Book.value("cell color", new)):
+        yield "cell color"
     pattern = look.get("numberFormat", {})
     if isinstance(old.value, str) and not str(old.value).startswith("="):
         return
-    was_date = is_date_format(old.number_format)
-    now_date = str(pattern.get("type", "")).startswith(("DATE", "TIME"))
-    if was_date != now_date or (not was_date and (
-            _decimals(old.number_format) != _decimals(pattern.get("pattern", "")))):  # fmt: skip
+    was, now = old.number_format, pattern.get("pattern", "")
+    if is_date_format(was) != str(pattern.get("type", "")).startswith(("DATE", "TIME")):
+        yield "the number formats"
+    elif is_date_format(was):
+        # Excel shows some formats in the order of the reader's country.
+        if now and was != "mm-dd-yy" and "[$-F" not in was and _order(was) != _order(now):
+            yield "the number formats"
+    elif _digits(was) != _digits(now):
         yield "the number formats"
 
 
-def _decimals(pattern: str) -> tuple[int, bool]:
-    first = pattern.partition(";")[0]
+def _fill(cell: Any) -> Any:
+    return cell.fill.fgColor if cell.fill.fill_type == "solid" else None
+
+
+def _same_color(what: str, was: Any, now: str | None) -> bool:
+    """A color of the theme can come out as any color, but not as none."""
+    plain, own = ("#000000", 1) if what == "text color" else ("#ffffff", 0)
+    now = now or plain
+    if was is None or was.type == "auto":
+        return now == plain
+    if was.type == "theme":
+        return (now == plain) == (was.theme == own and not was.tint)
+    if was.type == "indexed":
+        given = COLOR_INDEX[was.indexed] if was.indexed < len(COLOR_INDEX) else plain
+        return now == f"#{given[-6:].lower()}"
+    return now == (_color(was) or plain)
+
+
+def _order(pattern: str) -> str:
+    """dd/mm/yyyy as "dmy"."""
+    bare = re.sub(r'"[^"]*"|\\.|\[\$[^\]]*\]|am/pm|a/p', "", pattern.partition(";")[0].lower())
+    return re.sub(r"(.)\1+", r"\1", re.sub(r"[^dmyhs]", "", bare))
+
+
+def _digits(pattern: str) -> tuple[int, bool, bool, str]:
+    """Decimals, percent, a mark for thousands, and the currency."""
+    first = re.sub(r"\[\$([^\]-]*)[^\]]*\]", r"\1", pattern.partition(";")[0])
     found = re.search(r"\.(0+)", first)
-    return len(found[1]) if found else 0, "%" in first
+    money = "".join(c for c in first if unicodedata.category(c) == "Sc")
+    return len(found[1]) if found else 0, "%" in first, bool(re.search("[#0?],[#0?]", first)), money
 
 
 def _font(cell: Json) -> tuple[str | None, float | None]:

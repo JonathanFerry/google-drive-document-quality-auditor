@@ -55,6 +55,17 @@ Before release, two separate reviewers (AI, working only from the code and the r
 | After new rules, an interrupted change could be neither finished nor given up | `test_what_was_begun_can_be_finished_after_new_rules` |
 | One odd file stopped all others | `test_an_odd_file_does_not_block_everything`, `test_a_file_that_cannot_be_checked_does_not_stop_the_others` |
 
+A third reviewer then looked only at the repairs, and listed 12 more points. Each has a test in the same file, and the stand-in for Google now keeps colors and line breaks the way Word files bring them, which had hidden two of them:
+
+| Defect | Tests |
+|---|---|
+| If a run stopped before the converted file was first read, work in it still went to the trash | `test_work_in_a_file_that_was_never_read_is_kept_too`, `test_work_during_the_run_itself_is_kept`, `test_a_second_copy_that_someone_works_in_is_kept` |
+| "Done by hand" was believed without looking after a review had been renewed | `test_done_by_hand_is_also_checked_after_renewing` |
+| Links on slides, colors of empty cells, and the look of one paragraph among several could get lost unnoticed | `test_a_link_on_a_slide_must_arrive`, `test_the_color_of_an_empty_cell_must_arrive`, `test_the_look_of_each_paragraph_counts_not_only_that_it_occurs`, `test_number_formats_that_show_the_same` |
+| Full storage stopped the whole review, and it could not be given up | `test_full_storage_stops_only_the_conversion` |
+| A converted file that the person kept was never checked again | `test_a_converted_file_that_the_person_keeps_is_checked_again` |
+| Ordinary Word and Excel files were refused: headings in the theme's color, tinted cells, printer settings, line breaks in a paragraph | `test_a_heading_in_a_color_of_the_theme_can_be_converted`, `test_colors_that_excel_gives_by_number`, `test_what_office_writes_into_ordinary_files_is_no_risk`, `test_a_line_break_inside_a_paragraph_does_not_hide_the_place` |
+
 ## Defects found by the audit of 0.2.0
 
 Each was reproduced first: 30 of the 39 cases written for them failed on version 0.2.0. The other nine are controls.

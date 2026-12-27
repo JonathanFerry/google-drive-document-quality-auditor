@@ -91,10 +91,12 @@ class Book:
 
     def _range(self, said: str, tab: str) -> tuple[str, int, int, int, int] | None:
         """=Log!$A$2:$A as (tab, top, left, bottom, right)."""
-        title, _, cells = said.lstrip("=").replace("$", "").rpartition("!")
+        title, _, cells = said.lstrip("=").rpartition("!")
         title = title.strip("'").replace("''", "'")
         tabs = [t for t, name in self.names.items() if name == title] if title else [tab]
-        m = re.fullmatch(r"([A-Z]{0,3})(\d*)(?::([A-Z]{0,3})(\d*))?", cells.upper())
+        m = re.fullmatch(
+            r"([A-Z]{0,3})(\d*)(?::([A-Z]{0,3})(\d*))?", cells.replace("$", "").upper()
+        )
         if not m or not cells or not tabs:
             return None  # such as the name of a named area
         if m[3] is None and not (m[1] and m[2]):

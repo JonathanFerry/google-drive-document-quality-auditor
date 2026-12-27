@@ -15,7 +15,15 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseUpload
 from httplib2.decode import DecodeLimitError, DecodeRatioError
 
-from drivenorm.drive import CONVERSION_KEY, FORMATS, STATE_KEY, UNFINISHED_STATE, Drive, Json
+from drivenorm.drive import (
+    CONVERSION_KEY,
+    FORMATS,
+    STAGED,
+    STATE_KEY,
+    UNFINISHED_STATE,
+    Drive,
+    Json,
+)
 from drivenorm.normalize.book import CELL_FIELDS, TAB_FIELDS, Book
 from drivenorm.normalize.models import Deck, Doc, Edit
 
@@ -25,7 +33,6 @@ FIELDS = (
     "description,starred,properties,webViewLink,contentRestrictions(readOnly),"
     "capabilities(canEdit,canRename,canTrash,canMoveItemWithinDrive,canModifyContent)"
 )
-STAGED = "CONVERTING - "
 RECHECKS = 3
 LOOKED_UP = 100  # cells in one request
 
@@ -187,7 +194,8 @@ def wait_for_staged(writer: Drive, key: str) -> Json | None:
 def is_ours(meta: Json, key: str) -> bool:
     """Was this file made for this conversion, and is it still not finished?"""
     said = meta.get("properties", {})
-    return bool(said.get(CONVERSION_KEY) == key and said.get(STATE_KEY) == UNFINISHED_STATE)
+    return bool(said.get(CONVERSION_KEY) == key and said.get(STATE_KEY) == UNFINISHED_STATE
+                and meta["name"].startswith(STAGED))  # fmt: skip
 
 
 def stage(writer: Drive, key: str, source: Json, name: str, target: str, data: bytes) -> Json:

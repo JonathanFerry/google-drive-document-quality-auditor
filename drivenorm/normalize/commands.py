@@ -335,9 +335,11 @@ def run_apply(session: Session, code: str | None) -> int:
         _outcomes(items, before)
         _left(session, applier, items)
         if all(i.resolved for i in items):
-            for c in ledger.conversions():
-                if c.item in {i.id for i in items}:  # one that Google was late to list
-                    applier.clear_copies(c.item, c.made)
+            made = {c.item: c.made for c in ledger.conversions()}
+            for i in items:  # there can be a second one that Google was late to list
+                for name in applier.clear_copies(i, made[i.id]) if i.id in made else []:
+                    _say(f"There is another converted file, '{name}', which someone changed. Keep "
+                         "it or move it to the trash yourself")  # fmt: skip
             return _close(session, ledger, current, items)
         open_ = Counter(i.outcome for i in items if not i.resolved)
         _say("The Sheet stays, because this is still open: "
@@ -386,7 +388,8 @@ def _spot_left(session: Session, item: Item, meta: Json, applier: Applier) -> st
     model = google.load(session.drive, meta)
     spots = model.spots(p.check, p.value, p.wanted)
     others = {i.proposal.content for i in applier.items.values()
-              if i.id != item.id and (i.proposal.file_id, i.proposal.check, i.proposal.value)
+              if i.id != item.id and i.outcome != REPLACED
+              and (i.proposal.file_id, i.proposal.check, i.proposal.value)
               == (p.file_id, p.check, p.value)}  # fmt: skip
     same = Counter(s.content for s in spots)
     for content, n in same.items():
@@ -395,7 +398,8 @@ def _spot_left(session: Session, item: Item, meta: Json, applier: Applier) -> st
         }
         if len(known & others) < n:
             where = next(s.where for s in spots if s.content == content)
-            return f"it is still in the file: {p.value}, {where}"
+            return (f"it is still in the file: {p.value}, {where}. If that is another place, "
+                    "choose Rejected here, and it is proposed anew next time")  # fmt: skip
     return ""
 
 

@@ -48,7 +48,7 @@ The tab Changes has one row for each change: the file, the value now, the propos
 | Approved | Make exactly this change. |
 | Rejected | Leave it, and don't propose it again. |
 | Later | Not now. It stays open, even when its group is approved. |
-| Done by hand | You did it yourself. The file is read to check that this very place is no longer as it was. |
+| Done by hand | You did it yourself. The file is read to check that this very place is no longer as it was. If you also reworded another place that you had rejected, it can be taken for this one. Then choose Rejected. |
 | *(empty)* | Not decided. This is never an approval. |
 
 The tab Groups decides all changes of one kind, or of one file, at once. A decision about a single change comes first. If two groups say different things about a change, it stays undecided.
@@ -109,15 +109,15 @@ Your Drive's habit can be Google files. Then each Word, Excel or PowerPoint file
 
 1. The file is checked for anything a conversion might lose. **It is converted only if it consists of parts on a short list.** Pictures, charts, comments, tracked changes, text boxes, equations, macros, speaker notes, page numbers and other fields, hidden text, rows, tabs or slides, landscape pages, merged table cells, links in cells, conditional formatting, filters and much else are not on it. Then the row says what was found, and the file is left to you.
 2. Google makes a Google file from it, next to it. Its name starts with "CONVERTING - " until it is finished.
-3. The two are compared. Word: text, headings, lists, tables, links, fonts, sizes, colors, bold and the like, and alignment. Excel: tabs, values, formulas, number formats, merged cells, frozen rows, fonts and colors. PowerPoint: text, tables, links and fonts.
+3. The two are compared. Word: text, headings, lists, tables, links, fonts, sizes, colors, bold and the like, and alignment. Excel: tabs, values, formulas, number formats, merged cells, frozen rows, fonts and colors. PowerPoint: text, links, fonts and highlights. A color that comes from the theme of an Office file only has to arrive as some color, because Google has no such themes.
 4. Your approved changes are made in the new file and checked. Fonts, sizes and highlights are then changed everywhere in the file, and the row says so. For other looks, review the new file again.
 5. The Office file is read once more. If it is still the same, it goes to the trash, and the new file gets its name.
 
-If anything fails before step 5, the new file goes to the trash and the Office file stays. If the run is cut off, the next one goes on or starts over, and never leaves two finished files. If someone has worked in the unfinished file, both are kept and you are told.
+If anything fails before step 5, the new file goes to the trash and the Office file stays. If the run is cut off, the next one goes on or starts over, and never leaves two finished files. If someone has worked in the unfinished file, or it can't be compared, both are kept and you are told. The one you keep needs a name without "CONVERTING": until then the tool passes over it.
 
 **What changes for you:** the Google file has a new link and a new creation date. Links to the old file lead to the trash. Shared files and files with comments, open or resolved, are not converted.
 
-**What is not compared:** page breaks and layout, column widths, tab colors, and in slides positions, sizes and colors. Look at a converted file while the old one is still in the trash.
+**What is not compared:** page breaks and layout, borders, column widths, tab colors, colors of rows or columns without cells, and in slides positions, sizes and colors. Look at a converted file while the old one is still in the trash.
 
 ## Rejections
 

@@ -79,7 +79,7 @@ class Failing:
         (http_error(400), 1, "HttpError"),
         (http_error(401), 1, "DriveError"),
         (http_error(403, "accessNotConfigured"), 1, "DriveError"),
-        (http_error(403, "storageQuotaExceeded"), 1, "DriveError"),
+        (http_error(403, "storageQuotaExceeded"), 1, "StorageFull"),
         (http_error(403, "dailyLimitExceeded"), 1, "DriveError"),
         (RefreshError("revoked"), 1, "DriveError"),
         (TimeoutError(), 7, "ConnectionLost"),

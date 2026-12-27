@@ -159,6 +159,8 @@ class _Word:
             add("link color", color or "no color set", where=where, snippet=run.text)
         elif color:
             add("text color", color, n, where=where, snippet=run.text)
+        elif self._themed(settings):
+            self.facts.tinted()
         highlight = _first(settings, "w:highlight")
         name = highlight.get(qn("w:val")) if highlight is not None else None
         # Word has two ways to put a color behind text. Google Docs exports the second.
@@ -209,6 +211,13 @@ class _Word:
             return None  # a theme color is the template's own
         value = color.get(qn("w:val"))
         return None if value in (None, "auto") else f"#{value.lower()}"
+
+    @staticmethod
+    def _themed(settings: list[Any]) -> bool:
+        """A theme color that is not plain black. Word also writes down what it comes to."""
+        color = _first(settings, "w:color")
+        value = color.get(qn("w:val"), "auto") if color is not None else "auto"
+        return value.lower() not in ("auto", "000000")
 
     def _spacing(self, paragraph: Paragraph) -> str | None:
         """As a multiple of a line, or an exact height in points."""

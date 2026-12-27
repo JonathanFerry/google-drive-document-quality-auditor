@@ -191,7 +191,8 @@ def telling(spots: Sequence[Spot]) -> list[str]:
 
 
 def told(content: str, total: int, nth: int) -> str:
-    return digest([content, total, nth])
+    # A line break inside a paragraph is another character in Word than in Google Docs.
+    return digest([content.replace("\v", "\n"), total, nth])
 
 
 class Unit(NamedTuple):

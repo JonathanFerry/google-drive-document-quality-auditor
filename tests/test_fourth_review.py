@@ -11,13 +11,17 @@ import threading
 import zipfile
 
 import docx
+import openpyxl
 import pytest
+from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.shared import Pt, RGBColor
+from openpyxl.styles import Font, PatternFill
+from openpyxl.styles.colors import Color
 
 from drivenorm.drive import new_http
 from drivenorm.normalize import google as writing
 from drivenorm.normalize import ledger, office, plan
-from tests import support, test_files
+from tests import support, test_files, workspace
 from tests.support import DOCX, SHEET, committed, http_error, run
 from tests.test_files import (
     GOOGLE,
@@ -30,6 +34,7 @@ from tests.test_files import (
     convert_row,
     excel,
     kept,
+    powerpoint,
     review,
     word,
 )
@@ -772,3 +777,354 @@ def test_a_file_that_someone_moved_already_is_not_moved(world, home, capsys):
     world.metas["document-to-move-it"]["parents"] = ["folder-Invoices"]
     code, _ = approve_all(world, capsys)
     assert code == 1 and "in this folder already" in outcomes(world)[0]
+
+
+# --- what a third look at the repairs found ----------------------------------
+
+
+def text_at(google, fid):
+    return google.content[fid].text
+
+
+def unfinished(google):
+    (fid,) = [i for i, m in google.metas.items() if m["name"].startswith("CONVERTING")]
+    return fid
+
+
+def type_in(google, fid):
+    google.edit(fid, lambda d: d.tabs[0][1][""].append(Para.of("My new work")))
+
+
+@pytest.mark.parametrize("step, after", [("raw", False), ("stage", True)])
+def test_work_in_a_file_that_was_never_read_is_kept_too(
+    world, home, capsys, monkeypatch, step, after
+):
+    add_office(world)
+    review(world, home, capsys, GOOGLE)
+    world.decide("Approved")
+    stop_at(monkeypatch, capsys, step, after)
+    fid = unfinished(world)
+    type_in(world, fid)
+    code, said = apply(capsys)
+    assert code == 1 and "someone changed the converted file" in said
+    assert not world.metas[fid].get("trashed") and not world.metas[OLD].get("trashed")
+
+
+def test_an_unfinished_file_that_cannot_be_read_is_kept(world, home, capsys, monkeypatch):
+    add_office(world)
+    review(world, home, capsys, GOOGLE)
+    world.decide("Approved")
+    stop_at(monkeypatch, capsys, "raw")
+    fid = unfinished(world)
+    world.fail["doc", fid] = [http_error(400)] * 3
+    code, said = apply(capsys)
+    assert code == 1 and "could not be compared" in said
+    assert not world.metas[fid].get("trashed") and not world.metas[OLD].get("trashed")
+
+
+def test_work_during_the_run_itself_is_kept(world, home, capsys, monkeypatch):
+    add_office(world)
+    review(world, home, capsys, GOOGLE)
+    world.decide("Approved")
+    real = writing.edit
+
+    def edit(writer, meta, *args):
+        type_in(world, meta["id"])
+        return real(writer, meta, *args)
+
+    monkeypatch.setattr(writing, "edit", edit)
+    code, said = apply(capsys)
+    assert code == 1 and "someone changed the converted file" in said
+    assert "My new work" in text_at(world, unfinished(world))
+    assert not world.metas[OLD].get("trashed")
+
+
+def test_a_second_copy_that_someone_works_in_is_kept(world, home, capsys, monkeypatch):
+    add_office(world)
+    review(world, home, capsys, GOOGLE)
+    world.decide("Approved")
+    world.fail["create", ""] = [committed(LOST)]
+    real, late = writing.staged, iter([[]] * 4)
+
+    def staged(*args):
+        found = next(late, None)
+        if found is None:
+            found = real(*args)
+            for meta in found:
+                if len(found) == 2 and "My new work" not in text_at(world, meta["id"]):
+                    type_in(world, meta["id"])
+        return found
+
+    monkeypatch.setattr(writing, "staged", staged)
+    code, said = apply(capsys)
+    assert code == 1 and "someone changed the converted file" in said
+    assert not any(m.get("trashed") for m in world.metas.values() if "Report" in m["name"])
+
+
+def test_a_converted_file_that_the_person_keeps_is_checked_again(world, home, capsys, monkeypatch):
+    add_office(world)
+    review(world, home, capsys, GOOGLE)
+    world.decide("Approved")
+    stop_at(monkeypatch, capsys, "edit")
+    fid = unfinished(world)
+    type_in(world, fid)
+    apply(capsys)
+    before = run(capsys, "check", "--all")[1]
+    world.metas[OLD]["trashed"] = True
+    world.metas[fid]["name"] = "Report #1"  # as the message says
+    after = run(capsys, "check", "--all")[1]
+    assert re.search(r"(\d+) files checked", before)[1] == re.search(
+        r"(\d+) files checked", after)[1]  # fmt: skip
+    run(capsys, "review", "--renew")
+    apply(capsys)
+    assert not world.metas[fid].get("trashed")
+
+
+@pytest.mark.parametrize("fixed", [True, False])
+def test_done_by_hand_is_also_checked_after_renewing(world, home, capsys, fixed):
+    put(world, texts("a — b"))
+    review(world, home, capsys)
+    world.decide("Approved")
+    write_below(world)
+    apply(capsys)
+    run(capsys, "review", "--renew")
+    world.decide("Done by hand")
+    if fixed:
+        world.edit(DOC_ID, lambda d: d.tabs[0][1][""].__setitem__(0, Para.of(("a - b", BODY))))
+    assert apply(capsys)[0] == (0 if fixed else 1)
+
+
+def test_full_storage_stops_only_the_conversion(world, home, capsys):
+    add_office(world)
+    world.add("document-that-comes-last", "Zed", texts("a — b"), "folder-Notes")
+    review(world, home, capsys, GOOGLE)
+    world.decide("Approved")
+    world.fail["create", ""] = [http_error(403, "storageQuotaExceeded")] * 9
+    code, said = apply(capsys)
+    assert code == 1 and "storage of this Google account is full" in said
+    assert not world.metas[OLD].get("trashed") and reports(world) == ["Report #1.docx"]
+    assert text_at(world, "document-that-comes-last") == "a - b\n"
+    assert run(capsys, "review", "--give-up")[0] == 0
+
+
+def test_a_daily_limit_leaves_nothing_marked_as_sent(world, home, capsys):
+    add_office(world)
+    review(world, home, capsys, GOOGLE)
+    world.decide("Approved")
+    world.fail["create", ""] = [http_error(403, "dailyLimitExceeded")] * 9
+    assert apply(capsys)[0] == 2 and kept(world)
+    assert run(capsys, "review", "--give-up")[0] == 0
+
+
+def test_a_dollar_in_the_name_of_a_tab_is_part_of_it(world, home, capsys):
+    area = [{"userEnteredValue": "='Costs $'!$A$1:$A$2"}]
+    choice = {"dataValidation": {"condition": {"type": "ONE_OF_RANGE", "values": area}}}
+    put(world, SimBook({"Log": {(0, 0): Cell("Mon – Fri"), (0, 3): Cell("Sat", more=choice)},
+                        "Costs $": {(0, 0): Cell("Sat – Sun")}}))  # fmt: skip
+    rows = {r["Now"]: r for r in review(world, home, capsys) if r["Check"] == "dash"}
+    assert rows["Mon – Fri"]["Operation"] == "replace text"
+    assert "list of choices" in rows["Sat – Sun"]["Please note"]
+
+
+# --- the same, or not the same ----------------------------------------------
+
+
+def red(d):
+    for n in range(2):
+        r = d.add_paragraph().add_run(f"red {n}")
+        r.font.name, r.font.size = "Georgia", Pt(12)
+        r.font.color.rgb = RGBColor(255, 0, 0)
+
+
+@pytest.mark.parametrize("other", [{"fg": "#0000ff"}, {"font": "Arial"}, {"size": 9}, {}])
+def test_the_look_of_each_paragraph_counts_not_only_that_it_occurs(world, home, capsys, other):
+    add_office(world, data=word(more=red))
+    review(world, home, capsys, GOOGLE)
+
+    def change(_, made):
+        for p in made.tabs[0][1][""]:
+            if getattr(p, "text", "").startswith("red 1"):
+                for c in p.chars:
+                    c[1].update(look(**other))
+
+    world.edited = change
+    code, said = approve_all(world, capsys)
+    assert code == bool(other) and kept(world) == bool(other), said
+
+
+@pytest.mark.parametrize("color, same", [("#365f91", True), ("#123456", True), (None, False)])
+def test_a_heading_in_a_color_of_the_theme_can_be_converted(world, home, capsys, color, same):
+    add_office(world)  # its heading has the color that Word gives every heading
+    review(world, home, capsys, GOOGLE)
+
+    def change(_, made):
+        for p in made.tabs[0][1][""]:
+            if getattr(p, "kind", "").startswith("HEADING"):
+                for c in p.chars:
+                    c[1].pop("foregroundColor", None)
+                    c[1].update(look(fg=color) if color else {})
+
+    world.edited = change
+    code, said = approve_all(world, capsys)
+    assert (code == 0) == same, said
+
+
+def test_a_line_break_inside_a_paragraph_does_not_hide_the_place(world, home, capsys):
+    def broken(d):
+        r = d.add_paragraph().add_run("Street 1 — left\nTown")
+        r.font.name, r.font.size = "Georgia", Pt(12)
+
+    add_office(world, data=word(more=broken))
+    review(world, home, capsys, GOOGLE)
+    code, said = approve_all(world, capsys)
+    assert code == 0 and "Street 1 - left\vTown" in report_text(world), said
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_a_link_on_a_slide_must_arrive(world, home, capsys, lost):
+    def linked(slide):
+        run_ = slide.shapes[0].text_frame.paragraphs[0].runs[0]
+        run_.hyperlink.address = "https://example.test/x"
+
+    add_office(world, "Talk #1.pptx", powerpoint(linked))
+    review(world, home, capsys, GOOGLE)
+
+    def change(_, made):
+        for c in made.slides[0][0][0].chars if lost else []:
+            c[1].pop("link", None)
+
+    world.edited = change
+    code, said = approve_all(world, capsys)
+    assert code == lost and ("the links" in said) == lost, said
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_the_color_of_an_empty_cell_must_arrive(world, home, capsys, lost):
+    def colored(b):
+        b.active["C3"].fill = PatternFill("solid", fgColor="FFFF0000")
+
+    add_office(world, "Log #1.xlsx", excel(colored))
+    review(world, home, capsys, GOOGLE)
+    world.edited = lambda _, made: made.tabs["Log"].pop((2, 2)) if lost else None
+    code, said = approve_all(world, capsys)
+    assert code == lost and ("cell color" in said) == lost, said
+
+
+def compared(google, **old):
+    """What is said about one cell with this look in Excel and that look in Google."""
+    b = openpyxl.Workbook()
+    cell = b.active["A1"]
+    cell.value = 5
+    for name, value in old.items():
+        setattr(cell, name, value)
+    plain = {"backgroundColorStyle": workspace.color("#ffffff"),
+             "textFormat": {"foregroundColorStyle": workspace.color("#000000")}}  # fmt: skip
+    return list(office._cell_looks(cell, {
+        "formattedValue": "5", "userEnteredFormat": google,
+        "effectiveFormat": plain | google}))  # fmt: skip
+
+
+def ink(value):
+    return {"textFormat": {"foregroundColorStyle": workspace.color(value)}}
+
+
+def paper(value):
+    return {"backgroundColorStyle": workspace.color(value)}
+
+
+@pytest.mark.parametrize("old, new, same", [
+    (Color(theme=1), "#000000", True), (Color(theme=1, tint=0.35), "#595959", True),
+    (Color(theme=5), "#ed7d31", True), (Color(theme=5), "#000000", False),
+    (Color(theme=0), "#ffffff", True), (Color(theme=0), "#000000", False),
+    (Color(indexed=10), "#ff0000", True), (Color(indexed=10), "#00ff00", False),
+    (Color(indexed=64), "#000000", True), (Color(auto=True), "#000000", True),
+])  # fmt: skip
+def test_colors_that_excel_gives_by_number(old, new, same):
+    assert compared(ink(new), font=Font(color=old)) == ([] if same else ["text color"])
+
+
+@pytest.mark.parametrize("old, new, same", [
+    (Color(theme=0, tint=-0.15), "#d9d9d9", True), (Color(theme=0, tint=-0.15), "#ffffff", False),
+    (Color(theme=0), "#ffffff", True), (Color(theme=4), "#ffffff", False),
+])  # fmt: skip
+def test_fills_that_excel_gives_by_number(old, new, same):
+    fill = PatternFill("solid", fgColor=old)
+    assert compared(paper(new), fill=fill) == ([] if same else ["cell color"])
+
+
+@pytest.mark.parametrize("old, kind, new, same", [
+    ("dd/mm/yyyy", "DATE", "dd/mm/yyyy", True), ("dd/mm/yyyy", "DATE", "mm/dd/yyyy", False),
+    ("mm-dd-yy", "DATE", "d/m/yyyy", True), ("[h]:mm", "TIME", "[h]:mm", True),
+    ("[$-409]d mmm yyyy", "DATE", "d mmm yyyy", True), ("dd/mm/yyyy", "NUMBER", "0", False),
+    ('"€"#,##0.00', "CURRENCY", "[$€]#,##0.00", True), ('"€"#,##0.00', "NUMBER", "#,##0.00", False),
+    ("#,##0.00", "NUMBER", "0.00", False), ("0.00%", "PERCENT", "0.00%", True),
+    ("0.0", "NUMBER", "0.00", False), ("General", "NUMBER", "General", True),
+])  # fmt: skip
+def test_number_formats_that_show_the_same(old, kind, new, same):
+    google = {"numberFormat": {"type": kind, "pattern": new}}
+    assert compared(google, number_format=old) == ([] if same else ["the number formats"])
+
+
+def lost_from(data, name="a.docx", mime=DOCX):
+    facts = office.read({"id": "x", "name": name, "mimeType": mime}, data, 100)
+    return office.risks(facts, data) + office.unreadable(facts, data)
+
+
+def with_part(data, name, raw=b"x"):
+    out = io.BytesIO(data)
+    with zipfile.ZipFile(out, "a") as archive:
+        archive.writestr(name, raw)
+    return out.getvalue()
+
+
+def test_what_office_writes_into_ordinary_files_is_no_risk():
+    printer = with_part(excel(), "xl/printerSettings/printerSettings1.bin")
+    assert lost_from(printer, "a.xlsx", XLSX) == []
+
+    def template(d):
+        kind = RELATIONSHIP_TYPE.HYPERLINK.replace("hyperlink", "attachedTemplate")
+        d.part._settings_part.relate_to("file:///C:/T/Letter.dotx", kind, is_external=True)
+
+    assert lost_from(word(more=template)) == []
+
+    def start(d):
+        side = docx.oxml.OxmlElement("w:jc")
+        side.set(docx.oxml.ns.qn("w:val"), "start")
+        d.paragraphs[0]._p.get_or_add_pPr().append(side)
+
+    assert lost_from(word(more=start)) == []
+
+
+def field_link(code):
+    def add(d):
+        p = d.add_paragraph()
+        for kind, text in (("begin", ""), ("", code), ("separate", ""), ("end", "")):
+            r = p.add_run()._r
+            element = docx.oxml.OxmlElement("w:fldChar" if kind else "w:instrText")
+            if kind:
+                element.set(docx.oxml.ns.qn("w:fldCharType"), kind)
+            else:
+                element.text = text
+            r.append(element)
+
+    return add
+
+
+def test_a_link_to_a_place_in_the_file_is_a_risk_however_it_is_written():
+    assert "links to a place in the file" in lost_from(word(more=field_link('HYPERLINK \\l "a"')))
+    assert lost_from(word(more=field_link(' HYPERLINK "https://e.test/a" '))) == []
+
+
+def test_a_web_link_to_a_place_on_a_page_is_compared_whole():
+    def linked(d):
+        known = d.part.relate_to("https://e.test/p", RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+        link = docx.oxml.OxmlElement("w:hyperlink")
+        link.set(docx.oxml.ns.qn("r:id"), known)
+        link.set(docx.oxml.ns.qn("w:anchor"), "part")
+        d.add_paragraph()._p.append(link)
+        field_link('HYPERLINK "https://e.test/q" \\l "x"')(d)
+
+    data = word(more=linked)
+    assert lost_from(data) == []
+    (links,) = [old for what, old, _ in office._structure(data, {}) if what == "the links"]
+    assert {"https://e.test/p#part", "https://e.test/q#x"} <= links

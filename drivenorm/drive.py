@@ -60,6 +60,7 @@ REPORT_KEY = "drivenormReport"  # a property on every report this tool makes
 CONVERSION_KEY = "drivenormConversion"  # and on a file that an Office file was turned into
 STATE_KEY = "drivenormState"
 UNFINISHED_STATE = "unfinished"
+STAGED = "CONVERTING - "  # how the name of an unfinished conversion begins
 APIS = (("drive", "v3"), ("docs", "v1"), ("sheets", "v4"), ("slides", "v1"))
 ACCOUNT_KEY = "drivenorm_account"
 # A sheet full of repeats compresses more than 100 to 1, which httplib2 takes for an
@@ -89,6 +90,10 @@ NO_WRITING = (
 
 class DriveError(RuntimeError):
     """Something the person has to put right, said in plain words. It stops the run."""
+
+
+class StorageFull(DriveError):
+    """Google refused to store another file. Changes in files that exist still work."""
 
 
 class ConnectionLost(DriveError):
@@ -240,7 +245,8 @@ def _stop_for_good(error: HttpError) -> None:
             "then run this again"
         )
     if error.resp.status in (403, 429) and any(r in text for r in USED_UP):
-        raise DriveError("The daily limit or the storage of this Google account is used up")
+        kind = StorageFull if "storageQuotaExceeded" in text else DriveError
+        raise kind("The daily limit or the storage of this Google account is used up")
 
 
 def file_id(target: str) -> str:
@@ -488,9 +494,11 @@ class Drive:
 
 
 def is_staged(meta: Json) -> bool:
-    """A conversion that is not finished: the Office file is still the one that counts."""
+    """A conversion that is not finished: the Office file is still the one that counts.
+    A person who keeps such a file gives it another name, and then it is one of theirs."""
     said = meta.get("properties", {})
-    return CONVERSION_KEY in said and said.get(STATE_KEY) == UNFINISHED_STATE
+    unfinished = CONVERSION_KEY in said and said.get(STATE_KEY) == UNFINISHED_STATE
+    return unfinished and meta["name"].startswith(STAGED)
 
 
 def is_report(meta: Json) -> bool:

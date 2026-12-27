@@ -577,10 +577,16 @@ def from_word(data):
             for r in getattr(part, "runs", [part]):
                 font = r.font.name or p.style.font.name
                 size = r.font.size or p.style.font.size
-                fg = r.font.color.rgb and f"#{r.font.color.rgb}".lower()
+                rgb = r.font.color.rgb or p.style.font.color.rgb  # also what a theme comes to
+                fg = rgb and f"#{rgb}".lower()
                 marks = {"bold": r.font.bold or p.style.font.bold, "italic": r.font.italic,
                          "underline": r.font.underline, "strikethrough": r.font.strike}  # fmt: skip
-                pieces.append((r.text, look(font, size and size.pt, fg, link=link, **marks)))
+                pieces.append(
+                    (
+                        r.text.replace("\n", "\v"),
+                        look(font, size and size.pt, fg, link=link, **marks),
+                    )
+                )
         spacing = p.paragraph_format.line_spacing
         made = Para.of(*pieces, kind=kind, spacing=spacing and spacing * 100)
         made.side = {1: "CENTER", 2: "END", 3: "JUSTIFIED"}.get(p.alignment)
@@ -606,13 +612,18 @@ def from_excel(data):
         tabs[tab.title] = {}
         for row in tab.iter_rows():
             for c in row:
+                fill = c.fill.fgColor.rgb if c.fill.fill_type == "solid" else None
+                bg = f"#{fill[-6:].lower()}" if isinstance(fill, str) else None
                 if c.value is None:
+                    if bg:
+                        tabs[tab.title][c.row - 1, c.column - 1] = Cell(bg=bg)
                     continue
                 formula = typed[tab.title][c.coordinate].value
                 formula = formula if str(formula).startswith("=") else ""
                 value = (lambda v: lambda _: v)(c.value) if formula else c.value
                 tabs[tab.title][c.row - 1, c.column - 1] = Cell(
-                    value, c.font.name, c.font.sz, formula=formula, more=_format(c))  # fmt: skip
+                    value, c.font.name, c.font.sz, bg=bg,
+                    formula=formula, more=_format(c))  # fmt: skip
     return SimBook(tabs, rows=30, columns=10, font="Arial")
 
 
@@ -633,7 +644,8 @@ def from_powerpoint(data):
         boxes = []
         for shape in slide.shapes:
             if shape.has_text_frame:
-                boxes.append([Para.of(*((r.text, look(r.font.name)) for r in p.runs))
+                boxes.append([Para.of(*((r.text, look(r.font.name, link=r.hyperlink.address))
+                                        for r in p.runs))
                               for p in shape.text_frame.paragraphs])  # fmt: skip
         slides.append(boxes)
     return SimDeck(*slides)
