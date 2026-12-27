@@ -17,7 +17,7 @@ from drivenorm.baseline import Baseline
 from drivenorm.compare import LEARNED, NOTE, RULE, Finding
 from drivenorm.drive import FOLDER, Drive, Json
 from drivenorm.facts import OUTSIDE
-from drivenorm.features import NAME_CHECKS
+from drivenorm.features import NAME_CHECKS, PRESENCE
 from drivenorm.normalize import office
 from drivenorm.normalize.google import comments, details, load, namesakes, why_not
 from drivenorm.normalize.models import Spot, TextModel, clipped, digest
@@ -296,9 +296,9 @@ def moving_changes_access(old: Json | None, new: Json | None) -> str:
 
 def one_answer(f: Finding, any_value: bool = False) -> tuple[str, str]:
     """(what it should be, why that is not known)"""
-    if f.wanted is None:
+    if f.wanted is None and f.feature not in PRESENCE:  # to forbid those is to want none
         return "", "your rule says what not to use, but not what to use instead"
-    if len(f.wanted) > 1:
+    if f.wanted and len(f.wanted) > 1:
         return "", f"your rules allow more than one: {', '.join(f.wanted)}"
     wanted = f.wanted[0] if f.wanted else ""
     if f.feature == "link color" and wanted == "no color set":

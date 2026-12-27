@@ -224,7 +224,7 @@ class Applier:
                 ):
                     self._fail(sent, f"the result of a formula changed. {HISTORY}", FAILED)
                     return
-                self._settle(meta, None, model, sent)
+                self._settle(meta, model, sent)
                 ids = [i for i in ids if i not in sent]
         ready = []
         for i in ids:
@@ -246,7 +246,7 @@ class Applier:
         expected = items[0].expected.partition(" ")[0]
         return expected == model.fingerprint and model.holds(heights)
 
-    def _send(self, meta: Json, model: Model, ids: Sequence[str]) -> Model:
+    def _send(self, meta: Json, model: Model, ids: Sequence[str], outcome: str = VERIFIED) -> Model:
         """Write, whatever becomes of the answer look at the file, and compare."""
         edits = [e for i in ids for e in self.items[i].edits]
         expected = model.expected(edits)
@@ -278,16 +278,16 @@ class Applier:
         if isinstance(model, Book) and isinstance(after, Book):
             effects = after.side_effects(model, edits)
             if effects:
-                return self._take_back(meta, model, ids, effects)
+                return self._take_back(meta, model, ids, effects, outcome)
         if not self._landed(after, [self.items[i] for i in ids]):
             raise Failed(f"after the change the file is not exactly as expected. {HISTORY}")
         if not isinstance(after, Book) and google.comments(self.writer, meta["id"]) != notes:
             raise Failed(f"after the change its open comments are not the same. {HISTORY}")
-        self._settle(meta, model, after, ids)
+        self._settle(meta, after, ids, outcome)
         return after
 
-    def _take_back(self, meta: Json, before: Book, ids: Sequence[str], effects: list[str]
-                   ) -> Model:  # fmt: skip
+    def _take_back(self, meta: Json, before: Book, ids: Sequence[str], effects: list[str],
+                   outcome: str) -> Model:  # fmt: skip
         """A formula looked up or compared a text that was changed. The text goes back."""
         texts = [i for i in ids if self.items[i].proposal.operation == TEXT]
         looks = [i for i in ids if i not in texts]
@@ -297,13 +297,19 @@ class Applier:
         if after.fingerprint != before.expected([e for i in looks for e in self.items[i].edits]):
             raise Failed(f"formulas gave other results, and the texts could not be put back. "
                          f"{HISTORY}")  # fmt: skip
-        self._settle(meta, before, after, looks)
+        self._settle(meta, after, looks, outcome)
         where = ", ".join(effects[:3])
         self._set_all(texts, FAILED, f"the result of a formula changed ({where}), so the text was "
                       "put back")  # fmt: skip
         return after
 
-    def _settle(self, meta: Json, before: Model | None, after: Model, ids: Sequence[str]) -> None:
+    def _settle(
+        self,
+        meta: Json,
+        after: Model,
+        ids: Sequence[str],
+        outcome: str = VERIFIED,
+    ) -> None:
         """These are done. Other changes of the same file now have to be made in the file as
         it has become through them, and through nothing else."""
         if not ids:
@@ -320,7 +326,7 @@ class Applier:
                 moved.append(replace(item, outcome=STALE, detail=CHANGED))
             else:
                 moved.append(replace(item, edits=tuple(edits), state=after.fingerprint))
-        news = [replace(self.items[i], outcome=VERIFIED, detail="") for i in ids]
+        news = [replace(self.items[i], outcome=outcome, detail="") for i in ids]
         self.items |= {i.id: i for i in (*news, *moved)}
         self.ledger.save(self.review.id, *news, *moved)
         self.touched[meta["id"]] = meta["id"]
@@ -378,10 +384,10 @@ class Applier:
         Whatever goes wrong before that, the Office file stays, and the other one goes."""
         p, ids = item.proposal, [item.id, *extras]
         made = self.ledger.conversion(item.id)
-        source = google.details(self.writer, p.file_id)
         if made and made.state == "verified":
-            self._finish(item, extras, made, source)
+            self._finish(item, extras, made)
             return
+        source = google.details(self.writer, p.file_id)
         why = google.why_not(source, "canTrash")
         if why or source is None:
             raise Failed(why, STALE)
@@ -403,16 +409,17 @@ class Applier:
             if wrong:
                 raise Failed(f"Google's version is not the same: {', '.join(wrong)}")
             model = google.load(self.writer, new)
-            if extras:
-                self._place(model, extras)
-                model = self._send_staged(new, model, extras)
+            self._place(model, extras)
+            to_do = [i for i in extras if self.items[i].edits]
+            if to_do:
+                model = self._send_staged(new, model, to_do)
         except (Failed, ValueError, HttpError) as error:
             self._discard(item)
             said = f"Google answered {error.resp.status}" if isinstance(error, HttpError) else error
             raise Failed(f"{said}. The Office file was kept") from error
         done = Conversion(item.id, p.file_id, new["id"], "verified", model.fingerprint)
         self.ledger.set_conversion(done)
-        self._finish(item, extras, done, source)
+        self._finish(item, extras, done)
 
     def _stage(self, item: Item, source: Json, name: str, data: bytes) -> Json:
         target = office.TARGETS[source["mimeType"]]
@@ -456,6 +463,9 @@ class Applier:
                     if digest([spot.content, seen[spot.content]]) == p.content:
                         match.append(spot)
                 spots = match
+            elif not spots and model.spots(p.check, p.wanted, p.value):
+                self.items[i] = replace(self.items[i], edits=())
+                continue  # the conversion itself already brought the wanted look
             if len(spots) != 1 or not spots[0].edits:
                 raise Failed(f"the approved change '{p.change}' has no clear place in it")
             self.items[i] = replace(self.items[i], edits=spots[0].edits, state=model.fingerprint)
@@ -463,20 +473,21 @@ class Applier:
             raise Failed("two approved changes are about the same place")
 
     def _send_staged(self, new: Json, model: Model, extras: Sequence[str]) -> Model:
-        """The same way of writing and checking as in any other file. What it reports as
-        finished is not finished before the whole conversion is."""
-        after = self._send(new, model, extras)
-        failed = [self.items[i] for i in extras if self.items[i].outcome != VERIFIED]
-        self._set_all(extras, SENT)
+        """The same way of writing and checking as in any other file. But these changes are
+        not finished before the whole conversion is."""
+        after = self._send(new, model, extras, SENT)
         self.touched.pop(new["id"], None)
+        failed = [self.items[i] for i in extras if self.items[i].outcome != SENT]
         if failed:
             raise Failed(failed[0].detail)
         return after
 
-    def _finish(self, item: Item, extras: Sequence[str], made: Conversion, source: Json | None
-                ) -> None:  # fmt: skip
+    def _finish(self, item: Item, extras: Sequence[str], made: Conversion) -> None:
+        """Both files are looked at again right before the Office file goes: someone may
+        have worked in either of them while the other was being made."""
         p = item.proposal
         new = google.details(self.writer, made.made)
+        source = google.details(self.writer, p.file_id)
         alive = source is not None and not source.get("trashed")
         if new is None or new.get("trashed"):
             self.ledger.drop_conversion(item.id)
@@ -489,7 +500,8 @@ class Applier:
                     f"someone changed the converted file '{new['name']}' before it was finished. "
                     "Keep the one you want, and move the other to the trash"
                 )
-            if source.get("md5Checksum") != p.state or source.get("shared"):
+            noted = google.comments(self.writer, p.file_id)
+            if source.get("md5Checksum") != p.state or source.get("shared") or noted:
                 self._discard(item)
                 raise Failed(f"{CHANGED}. It was kept", STALE)
             try:
@@ -505,7 +517,7 @@ class Applier:
                 raise ConnectionLost("Google has not moved the Office file to the trash yet. Run "
                                      "drivenorm preview and apply again to finish")  # fmt: skip
         name = google_name(source["name"]) if source else google_name(p.name)
-        if new["name"] == google.STAGED + name or new["name"] != name:
+        if new["name"] != name:
             google.unveil(self.writer, made.made, name)
         new = google.details(self.writer, made.made) or {}
         if new.get("name") != name or new.get("trashed"):

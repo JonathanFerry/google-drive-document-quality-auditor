@@ -488,10 +488,7 @@ def test_a_crash_around_the_writing_is_found_out_later(reviewed, capsys, monkeyp
 
     monkeypatch.setattr(writing, "edit", crash)
     code = code_of(run(capsys, "preview")[1])
-    try:
-        run(capsys, "apply", "--confirm", code)
-    except KeyboardInterrupt:
-        pass
+    assert run(capsys, "apply", "--confirm", code)[0] == 130
     monkeypatch.setattr(writing, "edit", real)
     assert "not checked yet" in run(capsys, "review", "--give-up")[1]
     code, said = apply(capsys)
@@ -581,8 +578,11 @@ def test_without_permission_to_write_nothing_happens(reviewed, home, capsys):
 def test_only_apply_uses_the_permission_to_write(world, home, capsys, monkeypatch):
     asked = []
     real = drive.load_credentials
-    monkeypatch.setattr(drive, "load_credentials",
-                        lambda path, scopes: (asked.append(path.name), real(path, scopes))[1])  # fmt: skip
+    monkeypatch.setattr(
+        drive,
+        "load_credentials",
+        lambda path, scopes: (asked.append(path.name), real(path, scopes))[1],
+    )
     for command in (["learn", "--refresh"], ["check", "--all"], ["check", "--all", "--sheet"],
                     ["review", "--all"], ["preview"], ["rejections"], ["history"],
                     ["review", "--renew"], ["review", "--give-up"]):  # fmt: skip

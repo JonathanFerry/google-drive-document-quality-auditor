@@ -136,8 +136,12 @@ class SimDoc:
                        for p in self.paragraphs(s))  # fmt: skip
 
     def json(self):
-        return {"revisionId": f"rev-{self.version}", "documentId": "x", "title": "x",
-                "tabs": [self._tab(n, t, parts) for n, (t, parts) in enumerate(self.tabs)]}  # fmt: skip
+        return {
+            "revisionId": f"rev-{self.version}",
+            "documentId": "x",
+            "title": "x",
+            "tabs": [self._tab(n, t, parts) for n, (t, parts) in enumerate(self.tabs)],
+        }
 
     def _tab(self, n, title, parts):
         styles = [{"namedStyleType": k, "textStyle": v, "paragraphStyle": {"lineSpacing": 115}}
@@ -169,8 +173,17 @@ class SimDoc:
                         cells.append({"startIndex": begin, "endIndex": at, "content": content})
                     rows.append({"startIndex": start, "endIndex": at, "tableCells": cells})
                 at += 1
-                out.append({"startIndex": first, "endIndex": at, "table": {
-                    "rows": len(rows), "columns": len(block.rows[0]), "tableRows": rows}})  # fmt: skip
+                out.append(
+                    {
+                        "startIndex": first,
+                        "endIndex": at,
+                        "table": {
+                            "rows": len(rows),
+                            "columns": len(block.rows[0]),
+                            "tableRows": rows,
+                        },
+                    }
+                )
             else:
                 block.start = at
                 out.append(self._paragraph(block))
@@ -308,8 +321,13 @@ class SimDeck:
                 marker["bullet"] = {"listId": "L", "glyph": "●", "nestingLevel": p.bullet}
             elements.append({"startIndex": at, "endIndex": p.end, "paragraphMarker": marker})
             for start, end, what, style in p.runs():
-                elements.append({"startIndex": start, "endIndex": end,
-                                 "textRun": {"content": what, "style": self._style(style)}})  # fmt: skip
+                elements.append(
+                    {
+                        "startIndex": start,
+                        "endIndex": end,
+                        "textRun": {"content": what, "style": self._style(style)},
+                    }
+                )
             at = p.end
         for e in elements:
             if not e["startIndex"]:
@@ -442,8 +460,13 @@ class SimBook:
             return {}
         out, value = copy.deepcopy(cell.more), self.shows(title, at)
         if cell.value is not None and cell.value != "":
-            kind = ("boolValue" if isinstance(value, bool) else
-                    "numberValue" if isinstance(value, (int, float)) else "stringValue")  # fmt: skip
+            kind = (
+                "boolValue"
+                if isinstance(value, bool)
+                else "numberValue"
+                if isinstance(value, (int, float))
+                else "stringValue"
+            )
             shown = str(value).upper() if isinstance(value, bool) else str(value)
             if str(value).startswith("#"):
                 kind, value = "errorValue", {"type": "REF"}
@@ -507,8 +530,12 @@ class SimBook:
     def _repeatCell(self, what):
         span, title = what["range"], self._title(what["range"]["sheetId"])
         path = what["fields"].removeprefix("userEnteredFormat.")
-        key = {"textFormat.fontFamily": "font", "textFormat.fontSize": "size",
-               "textFormat.foregroundColorStyle": "fg", "backgroundColorStyle": "bg"}[path]  # fmt: skip
+        key = {
+            "textFormat.fontFamily": "font",
+            "textFormat.fontSize": "size",
+            "textFormat.foregroundColorStyle": "fg",
+            "backgroundColorStyle": "bg",
+        }[path]
         value = what["cell"]["userEnteredFormat"]
         for part in path.split("."):
             value = (value or {}).get(part)
@@ -778,7 +805,8 @@ class Workspace(FakeGoogle):
     def _batch(self, spreadsheetId, body):
         if isinstance(self.content.get(spreadsheetId), SimBook):
             return self._answer(
-                "batch", spreadsheetId, lambda: self.content[spreadsheetId].batch(body) or {})  # fmt: skip
+                "batch", spreadsheetId, lambda: self.content[spreadsheetId].batch(body) or {}
+            )
         return super()._batch(spreadsheetId, body)
 
     # -- the review Sheet, as a person sees it --------------------------------
@@ -786,8 +814,11 @@ class Workspace(FakeGoogle):
     @property
     def sheet(self):
         """The ID of the review Sheet."""
-        (fid,) = [m["id"] for m in self.made
-                  if "drivenormReport" in m.get("properties", {}) and not m.get("trashed")]  # fmt: skip
+        (fid,) = [
+            m["id"]
+            for m in self.made
+            if "drivenormReport" in m.get("properties", {}) and not m.get("trashed")
+        ]
         return fid
 
     def rows(self, tab="Changes"):
@@ -823,7 +854,8 @@ def sign_in(monkeypatch, home, google, write=True):
     monkeypatch.setattr(drive, "load_credentials", lambda path, scopes: (
         drive.read_token(path, scopes) and SimpleNamespace(scopes=scopes)))  # fmt: skip
     monkeypatch.setattr(
-        drive, "build", lambda *_, credentials, **__: google.seen_with(credentials.scopes))  # fmt: skip
+        drive, "build", lambda *_, credentials, **__: google.seen_with(credentials.scopes)
+    )
     monkeypatch.setattr(drive, "SECONDS_PER_SHEETS_READ", 0)
     monkeypatch.setattr(drive.Drive, "execute", lambda self, request, once=False: (
         drive.execute(request, once=once)))  # fmt: skip

@@ -86,7 +86,14 @@ def rgb(color: str) -> Json:
 
 
 def number(value: str) -> float:
-    return float(value.partition(" ")[0])
+    """The number in "12 pt". Google writes 12 and not 12.0, and so does this."""
+    return _plain(float(value.partition(" ")[0]))
+
+
+def _plain(size: float) -> float:
+    """Google's numbers can be a hair off, such as 114.99999."""
+    size = round(size, 2)
+    return int(size) if size == int(size) else size
 
 
 def shifted(edits: Iterable[Edit], done: Iterable[Edit]) -> list[Edit] | None:
@@ -127,6 +134,11 @@ def clashes(edits: Sequence[tuple[str, Edit]]) -> set[str]:
 
 
 # -- documents and presentations ---------------------------------------------------------
+
+
+def _places(places: Sequence[str]) -> str:
+    where = list(dict.fromkeys(places))
+    return ", ".join(where[:3]) + (f" and {len(where) - 3:,} more" if len(where) > 3 else "")
 
 
 class Unit(NamedTuple):
@@ -200,7 +212,8 @@ class TextModel:
         family = merged.pop("fontFamily", None)
         merged["font"] = [font.get("fontFamily") or family, font.get("weight") or 400]
         if "fontSize" in merged:
-            merged["fontSize"] = (merged["fontSize"] or {}).get("magnitude")
+            size = (merged["fontSize"] or {}).get("magnitude")
+            merged["fontSize"] = size and _plain(size)
         for key in ("foregroundColor", "backgroundColor"):
             if key in merged:
                 merged[key] = from_google(merged[key]) or merged[key]
@@ -254,25 +267,40 @@ class TextModel:
     def _looks(self, check: str, value: str, wanted: str) -> list[Spot]:
         edits: list[Edit] = []
         places: list[str] = []
+        left: list[str] = []
         text = ""
         for p in self.paragraphs:
             if check == "line spacing":
                 key = f"{p.at} {p.index[0]}"
                 if p.normal and self.spacing.get(key) and self._spacing(key) == value:
-                    edits.append(Edit(check, p.at, p.index[0], p.index[-1] + 1, value, wanted))
+                    end = p.index[-1] + units(p.text[-1])
+                    edits.append(Edit(check, p.at, p.index[0], end, value, wanted))
                     places.append(p.where)
                     text += p.text
                 continue
             for start, end in p.runs if p.look and not p.fixed else ():
                 if self.values(p, start).get(check) == value:
+                    if not wanted and self._still_colored(self.boxes[p.at][start], check, value):
+                        left.append(p.where)
+                        continue
                     edits.append(Edit(check, p.at, start, end, value, wanted))
                     places.append(p.where)
                     text += "".join(u.char for u in self.boxes[p.at][start:end])
-        if not edits:
-            return []
-        where = list(dict.fromkeys(places))
-        said = ", ".join(where[:3]) + (f" and {len(where) - 3:,} more" if len(where) > 3 else "")
-        return [Spot(said, value, wanted, tuple(edits), count=len(edits), content=text)]
+        spots = []
+        if edits:
+            spots.append(Spot(_places(places), value, wanted, tuple(edits), count=len(edits),
+                              content=text))  # fmt: skip
+        if left:
+            why = "the color comes from the style of its paragraph"
+            spots.append(Spot(_places(left), value, "", (), why, len(left), value))
+        return spots
+
+    def _still_colored(self, unit: Unit, check: str, value: str) -> bool:
+        """Without a color of its own, would the text still have one?"""
+        if check not in ("text color", "link color"):
+            return False
+        bare = self._dressed(unit, Edit(check, "", 0, 0, value, ""))
+        return from_google(self.style(unit._replace(own=bare), "foregroundColor")) is not None
 
     def _spacing(self, key: str) -> str:
         return f"{(self.spacing[key].get('lineSpacing') or 100) / 100:g}"
@@ -314,7 +342,7 @@ class TextModel:
             elif e.what == "tab name":
                 titles[e.at] = e.after
             elif e.what == "line spacing":
-                spacing[f"{e.at} {e.start}"]["lineSpacing"] = round(number(e.after) * 100, 4)
+                spacing[f"{e.at} {e.start}"]["lineSpacing"] = _plain(number(e.after) * 100)
             else:
                 box = boxes[e.at]
                 for i in range(e.start, e.end):
@@ -495,6 +523,8 @@ class Doc(TextModel):
             parents = [self._named.get(n, {}).get("paragraphStyle", {})
                        for n in ("NORMAL_TEXT", kind)]  # fmt: skip
             spacing = parents[0] | parents[1] | style
+            if spacing.get("lineSpacing"):
+                spacing["lineSpacing"] = _plain(spacing["lineSpacing"])
             self.spacing[f"{at} {p.index[0] if p.index else first}"] = spacing
         if p.text.strip() and not generated:
             self.paragraphs.append(p)
@@ -518,7 +548,7 @@ class Doc(TextModel):
                     {"updateDocumentTabProperties": {"tabProperties": props, "fields": "title"}}
                 )
             elif e.what == "line spacing":
-                style = {"lineSpacing": round(number(e.after) * 100, 4)}
+                style = {"lineSpacing": _plain(number(e.after) * 100)}
                 result.append({"updateParagraphStyle": {
                     "range": span, "paragraphStyle": style, "fields": "lineSpacing"}})  # fmt: skip
             else:

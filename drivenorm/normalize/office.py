@@ -138,7 +138,7 @@ def risks(facts: FileFacts, data: bytes) -> list[str]:
                     tag = etree.QName(element).localname
                     if tag == "cols" and int(element.get(qn("w:num"), "1")) < 2:
                         continue
-                    if tag in elements and (tag != "extLst" or len(element)):
+                    if tag in elements and (len(element) or element.attrib or element.text):
                         # Every slide master may hold pictures; only slides are the person's.
                         if "slideLayouts" in name or "Masters" in name:
                             continue

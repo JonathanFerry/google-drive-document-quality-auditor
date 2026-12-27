@@ -18,7 +18,7 @@ from typing import Any
 
 from drivenorm.files import private_folder
 from drivenorm.normalize.models import Edit
-from drivenorm.normalize.proposal import PENDING, SENT, UNDECIDED, Item, Proposal
+from drivenorm.normalize.proposal import PENDING, SENT, Item, Proposal
 from drivenorm.store import StoreError, now
 
 VERSION = 1
@@ -254,7 +254,3 @@ class Ledger:
     def drop_conversion(self, item: str) -> None:
         with self.db:
             self.db.execute("DELETE FROM conversions WHERE item = ?", (item,))
-
-
-def undecided(item: Item) -> bool:
-    return item.decision == UNDECIDED
