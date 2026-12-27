@@ -61,7 +61,12 @@ def test_a_text_in_the_wrong_row_is_put_right_by_the_next_run(reviewed, capsys):
     def stops(spreadsheetId, body):
         request = real(spreadsheetId, body)
         done = request.execute
-        request.execute = lambda **how: (done(**how), exec("raise KeyboardInterrupt"))
+
+        def execute(**how):
+            done(**how)
+            raise KeyboardInterrupt
+
+        request.execute = execute
         return request
 
     google._batch = stops
