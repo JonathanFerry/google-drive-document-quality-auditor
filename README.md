@@ -93,7 +93,7 @@ drivenorm check ~/Downloads/a.docx  # check a file before you upload it
 
 ## Tests
 
-532 tests cover 97% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+537 tests cover 97% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 

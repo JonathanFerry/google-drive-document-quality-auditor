@@ -15,7 +15,7 @@ from docx.oxml.ns import nsdecls
 from docx.shared import Pt
 from openpyxl.chart import BarChart, Reference
 
-from drivenorm import wishes
+from drivenorm import drive, wishes
 from drivenorm.audit import run_audit
 from drivenorm.baseline import Baseline
 from drivenorm.compare import duplicate_names, judge
@@ -319,3 +319,37 @@ def test_a_single_file_and_many_say_the_same_about_gaps():
     many = run_audit("x", [status_of(f) for f in files], Baseline(Rules(), files), None, max_rows=5)
     one = run_audit("x", [status_of(files[0])], Baseline(Rules(), files), None, max_rows=5)
     assert many.unjudged == one.unjudged == {"doc": ["dash"]}
+
+
+# --- found by the first scan of a real Drive with this version ---
+
+
+def test_no_pair_of_numbers_stops_the_reading():
+    """ "8-8:30" and "12.5-14" did."""
+    rng = random.Random(5)
+    numbers = ["8", "8:30", "12.5", "14", "1,500", "1.2.3", "007", "1990", "95", "555", "٣"]
+    numbers += ["".join(rng.choices("0123456789.,:", k=rng.randint(1, 6))) for _ in range(300)]
+    for first, last in itertools.product(numbers, repeat=2):
+        scan_text(make(1), f"From {first}-{last} here", "")
+
+
+@pytest.mark.parametrize("text", ["8-8:30", "9:30-5", "12.5-14"])
+def test_ranges_with_hours_and_fractions_count(text):
+    facts = make(1)
+    scan_text(facts, f"From {text} here", "")
+    assert facts.counts["dash"] == {"hyphen": 1}
+
+
+def test_a_file_the_program_fails_on_does_not_stop_the_others(google, capsys, monkeypatch):
+    read = drive.gdoc.read
+
+    def failing(document, facts):
+        if facts.file_id == "document-number-003":
+            raise KeyError("a shape nobody thought of")
+        return read(document, facts)
+
+    monkeypatch.setattr(drive.gdoc, "read", failing)
+    code, said = run(capsys, "check", "--all")
+    assert code == 1
+    assert "Day #3: the program failed on this file (KeyError)" in said
+    assert "drivenorm learn --allow-incomplete" in said

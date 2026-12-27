@@ -399,6 +399,12 @@ class Drive:
             raise Unreadable(f"{meta['name']}: Google's answer is too large") from error
         except HttpError as error:
             raise Unreadable(f"{meta['name']}: Google answered {error.resp.status}") from error
+        except Unreadable:
+            raise
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as error:
+            # A shape nobody thought of. It must not cost the person the other files.
+            why = f"the program failed on this file ({type(error).__name__})"
+            raise Unreadable(f"{meta['name']}: {why}") from error
 
     def _read_sheet(self, fid: str, facts: FileFacts) -> FileFacts:
         api = self.sheets.spreadsheets()

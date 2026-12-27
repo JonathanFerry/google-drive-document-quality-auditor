@@ -21,7 +21,7 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
-To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 104 of 120. Some of the remaining changes make no difference to any result.
+To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 142 of 160. Some of the remaining changes make no difference to any result.
 
 CI adds the oldest supported versions of the dependencies, known vulnerabilities, the built package in a clean environment, the tests from the source distribution, and a search for private data in every version of every file.
 
@@ -83,9 +83,13 @@ Before release, a separate reviewer (AI, working only from the code and the requ
 | A spreadsheet of 2 MB could have taken several GB of memory. It is now capped at about 1.4 GB | `test_much_xml_is_refused_before_it_fills_the_memory` |
 | The benchmark counted a miss as disclosed if any file of that kind had a gap | it now looks at the file itself |
 
+## Found by the first scan of a real Drive with this version
+
+"8-8:30" in a document stopped the whole scan, and "12.5-14" would have. The tests, two reviews and the benchmark had missed it. `test_no_pair_of_numbers_stops_the_reading` now tries about 97,000 pairs, and a file that the program fails on is listed as unread instead of ending the scan (`test_a_file_the_program_fails_on_does_not_stop_the_others`). This was repaired after the held-out run. The results of both sets stayed exactly the same.
+
 ## Defects found by a second review
 
-A second reviewer then tried to break the repairs, and listed 17 more points. In `test_second_review`, 80 of the 92 cases failed on the code it saw. The most serious:
+A second reviewer then tried to break the repairs, and listed 17 more points. In `test_second_review`, 80 of its 92 cases failed on the code it saw. The most serious:
 
 | Defect | Tests |
 |---|---|

@@ -149,7 +149,7 @@ These can't be told from mistakes by looking at the files. A person decides, and
 - **The tool runs as a user would run it:** its command line, against an in-memory Google Drive, and its JSON report is compared with the key.
 - **A mistake is a departure from the owner's house style,** however small the Drive is and however many files share it. That is stricter than what the tool promises: it stays silent below 10 files, and about anything that more than 10% of the files do.
 - **Hard cases are in it:** small Drives, mistakes shared by many files, folders with their own style, code with straight quotes, templates, letters, exemptions, rules against the majority, unread files, sheets beyond the row limit, one wrong place in a file that is otherwise right.
-- **Two sets.** The development set was used while the tool was repaired. The held-out set has other words, fonts, sizes, bullets, seeds and mixes of mistakes. Its fingerprint was committed in [holdout.lock.json](../benchmark/holdout.lock.json). It was first run when the program was finished, and nothing was changed because of its result.
+- **Two sets.** The development set was used while the tool was repaired. The held-out set has other words, fonts, sizes, bullets, seeds and mixes of mistakes. Its fingerprint was committed in [holdout.lock.json](../benchmark/holdout.lock.json). It was first run when the program was finished, and nothing was changed because of its result. One crash was repaired later, after [a scan of a real Drive](testing.md#found-by-the-first-scan-of-a-real-drive-with-this-version). The results stayed the same.
 
 ### What was changed because of the development set
 

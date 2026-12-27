@@ -51,12 +51,12 @@ def _used(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
         first, hyphen, last = match[0].partition("-")
         if not (first and hyphen):
             return True
-        if ":" in first:  # hours, and 9:30-5:00 is a range too
+        if ":" in match[0]:  # hours, and 9:30-5:00 is a range too
             return True
         first, last = first.replace(",", ""), last.replace(",", "")
         if max(first.count("."), last.count(".")) > 1 or re.match(r"0\d", last):
             return False
-        if len(first) == 4 and len(last) == 2:  # 1990-95, but 2010-12 may be a month
+        if re.fullmatch(r"\d{4}-\d\d", f"{first}-{last}"):  # 1990-95, but 2010-12 may be a month
             return int(last) > max(12, int(first[2:]))
         phone = len(first) == 3 and len(last) == 4 and not first.endswith("0")
         return float(first) < float(last) and not phone
