@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## Unreleased
+
+### Fixed
+- **`review` looks a file up before each request that reads it**, and before each new attempt, as `learn` and `check` already did. Until now it looked once, before the first. A file that leaves your own My Drive in between is not read any further, and nothing is proposed for it.
+
 ## 0.5.2 - 2026-12-27
 
 Closes the two findings of the independent audit of 0.5.1.

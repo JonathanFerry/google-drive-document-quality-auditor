@@ -30,6 +30,7 @@ from drivenorm.normalize.book import CELL_FIELDS, TAB_FIELDS, Book
 from drivenorm.normalize.models import Deck, Doc, Edit
 
 Model = Doc | Deck | Book
+Before = Callable[[], None] | None  # what is done right before each attempt of a request
 FIELDS = (
     "id,name,mimeType,parents,modifiedTime,createdTime,size,md5Checksum,trashed,ownedByMe,shared,driveId,"
     "description,starred,properties,webViewLink,contentRestrictions(readOnly),"
@@ -65,15 +66,15 @@ def why_not(drive: Drive, meta: Json | None, capability: str) -> str:
     return ""
 
 
-def load(drive: Drive, meta: Json) -> Model:
+def load(drive: Drive, meta: Json, before: Before = None) -> Model:
     """The content of a Google file as it is now."""
-    answer, kind = raw(drive, meta), FORMATS[meta["mimeType"]][0]
+    answer, kind = raw(drive, meta, before), FORMATS[meta["mimeType"]][0]
     if isinstance(answer, Book):
         return answer
     return Doc(answer) if kind == "doc" else Deck(answer)
 
 
-def raw(drive: Drive, meta: Json) -> Json | Book:
+def raw(drive: Drive, meta: Json, before: Before = None) -> Json | Book:
     fid = meta["id"]
     try:
         kind = FORMATS[meta["mimeType"]][0]
@@ -81,18 +82,20 @@ def raw(drive: Drive, meta: Json) -> Json | Book:
             request = drive.docs.documents().get(
                 documentId=fid, includeTabsContent=True, suggestionsViewMode="SUGGESTIONS_INLINE"
             )
-            doc: Json = drive.execute(request)
+            doc: Json = drive.execute(request, before=before)
             return doc
         if kind == "slide":
             decks = drive.slides.presentations()
-            deck: Json = drive.execute(decks.get(presentationId=fid, fields=Deck.FIELDS))
+            request = decks.get(presentationId=fid, fields=Deck.FIELDS)
+            deck: Json = drive.execute(request, before=before)
             return deck
-        return Book(*drive.book(fid, TAB_FIELDS, CELL_FIELDS))
+        return Book(*drive.book(fid, TAB_FIELDS, CELL_FIELDS, before))
     except (DecodeLimitError, DecodeRatioError) as error:
         raise ValueError("Google's answer is too large") from error
 
 
-def comments(drive: Drive, fid: str, resolved: bool = False) -> dict[str, str]:
+def comments(drive: Drive, fid: str, resolved: bool = False, before: Before = None
+             ) -> dict[str, str]:  # fmt: skip
     """The open comments, or all of them: ID and the text each one is about."""
     found: dict[str, str] = {}
     token = None
@@ -101,7 +104,7 @@ def comments(drive: Drive, fid: str, resolved: bool = False) -> dict[str, str]:
             fileId=fid, pageSize=100, pageToken=token,
             fields="nextPageToken,comments(id,resolved,quotedFileContent/value)",
         )  # fmt: skip
-        answer = drive.execute(request)
+        answer = drive.execute(request, before=before)
         for c in answer.get("comments", []):
             if resolved or not c.get("resolved"):
                 quoted = c.get("quotedFileContent", {}).get("value", "")

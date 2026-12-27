@@ -8,14 +8,14 @@ import hashlib
 import re
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, field, replace
 
 from googleapiclient.errors import HttpError
 
 from drivenorm.baseline import Baseline
 from drivenorm.compare import LEARNED, NOTE, RULE, UNUSUAL_FONT, Finding
-from drivenorm.drive import FOLDER, GOOGLE_SHEET, Drive, Json
+from drivenorm.drive import FOLDER, GOOGLE_SHEET, Drive, Json, OutOfScope
 from drivenorm.facts import OUTSIDE
 from drivenorm.features import COLOR, NAME_CHECKS, PRESENCE
 from drivenorm.normalize import office
@@ -130,6 +130,8 @@ class Planner:
         for number, status in enumerate(todo, 1):
             try:
                 proposals = list(self.for_file(status, by_file[status.file_id]))
+            except OutOfScope:
+                continue  # it went away while it was read
             except (HttpError, Unreadable, ValueError, LookupError, TypeError, AttributeError
                     ) as error:  # fmt: skip
                 why = f"Google answered {error.resp.status}" if isinstance(error, HttpError) else (
@@ -185,15 +187,25 @@ class Planner:
 
     # -- content ------------------------------------------------------------------------
 
+    def _look(self, fid: str) -> Callable[[], None]:
+        """For right before each request that reads a file, and before each new attempt: is it
+        still in the person's own My Drive? If not, ``OutOfScope`` ends the reading."""
+
+        def look() -> None:
+            self.drive.still_mine(fid)
+
+        return look
+
     def _content(self, make: _Maker, findings: list[Finding]) -> Iterator[Proposal]:
         why = why_not(self.drive, make.meta, "canEdit")
         if why:
             yield from (make.by_hand(f, why) for f in findings)
             return
-        model = load(self.drive, make.meta)
+        look = self._look(make.meta["id"])
+        model = load(self.drive, make.meta, look)
         state = model.fingerprint
         notes = [] if model.blocked or not isinstance(model, TextModel) else list(
-            comments(self.drive, make.meta["id"]).values())  # fmt: skip
+            comments(self.drive, make.meta["id"], before=look).values())  # fmt: skip
         for f in findings:
             wanted, why = ("", "") if f.feature in LISTED else one_answer(f)
             if why:
@@ -243,15 +255,16 @@ class Planner:
         self, meta: Json, drive: Drive | None = None
     ) -> tuple[bytes, str, office.Texts | None]:
         """(contents, why not, what was read) of an Office file."""
+        look = None if drive else self._look(meta["id"])
         drive = drive or self.drive
         why = why_not(drive, meta, "canTrash")
         if not why and meta.get("shared"):
             why = "it is shared, and the Google file would not be shared with the same people"
-        if not why and comments(drive, meta["id"], resolved=True):
+        if not why and comments(drive, meta["id"], resolved=True, before=look):
             why = "it has comments, open or resolved, which would be lost"
         if why:
             return b"", why, None
-        data = drive.execute(drive.drive.files().get_media(fileId=meta["id"]))
+        data = drive.execute(drive.drive.files().get_media(fileId=meta["id"]), before=look)
         facts = office.read(meta, data, self.drive.max_rows)
         lost = office.risks(facts, data) or office.unreadable(facts, data)
         if lost:
