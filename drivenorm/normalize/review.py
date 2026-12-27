@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from drivenorm.drive import REPORT_KEY, STATE_KEY, Drive, DriveError
+from drivenorm.drive import REPORT_KEY, STATE_KEY, Drive, DriveError, OutOfScope
 from drivenorm.normalize import google
 from drivenorm.normalize.ledger import Review
 from drivenorm.normalize.models import digest, rgb, starts
@@ -43,7 +43,7 @@ from drivenorm.normalize.proposal import (
     Proposal,
 )
 from drivenorm.publish import UNFINISHED, Rows, create, fill, find, stored, trimmed
-from drivenorm.report import issue_of, linked, seen, why_of
+from drivenorm.report import issue_of, linked, opens, seen, why_of
 
 FINDINGS, FILES, ABOUT = "FINDINGS", "FILES", "About"
 COLUMNS = {
@@ -158,11 +158,7 @@ _STATUS = re.compile(r"\A\[[^\n]*\]\n")
 
 def link(p: Proposal) -> str:
     """Opens the file, at the place itself if Google has a link for that."""
-    kinds = {"Google Doc": "document", "Google Sheet": "spreadsheets",
-             "Google Slides": "presentation"}  # fmt: skip
-    if not p.anchor or p.format not in kinds:
-        return p.url
-    return f"https://docs.google.com/{kinds[p.format]}/d/{p.file_id}/edit{p.anchor}"
+    return opens(p.format, p.file_id, p.anchor, p.url)
 
 
 def _labels(items: Sequence[Item]) -> dict[str, str]:
@@ -262,7 +258,7 @@ def write(drive: Drive, review: Review, items: Sequence[Item], font: str) -> tup
     _guide(drive, fid)
     _dress(drive, fid, items)
     body = {"name": review.title, "properties": {STATE_KEY: "complete"}}
-    drive.change_own(fid, drive.drive.files().update(fileId=fid, body=body, fields="id"))
+    drive.own_sheet(fid, drive.drive.files().update(fileId=fid, body=body, fields="id"))
     return fid, str(sheet["webViewLink"])
 
 
@@ -273,7 +269,7 @@ def _change(drive: Drive, fid: str, requests: Sequence[dict[str, Any]]) -> None:
     api = drive.sheets.spreadsheets()
     for start in range(0, len(requests), BATCH):
         body = {"requests": requests[start : start + BATCH]}
-        drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body=body))
+        drive.own_sheet(fid, api.batchUpdate(spreadsheetId=fid, body=body))
 
 
 def _book(drive: Drive, fid: str) -> dict[str, dict[str, Any]]:
@@ -281,7 +277,8 @@ def _book(drive: Drive, fid: str) -> dict[str, dict[str, Any]]:
         "sheets(properties(sheetId,title,gridProperties(rowCount)),protectedRanges(range),"
         "conditionalFormats(ranges),basicFilter)"
     )
-    answer = drive.execute(drive.sheets.spreadsheets().get(spreadsheetId=fid, fields=fields))
+    request = drive.sheets.spreadsheets().get(spreadsheetId=fid, fields=fields)
+    answer = drive.own_sheet(fid, request)
     return {s["properties"]["title"]: s for s in answer["sheets"]}
 
 
@@ -567,7 +564,7 @@ def add(drive: Drive, review: Review, items: Sequence[Item], new: Sequence[Item]
             "properties": {"sheetId": tabs[title], "gridProperties": size},
             "fields": "gridProperties.rowCount"}}])  # fmt: skip
         for start in range(0, len(lines), BATCH):
-            drive.change_own(
+            drive.own_sheet(
                 review.sheet_id,
                 drive.sheets.spreadsheets().values().update(
                     spreadsheetId=review.sheet_id,
@@ -612,11 +609,11 @@ def remove(drive: Drive, review: Review, unfinished: bool = False) -> str:
         return ""  # it is gone already
     if look(meta):
         return look(meta)
-    if not unfinished and set(_book(drive, review.sheet_id)) != {*COLUMNS, ABOUT}:
-        return "someone added or removed a tab, so it may hold something of yours"
     try:
+        if not unfinished and set(_book(drive, review.sheet_id)) != {*COLUMNS, ABOUT}:
+            return "someone added or removed a tab, so it may hold something of yours"
         after = google.trash(drive, review.sheet_id, look)
-    except google.Stopped as error:
+    except (google.Stopped, OutOfScope) as error:
         return str(error)
     if after and not after.get("trashed"):
         return "Google did not move it to the trash"

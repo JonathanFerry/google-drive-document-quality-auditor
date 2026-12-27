@@ -66,7 +66,7 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
         _present(drive, report["id"], links(audit))
         body = {"name": title, "properties": {STATE_KEY: "complete"}}
         rename = drive.drive.files().update(fileId=report["id"], body=body, fields="id")
-        drive.change_own(report["id"], rename)
+        drive.own_sheet(report["id"], rename)
     except HttpError as error:
         raise DriveError(
             f"The report was not finished (Google answered {error.resp.status}). It is called "
@@ -75,10 +75,12 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
     return str(report["webViewLink"]), True
 
 
-def _present(drive: Drive, fid: str, opens: dict[str, list[str]]) -> None:
-    """Two tabs to read, with links to the files. The full evidence is in hidden ones."""
+def _present(drive: Drive, fid: str, opens: dict[str, list[list[str]]]) -> None:
+    """Two tabs to read, with links to the files and to the places in them.
+    The full evidence is in hidden ones."""
     api = drive.sheets.spreadsheets()
-    book = drive.execute(api.get(spreadsheetId=fid, fields="sheets.properties(sheetId,title)"))
+    tabs = api.get(spreadsheetId=fid, fields="sheets.properties(sheetId,title)")
+    book = drive.own_sheet(fid, tabs)
     ids = {s["properties"]["title"]: s["properties"]["sheetId"] for s in book["sheets"]}
     requests: list[dict[str, Any]] = [
         {"updateSheetProperties": {"properties": {"sheetId": n, "hidden": True},
@@ -98,11 +100,12 @@ def _present(drive: Drive, fid: str, opens: dict[str, list[str]]) -> None:
         for start in range(0, len(opens[title]), BATCH):
             requests.append({"updateCells": {
                 "start": tab | {"rowIndex": start + 1, "columnIndex": 0},
-                "rows": [{"values": [linked(url)]} for url in opens[title][start : start + BATCH]],
+                "rows": [{"values": [*map(linked, urls)]}
+                         for urls in opens[title][start : start + BATCH]],
                 "fields": "userEnteredFormat.textFormat.link"}})  # fmt: skip
     links = [r for r in requests if "updateCells" in r]  # tens of thousands are many MB
     for some in ([r for r in requests if r not in links], *([r] for r in links)):
-        drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body={"requests": some}))
+        drive.own_sheet(fid, api.batchUpdate(spreadsheetId=fid, body={"requests": some}))
 
 
 def find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
@@ -122,10 +125,11 @@ def find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
 
 
 def stored(drive: Drive, fid: str, title: str) -> Rows | None:
-    """What a tab holds, or None when there is no such tab any more."""
+    """What a tab of a Sheet of this tool holds, or None when there is no such tab any more.
+    ``OutOfScope`` when the Sheet left the person's own My Drive."""
     request = drive.sheets.spreadsheets().values().get(spreadsheetId=fid, range=f"'{title}'")
     try:
-        rows: Rows = drive.execute(request).get("values", [])
+        rows: Rows = drive.own_sheet(fid, request).get("values", [])
         return rows
     except HttpError as error:
         if error.resp.status == 400:
@@ -182,11 +186,11 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
     fields = "sheets.properties(sheetId,title)"
 
     def ids() -> dict[str, int]:
-        book = drive.execute(api.get(spreadsheetId=fid, fields=fields))
+        book = drive.own_sheet(fid, api.get(spreadsheetId=fid, fields=fields))
         return {s["properties"]["title"]: s["properties"]["sheetId"] for s in book["sheets"]}
 
     def change(requests: list[dict[str, Any]]) -> None:
-        drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body={"requests": requests}))
+        drive.own_sheet(fid, api.batchUpdate(spreadsheetId=fid, body={"requests": requests}))
 
     for attempt in range(1, CREATE_ATTEMPTS + 1):  # a tab cannot be added twice, so look first
         sheet_ids = ids()
@@ -196,7 +200,7 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
             break
         try:
             body = {"requests": [*new, *old]}
-            drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body=body), once=True)
+            drive.own_sheet(fid, api.batchUpdate(spreadsheetId=fid, body=body), once=True)
         except (ConnectionLost, HttpError):
             if attempt == CREATE_ATTEMPTS:
                 raise
@@ -204,9 +208,9 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
     change([_grid(sheet_ids[t], rows) for t, rows in tabs.items()])
     for title, rows in tabs.items():
         values = api.values()
-        drive.change_own(fid, values.clear(spreadsheetId=fid, range=f"'{title}'", body={}))
+        drive.own_sheet(fid, values.clear(spreadsheetId=fid, range=f"'{title}'", body={}))
         for start in range(0, len(rows), BATCH):
-            drive.change_own(
+            drive.own_sheet(
                 fid,
                 values.update(
                     spreadsheetId=fid,

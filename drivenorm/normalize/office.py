@@ -122,9 +122,10 @@ class Texts(FileFacts):
             self.runs.append([])
 
     def add(
-        self, feature: str, value: str, n: int = 1, *, where: str = "", snippet: str = ""
-    ) -> None:
-        super().add(feature, value, n, where=where, snippet=snippet)
+        self, feature: str, value: str, n: int = 1, *, where: str = "", snippet: str = "",
+        anchor: str | None = None,
+    ) -> None:  # fmt: skip
+        super().add(feature, value, n, where=where, snippet=snippet, anchor=anchor)
         if self.kind == "sheet" or not self.runs:
             return
         if feature == "font":  # the first thing that a reader says about each run

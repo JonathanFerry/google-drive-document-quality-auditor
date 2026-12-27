@@ -93,6 +93,18 @@ def linked(url: str) -> dict[str, Any]:
     return {"userEnteredFormat": {"textFormat": {"link": {"uri": url}}}} if url else {}
 
 
+EDITORS = {
+    "Google Doc": "document", "Google Sheet": "spreadsheets", "Google Slides": "presentation"
+}  # fmt: skip
+
+
+def opens(fmt: str, file_id: str, anchor: str, url: str) -> str:
+    """The address of a place in a Google file, or of the file if there is none for the place."""
+    if not anchor or fmt not in EDITORS:
+        return url
+    return f"https://docs.google.com/{EDITORS[fmt]}/d/{file_id}/edit{anchor}"
+
+
 def row(f: Finding) -> list[str]:
     return [f.level, f.name, f.folder, f.feature, f.found, f.evidence, f.advice, f.basis, f.where,
             f.snippet, f.url, f.finding_id, f.file_id, f.modified]  # fmt: skip
@@ -250,9 +262,15 @@ def _cell(text: str) -> str:
     return text if len(text) <= MOST_IN_CELL else text[:MOST_IN_CELL] + "… (cut off)"
 
 
-def links(audit: Audit) -> dict[str, list[str]]:
-    """What the file name in each row of a visible tab opens."""
-    return {FINDINGS: [f.url for f in _shown(audit)], FILES: [f.url for f in audit.files]}
+def links(audit: Audit) -> dict[str, list[list[str]]]:
+    """What the cells in each row of a visible tab open, from the left: the name opens the file,
+    and the location opens the place in it."""
+    formats = {f.file_id: f.format for f in audit.files}
+    return {
+        FINDINGS: [[f.url, "", opens(formats[f.file_id], f.file_id, f.anchor, f.url)]
+                   for f in _shown(audit)],
+        FILES: [[f.url] for f in audit.files],
+    }  # fmt: skip
 
 
 def _shown(audit: Audit) -> list[Finding]:

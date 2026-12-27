@@ -74,6 +74,7 @@ class Finding:
     value: str = ""  # what was found, without the count
     # What it should be: one value, several to choose from, or none at all. None: not known.
     wanted: tuple[str, ...] | None = None
+    anchor: str = ""  # the end of a link that opens the place, if Google has one
 
     @property
     def finding_id(self) -> str:
@@ -166,7 +167,8 @@ class _File:
         f = self.facts
         where, snippet = f.examples.get(feature, {}).get(value, ("", ""))
         return Finding(f.name, f.folder, level, feature, found, evidence, advice, basis, where,
-                       snippet, f.url, f.file_id, f.modified, value or found, wanted)  # fmt: skip
+                       snippet, f.url, f.file_id, f.modified, value or found, wanted,
+                       f.anchors.get(feature, {}).get(value, ""))  # fmt: skip
 
     def said(self, feature: str, value: str, n: int) -> str:
         return f"{value} ({amount(feature, self.facts.kind, n)})"
