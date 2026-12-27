@@ -27,7 +27,7 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 
 ## What the tests can't show
 
-- **Google itself.** The fake Drive answers the way Google's documentation and earlier real runs say. Reading was also tried on a real Drive of about 1,100 files. Writing the report as a Google Sheet has, in this version, only been tested against the fake.
+- **Google itself.** The fake Drive answers the way Google's documentation and earlier real runs say. Reading was also tried on a real Drive of about 1,100 files. Writing the report as a Google Sheet was tried once on that Drive, and every row arrived. Lost replies and interruptions while writing have only been tested against the fake.
 - **How often it is right on real files.** See [validation](validation.md) for made-up ones.
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
