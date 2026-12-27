@@ -71,6 +71,7 @@ class Para:
     start: int = 0
     side: str | None = None
     numbered: bool = False
+    border: bool = False
 
     @classmethod
     def of(cls, *pieces, **more):
@@ -209,6 +210,8 @@ class SimDoc:
             style["lineSpacing"] = p.spacing
         if p.side:
             style["alignment"] = p.side
+        if p.border:
+            style["borderBottom"] = {"width": {"magnitude": 1, "unit": "PT"}, "dashStyle": "SOLID"}
         out = {"elements": elements, "paragraphStyle": style}
         if p.bullet is not None:
             kind = "N" if p.numbered else "L"
@@ -277,9 +280,12 @@ class SimDoc:
                         style[f] = copy.deepcopy(what["textStyle"][f])
 
     def _updateParagraphStyle(self, what):
-        assert what["fields"] == "lineSpacing"
+        assert what["fields"] in ("lineSpacing", "namedStyleType")
         for p, _, _ in self._range(what["range"]):
-            p.spacing = what["paragraphStyle"]["lineSpacing"]
+            if what["fields"] == "namedStyleType":  # which takes its own spacing along
+                p.kind, p.spacing = what["paragraphStyle"]["namedStyleType"], None
+            else:
+                p.spacing = what["paragraphStyle"]["lineSpacing"]
 
     def _updateDocumentTabProperties(self, what):
         assert what["fields"] == "title"
@@ -422,13 +428,19 @@ class Cell:
     note: str = ""
     formula: str = ""
     more: dict = field(default_factory=dict)  # such as dataValidation or textFormatRuns
+    typed: bool = False  # a text that looks like an error and is none
 
 
 class SimBook:
     """``tabs`` maps a title to {(row, column): Cell}."""
 
-    def __init__(self, tabs, rows=20, columns=6, heights=None, font="Georgia", merges=()):
-        self.tabs, self.rows, self.columns, self.font = tabs, rows, columns, font
+    def __init__(self, tabs, rows=20, columns=6, heights=None, font="Georgia", merges=(),
+                 widths=None, grid=None, named=(), theme=None, **extra):  # fmt: skip
+        """``extra`` is what Google says of each tab, such as protectedRanges."""
+        self.tabs, self.font, self.extra, self.grid = tabs, font, extra, grid or {}
+        self.size = {t: {"ROWS": rows, "COLUMNS": columns} for t in tabs}
+        self.widths = {(t, c): 100 for t in tabs for c in range(columns)} | (widths or {})
+        self.named, self.theme = list(named), theme or {}
         self.heights = {(t, r): 21 for t in tabs for r in range(rows)} | (heights or {})
         self.ids = {t: 100 + n for n, t in enumerate(tabs)}
         self.merges = list(merges)
@@ -443,12 +455,18 @@ class SimBook:
         return "\n".join(str(self.shows(t, at)) for t in self.tabs for at in sorted(self.tabs[t]))
 
     def book(self):
-        return {"properties": {"defaultFormat": {"textFormat": {"fontFamily": self.font}}},
+        colors = [{"colorType": k, "color": color(v)} for k, v in self.theme.items()]
+        return {"properties": {"defaultFormat": {"textFormat": {"fontFamily": self.font}},
+                               "spreadsheetTheme": {"themeColors": colors}},
+                "namedRanges": self.named,
                 "sheets": [{"properties": {"sheetId": self.ids[t], "title": t, "sheetType": "GRID",
-                                           "gridProperties": {"rowCount": self.rows,
-                                                              "columnCount": self.columns}},
-                            **({"merges": self.merges} if self.merges else {})}
+                                           "gridProperties": self._grid(t)},
+                            **({"merges": self.merges} if self.merges else {}), **self.extra}
                            for t in self.tabs]}  # fmt: skip
+
+    def _grid(self, title):
+        size = self.size[title]
+        return {"rowCount": size["ROWS"], "columnCount": size["COLUMNS"], **self.grid}
 
     def data(self, title):
         cells = self.tabs[title]
@@ -457,8 +475,11 @@ class SimBook:
         for r in range(last + 1):
             width = max((c for row, c in cells if row == r), default=-1)
             rows.append({"values": [self._cell(title, (r, c)) for c in range(width + 1)]})
-        meta = [{"pixelSize": self.heights[title, r]} for r in range(self.rows)]
-        return {"rowData": rows, "rowMetadata": meta}
+        size = self.size[title]
+        return {"rowData": rows,
+                "rowMetadata": [{"pixelSize": self.heights[title, r]} for r in range(size["ROWS"])],
+                "columnMetadata": [{"pixelSize": self.widths[title, c]}
+                                   for c in range(size["COLUMNS"])]}  # fmt: skip
 
     def _cell(self, title, at):
         cell = self.tabs[title].get(at)
@@ -474,7 +495,7 @@ class SimBook:
                 else "stringValue"
             )
             shown = str(value).upper() if isinstance(value, bool) else str(value)
-            if str(value).startswith("#"):
+            if str(value).startswith("#") and not cell.typed:
                 kind, value = "errorValue", {"type": "REF"}
             entered = {"formulaValue": cell.formula} if cell.formula else {kind: value}
             out |= {"userEnteredValue": entered, "effectiveValue": {kind: value},
@@ -506,13 +527,13 @@ class SimBook:
 
     def batch(self, body):
         """All or nothing, and no way to ask for a version."""
-        kept = copy.deepcopy((self.tabs, self.heights))
+        kept = copy.deepcopy((self.tabs, self.heights, self.widths, self.size))
         try:
             for request in body["requests"]:
                 ((name, what),) = request.items()
                 getattr(self, "_" + name)(what)
         except Exception:
-            self.tabs, self.heights = kept
+            self.tabs, self.heights, self.widths, self.size = kept
             raise
 
     def _title(self, number):
@@ -556,10 +577,34 @@ class SimBook:
                 setattr(self.tabs[title].setdefault((r, c), Cell()), key, value)
 
     def _updateDimensionProperties(self, what):
+        span, title = what["range"], self._title(what["range"]["sheetId"])
+        sizes = self.heights if span["dimension"] == "ROWS" else self.widths
+        for n in range(span["startIndex"], span["endIndex"]):
+            assert n < self.size[title][span["dimension"]]
+            sizes[title, n] = what["properties"]["pixelSize"]
+
+    def _setDataValidation(self, what):
+        span, rule = what["range"], copy.deepcopy(what["rule"])
+        values = rule["condition"].get("values", [])
+        if len(values) > 2 or any(v["userEnteredValue"][:1] in "=+" for v in values):
+            refuse("Invalid data validation")
+        del rule["strict"]  # Google says it only in some answers
+        for r in range(span["startRowIndex"], span["endRowIndex"]):
+            for c in range(span["startColumnIndex"], span["endColumnIndex"]):
+                cell = self.tabs[self._title(span["sheetId"])].setdefault((r, c), Cell())
+                cell.more["dataValidation"] = copy.deepcopy(rule)
+
+    def _deleteDimension(self, what):
+        """Only at the end of a tab. What lies there goes with it."""
         span = what["range"]
-        assert span["dimension"] == "ROWS"
-        for r in range(span["startIndex"], span["endIndex"]):
-            self.heights[self._title(span["sheetId"]), r] = what["properties"]["pixelSize"]
+        title, side, start = self._title(span["sheetId"]), span["dimension"], span["startIndex"]
+        size = self.size[title]
+        frozen = self.grid.get("frozenRowCount" if side == "ROWS" else "frozenColumnCount", 0)
+        if span["endIndex"] != size[side] or start < 1 or 0 < start <= frozen:
+            refuse("You can't delete all the rows or columns that are not frozen")
+        n = 0 if side == "ROWS" else 1
+        self.tabs[title] = {at: c for at, c in self.tabs[title].items() if at[n] < start}
+        size[side] = start
 
 
 # -- turning Office files into Google files -------------------------------------------------
@@ -741,7 +786,8 @@ class Workspace(FakeGoogle):
         def listed(fileId, **_):
             found = [{"id": i, "quotedFileContent": {"value": v}, "resolved": i.startswith("old")}
                      for i, v in self.notes.get(fileId, {}).items()]  # fmt: skip
-            return self._answer("comments", fileId, {"comments": found})
+            return self._answer("comments", fileId,
+                                {"comments": found + self.said.get(fileId, [])})  # fmt: skip
 
         return SimpleNamespace(list=listed)
 
@@ -835,7 +881,8 @@ class Workspace(FakeGoogle):
                 data = held.data(title)
                 out.append({"properties": {"title": title}, "data": [
                     {"startRow": first - 1, "rowData": data["rowData"][first - 1 : last],
-                     "rowMetadata": data["rowMetadata"][first - 1 : last]}]})  # fmt: skip
+                     "rowMetadata": data["rowMetadata"][first - 1 : last],
+                     "columnMetadata": data["columnMetadata"]}]})  # fmt: skip
             return {"sheets": out}
 
         return self._answer("book", spreadsheetId, answer)

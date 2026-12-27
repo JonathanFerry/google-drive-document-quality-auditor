@@ -76,6 +76,7 @@ def _tab(facts: FileFacts, tab: Worksheet, max_rows: int) -> None:
             note=cell.comment.text if cell.comment else "",
             error=cell.data_type == "e",
             number=not isinstance(value, str),
+            link=cell.hyperlink is not None,
         )
     # Excel has no fixed grid, so there are no unused rows to report.
     scan.finish()

@@ -183,9 +183,11 @@ def _font(line: Line) -> list[Rule] | None:
         return None
     if named and "not " not in line.source:
         advice = f"Use {' or '.join(wanted)}" if wanted else "Use your usual font"
-        rules = [Rule("font", line.kinds, "review", advice, forbidden=named)]
+        use = wanted[0] if len(wanted) == 1 else ""
+        rules = [Rule("font", line.kinds, "review", advice, forbidden=named, use=use)]
         if wanted and "sheet" in line.kinds:
-            rules.append(Rule("font of empty cells", ("sheet",), "fix", advice, forbidden=named))
+            rules.append(Rule("font of empty cells", ("sheet",), "fix", advice, forbidden=named,
+                              use=use))  # fmt: skip
         return rules
     if not wanted:
         return None
@@ -205,7 +207,10 @@ def _dash(line: Line) -> list[Rule] | None:
     if not found:
         return None
     advice = f"Use {line.target}" if line.target else "Replace it"
-    return [Rule(feature, line.kinds, "fix", advice, forbidden=found)]
+    target = line.target.strip("\"'")
+    good = [name for name, p in DASHES.items() if re.fullmatch(rf"(an? )?({p})", target)]
+    use = "hyphen" if target in ("-", "hyphen", "a hyphen") else good[0] if good else ""
+    return [Rule(feature, line.kinds, "fix", advice, forbidden=found, use=use)]
 
 
 def _quotes(line: Line) -> list[Rule] | None:
@@ -226,19 +231,31 @@ def _quotes(line: Line) -> list[Rule] | None:
     if curly == straight:
         return None
     bad, good = ("curly", "straight") if curly else ("straight", "curly")
-    return [Rule("quotes", line.kinds, "fix", f"Use {good} quotes", forbidden=(bad,))]
+    return [Rule("quotes", line.kinds, "fix", f"Use {good} quotes", forbidden=(bad,), use=good)]
 
 
 def _arrows(line: Line) -> list[Rule] | None:
-    found = tuple(f"typed {a}" for a in ("->", "=>") if a in line.source)
     advice = "Use an arrow symbol, unless it is code"
-    return [Rule("arrow", line.kinds, "fix", advice, forbidden=found)] if found else None
+    found = []
+    for typed, arrow in (("->", "→"), ("==>", "⇒"), ("=>", "")):
+        if re.search(rf"(?<![-=]){typed}", line.source):
+            target = line.target.strip("\"'")
+            use = target if target in ("→", "⇒") else ""
+            use = use or (arrow if target in ("arrows", "an arrow") else "")
+            level = "fix" if use else "review"  # => can stand for either arrow
+            found.append(
+                Rule("arrow", line.kinds, level, advice, forbidden=(f"typed {typed}",), use=use)
+            )
+    return found or None
 
 
 def _tags(line: Line) -> list[Rule] | None:
     found = tuple(
         f"[{t.upper()}]" for t in ("tbd", "tbi", "tbu") if re.search(rf"\b{t}\b", line.source)
     )
+    if found and line.about_names:
+        marks = tuple(m for f in found for m in (f, f"({f[1:-1]})"))
+        return [Rule("name marker", KINDS, "fix", "Remove the tag from the name", forbidden=marks)]
     advice = "Fill in the missing text, or delete the tag"
     return [Rule("placeholder", line.kinds, "review", advice, forbidden=found)] if found else None
 
@@ -253,14 +270,17 @@ def _numbering(line: Line) -> list[Rule] | None:
     else:
         bad = "1"
     good = "- 1" if re.search(r"- ?#", line.target) else "#1"
-    return [Rule("name numbering", KINDS, "fix", f"Write the number as {good}", forbidden=(bad,))]
+    advice = f"Write the number as {good}"
+    use = "" if bad == "1" else good  # "Boeing 737" is not number 737 of anything
+    return [Rule("name numbering", KINDS, "fix", advice, forbidden=(bad,), use=use)]
 
 
 def _separator(line: Line) -> list[Rule] | None:
     if not line.about_names or not re.search(r"\" - \"|' - '", line.source):
         return None
     advice = "Split category and title with a colon"
-    return [Rule("name separator", KINDS, "fix", advice, forbidden=("dash with spaces",))]
+    bad = ("dash with spaces",)
+    return [Rule("name separator", KINDS, "fix", advice, forbidden=bad, use="colon")]
 
 
 def _color_places(line: Line) -> list[tuple[str, tuple[str, ...]]]:
@@ -275,7 +295,7 @@ def _hex_swap(line: Line) -> list[Rule] | None:
     if not old or len(new) != 1:
         return None
     return [
-        Rule(feature, kinds, "fix", f"Use {new[0]}", forbidden=tuple(old))
+        Rule(feature, kinds, "fix", f"Use {new[0]}", forbidden=tuple(old), use=new[0])
         for feature, kinds in _color_places(line)
     ]  # fmt: skip
 
@@ -286,7 +306,8 @@ def _link(line: Line) -> list[Rule] | None:
         old, new = [], old + new
     if old:
         advice = f"Use {' or '.join(new)}" if new else "Use your usual link color"
-        return [Rule("link color", line.kinds, "fix", advice, forbidden=tuple(old))]
+        use = new[0] if len(new) == 1 else ""
+        return [Rule("link color", line.kinds, "fix", advice, forbidden=tuple(old), use=use)]
     if new:
         return [Rule("link color", line.kinds, "fix", f"Use {' or '.join(new)}", tuple(new))]
     return None
@@ -320,8 +341,16 @@ def _tab(line: Line) -> list[Rule] | None:
     if not match:
         return None
     name = line.raw[line.raw.lower().rfind(match[1]) :][: len(match[1])]
+    advice = f"Rename the tab to {name}"
+    old = re.search(r"\btabs? (?:named |called )?\"([^\"]+)\" to ", line.raw, re.I)
+    if old:
+        return [
+            Rule(f, ("doc",), "fix", advice, forbidden=(old[1],), use=name)
+            for f in ("tab name", "several tab names")
+        ]
     return [
-        Rule("tab name", ("doc",), "fix", f"Rename the tab to {name}", (name, "one of several"))
+        Rule("tab name", ("doc",), "fix", advice, (name, "one of several")),
+        Rule("several tab names", ("doc",), "fix", advice, (name,)),
     ]
 
 
@@ -366,14 +395,14 @@ _marker = _never("name marker", r"follow-?up indicator|\* .*(names?|titles?)|ast
                  "Remove the * from the name")  # fmt: skip
 _heading = _never("long heading", r"\blong headings?\b", "review",
                   "Make it normal text if it is not a heading", ("doc",))  # fmt: skip
-_grid = _never("unused grid", r"\b(rows?|columns?)\b", "fix",
+_grid = _never("unused grid", r"^(?!.*\bduplicate).*\b(rows?|columns?)\b", "fix",
                "Delete the empty rows and columns", ("sheet",))  # fmt: skip
 Matcher = Callable[[Line], list[Rule] | None]
 # A line about one of these is about nothing else, so "use Georgia in titles" is no rule
 # for the text. The first topic that fits counts.
 TOPICS: tuple[tuple[str, tuple[Matcher, ...]], ...] = (
     ("tabs?", (_tab,)),
-    ("(file)?names?|titles?", (_numbering, _separator, _dash, _extension, _marker)),
+    ("(file)?names?|titles?", (_tags, _numbering, _separator, _dash, _extension, _marker)),
     ("headings?", (_heading,)),
     ("(hyper)?links?", (_link,)),
     ("rows?|columns?", (_grid,)),

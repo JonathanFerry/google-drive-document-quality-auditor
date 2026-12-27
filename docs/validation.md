@@ -145,7 +145,7 @@ These can't be told from mistakes by looking at the files. A person decides, and
 
 ## Are your rules carried out?
 
-The result above has only one kind of rule in it, for quotation marks. A second benchmark has all 32 kinds, in all six formats. It asks another question. There is nothing to guess about a rule: it is broken or it is not. So anything below 100% here is a defect in the program, and 100% says that rules do what they say. **It says nothing about how well habits are recognized,** and it does not raise the numbers above.
+The result above has only one kind of rule in it, for quotation marks. A second benchmark has 32 kinds, in all six formats. It asks another question. There is nothing to guess about a rule: it is broken or it is not. So anything below 100% here is a defect in the program, and 100% says that rules do what they say. **It says nothing about how well habits are recognized,** and it does not raise the numbers above.
 
 ```bash
 python -m benchmark.rules_run                       # development set
@@ -162,12 +162,17 @@ python -m benchmark.rules_run --set rules-holdout   # held-out set
 | Level as the rule has it | 2,590 of 2,590 | 5,059 of 5,059 |
 | Remedy, where one value is left | 1,266 of 1,266 | 2,416 of 2,416 |
 | Remedy, where none is allowed | 287 of 287 | 536 of 536 |
-| Left to the person, where several values are allowed | 673 of 673 | 1,403 of 1,403 |
+| Left to the person, where several values are allowed | 627 of 627 | 1,290 of 1,290 |
+| One color named, where all of Google's are allowed | 46 of 46 | 113 of 113 |
 | Left to the person, where the rule only forbids | 364 of 364 | 704 of 704 |
 | Exempt values left alone | 291 of 291 | 605 of 605 |
 | Values beyond the row limit, in sheets marked as read in part | 8 of 8 | 22 of 22 |
 
-The first run on the development set found 97.3% of the values. Two of the causes were defects in the program (Word shading, double spaces in names), and the rest were mistakes in the benchmark itself. The held-out set has other words, fonts, sizes, colors, bullets and folders, and mixes the rules differently. Its fingerprint was committed in [rules-holdout.lock.json](../benchmark/rules-holdout.lock.json) before the program was run on it, and it was run once.
+The first run on the development set found 97.3% of the values. Two of the causes were defects in the program (Word shading, double spaces in names), and the rest were mistakes in the benchmark itself. The held-out set has other words, fonts, sizes, colors, bullets and folders, and mixes the rules differently. Its fingerprint was committed in [rules-holdout.lock.json](../benchmark/rules-holdout.lock.json) before the program was run on it, and it was run once for version 0.2.1.
+
+**What changed since.** Version 0.4.0 names the nearest color where all of Google's are allowed. Before, that was left to the person. So the expected answer for these 113 values was changed along with the program, and the same held-out files were run again. All other numbers stayed the same. Whether the named color is the nearest is not judged here.
+
+**Not in this benchmark:** the checks that came with 0.4.0, because the held-out set was locked before. `several tab names`, `heading without text`, `separator`, `typed bullet`, `unresolved color`, `narrow column`, `import comment` and `bullet color` are only tested in `test_requirements`, on cases made by the author of the checks. How often they are right on other files has not been measured. [What each can't see](requirements.md)
 
 What each rule meets, in the held-out set:
 

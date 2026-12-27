@@ -25,6 +25,7 @@ from drivenorm.compare import (
     NOTE,
     SPLIT,
     THIN,
+    UNUSUAL_FONT,
     Finding,
     Gap,
     duplicate_names,
@@ -242,7 +243,9 @@ def run_audit(
         folder = f.path.removesuffix(f.name).rstrip("/")
         coverage.append(Coverage(f.file_id, f.name, folder, _how_far(f.status, done), done, f.url))
     order = {f.file_id: n for n, f in enumerate(files)}
-    findings.sort(key=lambda f: order[f.file_id])  # keeps the order within a file
+    # Files with a font you hardly have come first. This keeps the order within a file.
+    unusual = {f.file_id for f in findings if UNUSUAL_FONT in f.evidence}
+    findings.sort(key=lambda f: (f.file_id not in unusual, order[f.file_id]))
     return Audit(
         scope, files, findings, info, rules.fingerprint,
         len(rules.rules) + len(rules.places) + len(rules.exemptions),

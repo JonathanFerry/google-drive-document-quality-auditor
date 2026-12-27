@@ -22,6 +22,7 @@ from typing import Any
 
 from benchmark.rules_corpus import FAMILIES, SETS, RuledFile, build
 from benchmark.run import RESULTS, fingerprint, rates, run_tool
+from drivenorm.colors import GOOGLE_PALETTE
 
 LOCK = Path(__file__).parent / "rules-holdout.lock.json"
 
@@ -41,9 +42,10 @@ class Unit:
 def _remedy(wanted: list[str] | None) -> str:
     if wanted is None:
         return "not said, so left to the person"
+    if wanted == ["google palette"]:
+        return "any color of the picker, so the tool names one"
     kinds = ("remove it", "one value")
-    return kinds[len(wanted)] if len(wanted) < 2 and wanted != ["google palette"] else (
-        "several values, so left to the person")  # fmt: skip
+    return kinds[len(wanted)] if len(wanted) < 2 else "several values, so left to the person"
 
 
 def score(files: Iterable[RuledFile], report: dict[str, Any], scenario: str
@@ -91,6 +93,8 @@ def score(files: Iterable[RuledFile], report: dict[str, Any], scenario: str
 
 
 def _same(said: list[str] | None, wanted: list[str] | None) -> bool:
+    if wanted == ["google palette"]:  # which one looks nearest is not judged here
+        return said is not None and len(said) == 1 and said[0] in GOOGLE_PALETTE
     return said == wanted if said is None or wanted is None else sorted(said) == sorted(wanted)
 
 

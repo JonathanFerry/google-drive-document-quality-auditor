@@ -10,7 +10,7 @@ from pptx.oxml.ns import qn
 
 from drivenorm.facts import FileFacts
 from drivenorm.readers import theme_fonts
-from drivenorm.text import scan_text
+from drivenorm.text import TypedBullets, scan_text
 
 # PowerPoint stores many bullets as letters in the Wingdings font.
 WINGDINGS = {"§": "▪", "Ø": "➢", "ü": "✓", "q": "❑", "v": "❖", "l": "●", "n": "■"}
@@ -84,9 +84,11 @@ class _Deck:
         yield self.defaults
 
     def _text(self, frame: Any, styles: list[Any], fonts: dict[str, str], where: str) -> None:
+        typed = TypedBullets(self.facts)
         for paragraph in frame.paragraphs:
             text = paragraph.text
             if not text.strip():
+                typed.end()
                 continue
             scan_text(self.facts, text, where)
             level = paragraph.level
@@ -100,6 +102,8 @@ class _Deck:
             if glyph:
                 value = f"level {level + 1}: {glyph}"
                 self.facts.add("bullet", value, where=where, snippet=text)
+            typed.paragraph(text, where, bool(glyph))
+        typed.end()
 
     def _run(self, run: Any, inherited: list[Any], fonts: dict[str, str], where: str) -> None:
         n = len(run.text.strip())

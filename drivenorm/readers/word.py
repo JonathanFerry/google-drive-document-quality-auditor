@@ -19,7 +19,7 @@ from docx.text.run import Run
 
 from drivenorm.facts import FileFacts
 from drivenorm.readers import LONG_HEADING, theme_fonts
-from drivenorm.text import scan_text
+from drivenorm.text import TypedBullets, scan_text
 
 # Word stores many bullets as codes in the Symbol and Wingdings fonts.
 SYMBOLS = {
@@ -109,10 +109,12 @@ class _Word:
         if next(root.iter(MATH), None) is not None:
             self.not_read.add("equations")
         number = 0
+        self.typed = TypedBullets(self.facts)
         for p in root.iter(qn("w:p")):
             if next(p.iterancestors(FALLBACK), None) is None:
                 number += 1
                 self._paragraph(Paragraph(p, parent), label.format(number))
+        self.typed.end()
 
     def _runs(self, paragraph: Paragraph) -> Iterator[Run]:
         """Runs of this paragraph, also inside links and insertions, but not those of a
@@ -125,6 +127,8 @@ class _Word:
     def _paragraph(self, paragraph: Paragraph, where: str) -> None:
         runs = list(self._runs(paragraph))
         text = "".join(run.text for run in runs)
+        glyph = self._bullet(paragraph) if text.strip() else None
+        self.typed.paragraph(text, where, bool(glyph))
         if not text.strip():
             return
         scan_text(self.facts, text, where)
@@ -136,7 +140,6 @@ class _Word:
             self.facts.add(
                 "long heading", f"over {LONG_HEADING} characters", where=where, snippet=text
             )
-        glyph = self._bullet(paragraph)
         if glyph:
             self.facts.add("bullet", glyph, where=where, snippet=text)
         spacing = self._spacing(paragraph) if body else None

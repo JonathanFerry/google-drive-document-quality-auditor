@@ -67,8 +67,12 @@ The tab Groups decides all changes of one kind, or of one file, at once. A decis
 | Font | yes | yes, also of empty cells | yes |
 | Text size | body text | yes | |
 | Text, highlight, cell and link color | yes | yes, if set on the cell itself | yes |
-| Line spacing, name of the only tab | yes | | |
-| Row height, Excel import notes | | yes | |
+| Line spacing, tab names | yes | | |
+| Headings that hold only a line, a picture or nothing | to Normal text | | |
+| Row height, columns narrower than their heading | | yes | |
+| Excel import notes | | yes, only that sentence | |
+| Columns of X or yes and no | | to checkboxes; the cells keep their words | |
+| Empty rows and columns after the data | | deleted | |
 | File name, folder | yes | yes | yes |
 
 File name and folder are also changed for Word, Excel and PowerPoint files. Their content is not, unless you approve a conversion.
@@ -77,7 +81,8 @@ File name and folder are also changed for Word, Excel and PowerPoint files. Thei
 
 These get a row too, with the reason. Choose "Done by hand" or "Rejected".
 
-- Placeholders, error cells, long headings, duplicate files, X or yes/no columns, unused rows, bullets, colors in conditional formatting. What belongs there is yours to know, or Google's interface has no safe way to set it.
+- Placeholders, error cells, long headings, duplicate files, bullets, dividing lines, theme colors, comments of an Excel import, colors in conditional formatting. What belongs there is yours to know, or Google's interface has no safe way to set it.
+- Columns of answers that mix spellings or hold formulas, and empty rows that a formula, filter, chart or named area still uses. [Each check and its limits](requirements.md)
 - A rule that allows several values, or only says what not to use.
 - Text where the right replacement is not certain. "closed—shut" becomes "closed - shut". A dash with a space on one side only, a minus sign in a formula, or an apostrophe at the start of a word is not guessed at.
 - Text made by a formula, text that a list of choices uses, a link or a smart chip.

@@ -22,6 +22,7 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | Changing files | A second stand-in keeps documents as letters with a look each, carries out Google's requests by its own rules, and refuses wrong positions and versions ([workspace.py](../tests/workspace.py)). On 180 made-up files, what the tool expects and what that stand-in makes of its requests have to be the same, letter by letter | `test_edits` |
 | The way from review to apply | Every step cut off, lost replies, files changed at the worst moment, edited Sheets, two runs at once, wrong permissions | `test_normalize`, `test_files` |
 | Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review` |
+| Each kind of requirement | Kept to, broken, approved, rejected, and the exceptions. [What is covered](requirements.md) | `test_requirements` |
 | Replacing characters | What becomes what, and what is left alone because it may mean something else | `test_words` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
@@ -37,6 +38,23 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by two reviews of 0.4.0
+
+Again before release, one reviewer (AI) looked at the spreadsheet corrections and one at text, documents, rules and names. They listed 34 points. Most are tested in `test_requirements`. One was that a test of this file failed on another copy of the code, which had been repaired by then. The most serious:
+
+| Defect | Tests |
+|---|---|
+| Deleting empty rows could change what a formula gives, such as `=COUNTBLANK(A2:A)`, and was still called checked. Such formulas now keep the rows, and all results are compared afterwards | `test_spare_rows_that_something_needs`, `test_a_formula_that_gives_something_else_afterwards_is_no_success` |
+| Rows were deleted that a rule for a cell, a pivot table, a color pattern or a formula with many results needed | `test_spare_rows_that_something_needs` |
+| `A <- B` became `A → B` | `test_an_arrow_is_never_turned_around` |
+| Arrows in code and in web pages were replaced | `test_arrows_in_code_and_formulas_wait_for_the_person` |
+| Removing the sentence of an import took words of the person along, and joined lines | `test_a_note_that_is_not_clear_is_for_the_person`, `test_lines_of_a_note_stay_lines` |
+| "Smith (USA)" was to become "Smith", and removing a `*` also rewrote the number before it | `test_only_a_mark_goes_and_the_rest_of_the_name_stays` |
+| A heading that held only spaces was changed, and then reported as failed | `test_a_heading_with_only_spaces_is_for_the_person` |
+| The rule for a folder lost to the rule for the whole Drive when it named a replacement | `test_the_rule_for_a_folder_says_what_to_use_there` |
+| "Replace Arial with Georgia" forgot Georgia, and "Delete duplicate rows" was read as "delete empty rows" | `test_what_was_named_in_plain_words_is_used`, `test_duplicate_rows_are_not_empty_rows` |
+| A column whose first cell is "X" was taken for answers, though it may be a heading or a sign for "times" | `test_which_columns_can_become_checkboxes` |
 
 ## Defects found by two reviews of 0.3.0
 

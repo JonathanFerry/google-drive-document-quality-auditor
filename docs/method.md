@@ -42,6 +42,7 @@ Every finding shows both numbers: "39 of 40 comparable Google Docs (98%) mainly 
 | `rare_share` | 0.1 | A value is unusual if no more than this share of the files uses it. |
 | `min_folder_files` | 5 | The minimum for one folder or one category of names. |
 | `folder_share` | 0.8 | A folder's name style, or a category's home, needs this share. |
+| `learn_since` |  | A date such as 2024-01-01. Files last changed before it are checked but not learned from, so an old habit does not outvote the present one. |
 
 These are conventions, chosen to be cautious. They are not significance tests, and there is no error rate behind them. [The benchmark](validation.md) shows what they catch and miss.
 
@@ -59,12 +60,12 @@ So "no findings" means that nothing unusual was found among the checked features
 | Kind | Checks |
 |---|---|
 | Characters | `dash`, `quotes`, `arrow`, `box symbol`, `hidden character`, `placeholder` |
-| Look | `font`, `font of empty cells`, `body text size`, `text size`, `line spacing`, `row height`, `bullet`, `long heading` (over 200 characters) |
-| Color | `text color`, `highlight color`, `cell color`, `conditional formatting color`, `link color` |
-| Spreadsheets | `error cell`, `yes/no text`, `unused grid`, `import note` |
-| Names and places | `name style`, `name separator`, `name numbering`, `dash in name`, `name extension`, `name marker`, `name spacing`, `tab name`, `location`, `duplicate name`, `file format` |
+| Look | `font`, `font of empty cells`, `body text size`, `text size`, `line spacing`, `row height`, `narrow column`, `bullet`, `typed bullet`, `separator`, `heading without text`, `long heading` (over 200 characters) |
+| Color | `text color`, `highlight color`, `cell color`, `conditional formatting color`, `link color`, `bullet color`, `unresolved color` |
+| Spreadsheets | `error cell`, `yes/no text`, `unused grid`, `import note`, `import comment` |
+| Names and places | `name style`, `name separator`, `name numbering`, `dash in name`, `name extension`, `name marker`, `name spacing`, `tab name`, `several tab names`, `location`, `duplicate name`, `file format` |
 
-`drivenorm features` explains each one. Colors are compared as "in Google's color picker" or "custom", because each file may use another color on purpose.
+`drivenorm features` explains each one, and [the overview of what is covered](requirements.md) says what each can't see. `several tab names` is only judged by a rule, because the tabs of a document differ on purpose. Colors are compared as "in Google's color picker" or "custom", because each file may use another color on purpose.
 
 A hyphen counts as a dash only where it does a dash's work: between spaces, or in a range such as 3-5. "Well-known", 2026-01-31, 555-0100 and -5 do not count.
 
@@ -112,6 +113,6 @@ features = ["font", "location"]           # only these are off
 
 - The old formats `.doc`, `.xls` and `.ppt`, PDFs and photos are counted as "other types", not checked.
 - An Excel file keeps the last calculated values. A formula that was never calculated has none, so an error in it is not seen. The report counts such formulas.
-- Office colors that come from a theme are skipped.
+- Office colors that come from a theme are skipped. In Google files they are looked up in the file's theme.
 - Office files over 50 MB, or that unpack to more than 300 MB, 40 MB of XML or 20,000 parts, are refused, and reported as unreadable.
 - Only files that you own are scanned. Your files in a folder of someone else are listed under "(outside My Drive)". Their location and name style are not judged, because that is not one folder.

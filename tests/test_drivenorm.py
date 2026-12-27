@@ -483,7 +483,7 @@ WISHES = [
     ("Replace minus sign (\"−\") w/ \"-\"", "dash: never minus sign"),
     ("Remove != \"-\" in document titles", "dash in name: only hyphen"),
     ("Replace != TNR in GDocs w/ TNR", "font in Docs: only Times New Roman"),
-    ("Replace \"->\" & \"=>\" w/ arrows", "arrow: never typed -> or typed =>"),
+    ("Replace \"->\" & \"=>\" w/ arrows", "arrow: never typed ->; arrow: never typed =>"),
     ("Remove [TBD] [TBI]", "placeholder: never [TBD] or [TBI]"),
     ("Replace \"(#)\" titles w/ \" - #\"", "name numbering: never (1)"),
     ("Replace \" - #\" titles w/ \" #\"", "name numbering: never - 1"),
@@ -493,7 +493,8 @@ WISHES = [
     ("Ensure no \"ERROR\" in GSheets", "error cell in Sheets: none"),
     ("Demote GDoc headings that are too long", "long heading in Docs: none"),
     ("Clear square bullets in Docs", "bullet in Docs: only the normal ● ○ ■"),
-    ("Rename GDoc tabs to \"Tab 1\"", "tab name in Docs: only Tab 1 or one of several"),
+    ("Rename GDoc tabs to \"Tab 1\"", "tab name in Docs: only Tab 1 or one of several; "
+     "several tab names in Docs: only Tab 1"),
     ("Make all links #1155cc", "link color: only #1155cc"),
     ("Remove GSheets rows/columns", "unused grid in Sheets: none"),
     ("Replace TRUE/FALSE in Sheets w/ checkbox", "yes/no text in Sheets: none"),
@@ -726,7 +727,8 @@ def test_small_tabs_share_a_request_and_big_ones_do_not():
         return Request({"sheets": [{"properties": {"title": n}, "data": [d]} for n, d in pairs]})
 
     sheets = SimpleNamespace(spreadsheets=lambda: SimpleNamespace(get=get))
-    api = drive.Drive(None, None, sheets, None)
+    said = SimpleNamespace(list=lambda **_: Request({"comments": []}))
+    api = drive.Drive(SimpleNamespace(comments=lambda: said), None, sheets, None)
     mime = "application/vnd.google-apps.spreadsheet"
     facts = api.read({"id": "s", "name": "S", "path": "S", "mimeType": mime})
     assert asked == [["'A'!1:100", "'B''s'!1:100"], ["'Big'!1:3846"], ["'Big'!3847:5000"]]
