@@ -47,16 +47,19 @@ stateDiagram-v2
 
 **The facts are dropped the moment a file becomes stale**, in the same transaction that takes over the new file list. If reading it again then fails, the report says "not checked". It cannot show the old findings as if they were current.
 
-Facts are reused only if all of these are the same: the file's modification time, its path, the folders it is in, the extraction version, and for spreadsheets the row limit. The current code has extraction version 5.
+Facts are reused only if all of these are the same: the file's modification time, its path, the folders it is in, the extraction version, and for spreadsheets the row limit. The current code has extraction version 7.
 
 ## The baseline
 
-- It is a copy, made when you record it. Later scans do not move it, so "normal" does not drift.
+- It is a copy, made when you record it. Later scans add nothing to it and change nothing in it, so "normal" does not drift.
+- **A file that leaves your own My Drive is taken out**, with everything that was counted in it. Before each use the program lists your files. A baseline file that is not in the list is asked for by its ID, and goes only if the answer is certain: Google does not know it, you may not open it, it is in the trash, it has another owner, or its folders lead elsewhere. A list that Google calls incomplete, an error or a missing answer stops the run and changes nothing. The other files stay as they are, and nothing is learned again.
 - It is replaced in one database transaction: all of it or, after a crash, none of it.
-- Its ID is a hash of its contents. The same files give the same ID.
+- Its ID is a hash of its contents. The same files give the same ID. When files are taken out, the ID is worked out again, and reports also name the ID it was recorded with and how many files went.
+- A report reads the ID, the number of files and the contents in one step, after the scope was looked up, and checks that they fit together. If the database was changed in another way, it stops.
 - It is recorded only from a scan that read every file. `--allow-incomplete` accepts the gaps, and every report then names them. It happens while other scans are locked out.
 - A baseline from another extraction version is refused, because its counts mean something else.
 - Rules and exemptions are applied when it is used. Changing them needs no new scan.
+- A Word, Excel or PowerPoint file that `apply` converted keeps counting, under the ID of its Google file.
 - Reports made by this tool are never part of it: each carries a mark, and the store remembers their IDs.
 
 Each Google account has its own database, named by a hash of the account's ID, and the database checks who it belongs to. A database that version 0.2.0 made is taken over. Your rules are shared by all accounts on the computer, because they are yours, not the Drive's.
@@ -71,7 +74,7 @@ Every output shows the same record. `--json` writes all of it:
 | `created`, `scope`, `result` | When, what, and the outcome in one line |
 | `run_finished`, `every_file_checked`, `all_files_read_in_full` | Three different things. A run can finish without checking every file, and check every file without reading all of each |
 | `drivenorm_version`, `extraction_version`, `schema` | Which program, and how it reads |
-| `baseline` | ID, time, number of files, files it misses |
+| `baseline` | ID, time, number of files, files it misses, files taken out since and the ID before that |
 | `ruleset` | Hash of the rules, their number, all settings, and paths in rules that fit no file, or several folders of one name |
 | `coverage` | How many files have which status, how many are of which other type, and for each file what became of each check |
 | `not_judged`, `too_common_to_report`, `limits` | What the findings do not cover, in all. Each file also has its own list |
@@ -81,6 +84,8 @@ Every output shows the same record. `--json` writes all of it:
 A `finding_id` stays the same for as long as the file has the same deviation, even when the numbers around it change. Two reports can be compared by it.
 
 ## A report in Google Sheets
+
+Two tabs can be seen, FINDINGS and FILES, in the words of the review Sheet. The hidden tabs hold the same rows with every ID, count and time.
 
 Making one takes several requests, and any reply can get lost.
 
@@ -113,7 +118,17 @@ So after a crash there are three cases. The file has the first fingerprint: noth
 
 **Own changes move the others along.** If two of five changes in a file are approved today, the other three stay valid. Their positions are shifted, and their fingerprint becomes that of the new state. Only the tool's own verified edits do that.
 
-**Conversion** has three saved states: staged (discard and start over), verified (go on), finished. The Office file is trashed only from the second.
+**Which files may be touched** is decided in one place, `Drive.why_outside`: the file belongs to the account, and its folders lead to the top of that account's My Drive. The scan, links, the review and `apply` all ask it. `apply` asks again right before every attempt of every request: an edit, a new name, a move (also for the folder it goes to), each step of a conversion, the trash, and bringing an Office file back. That a file carries this program's mark is not enough. Only the review Sheet and unfinished reports are recognized by their mark and their ID, because the program made them. [What a check right before cannot rule out](normalization.md#limits)
+
+**If files leave the baseline while a review is open,** the approvals that rested on them are looked at again. If a change no longer follows from the files that are left, its approval is withdrawn and the row says why. The others stay valid.
+
+**What a formula may give** is worked out before writing. If the approved text is all that a formula passes on, its new result is known, and it has to be exactly that. Every other result has to stay exactly as it was. A formula whose result cannot be foretold and changes means "not verified".
+
+**Conversion** has these saved states: staged (discard and start over), verified (go on), trashing, finished. The Office file is trashed only after the second, and the new file is compared once more right before. The IDs of both files are recorded from the start. If a conversion is dropped, they stay in the history.
+
+**Failed or not verified.** An error before anything was sent, or a refusal by Google, is "failed": the file is as it was. If a request may have arrived, the file is read. If it matches neither the state before nor the one that was foretold, the outcome is "not verified", and nothing is tried again by itself.
+
+**The review Sheet** shows FINDINGS and FILES. A hidden column holds the ID of each row, and a hidden tab the ID of the review. Everything else (revisions, fingerprints, edits, history) is only in the ledger on the computer. When decisions are read, each row has to say what the ledger says, apart from the status in front of a fix.
 
 ## Errors from Google
 

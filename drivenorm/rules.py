@@ -20,7 +20,7 @@ from typing import Any
 from drivenorm.colors import GOOGLE_PALETTE, nearest
 from drivenorm.conflicts import TooTangled, find_path
 from drivenorm.features import CHECKS, COLOR, FEATURES, KINDS_WITH, PRESENCE
-from drivenorm.text import PATTERNS
+from drivenorm.text import GLUED, PATTERNS
 
 KINDS = ("doc", "sheet", "slide")
 PALETTE_WORD = "google palette"
@@ -172,7 +172,7 @@ VALUES = {
     "link color": f"{_HEX}|no color set|{PALETTE_WORD}",
     **dict.fromkeys(COLOR, f"{_HEX}|{PALETTE_WORD}"),
     "name separator": "colon|dash with spaces",
-    "name numbering": "|".join(re.escape(v) for v in ("#1", "- 1", "(1)", "1")),
+    "name numbering": "|".join(re.escape(v) for v in ("#1", "- 1", "(1)", "1", "- #1", GLUED)),
 }
 # What a rule can name a replacement for. Of everything else there should just be none.
 REPLACEABLE = frozenset(FEATURES) - frozenset(PRESENCE) - {"name style"} | {"box symbol"}

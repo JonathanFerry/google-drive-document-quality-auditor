@@ -6,19 +6,19 @@
  "kinds of rule": 32,
  "all": {
   "units": 5991,
-  "tp": 2590,
+  "tp": 2544,
   "fp": 0,
-  "fn": 0,
+  "fn": 46,
   "tn": 3401,
   "precision": 1.0,
-  "recall": 1.0,
-  "f1": 1.0,
+  "recall": 0.9822,
+  "f1": 0.991,
   "false positive rate": 0.0,
-  "false negative rate": 0.0
+  "false negative rate": 0.0178
  },
  "level right": [
-  2590,
-  2590
+  2544,
+  2544
  ],
  "what the rules leave, said correctly": {
   "any color of the picker, so the tool names one": [
@@ -30,16 +30,16 @@
    364
   ],
   "one value": [
-   1266,
-   1266
+   1240,
+   1240
   ],
   "remove it": [
-   287,
-   287
+   281,
+   281
   ],
   "several values, so left to the person": [
-   627,
-   627
+   613,
+   613
   ]
  },
  "rest": {
@@ -295,15 +295,15 @@
   },
   "name numbering": {
    "units": 280,
-   "tp": 148,
+   "tp": 102,
    "fp": 0,
-   "fn": 0,
+   "fn": 46,
    "tn": 132,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.6892,
+   "f1": 0.816,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.3108
   },
   "name separator": {
    "units": 225,
@@ -441,125 +441,125 @@
  "by format": {
   "Excel": {
    "units": 1095,
-   "tp": 470,
+   "tp": 469,
    "fp": 0,
-   "fn": 0,
+   "fn": 1,
    "tn": 625,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9979,
+   "f1": 0.9989,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0021
   },
   "Google Doc": {
    "units": 1061,
-   "tp": 448,
+   "tp": 439,
    "fp": 0,
-   "fn": 0,
+   "fn": 9,
    "tn": 613,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9799,
+   "f1": 0.9899,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0201
   },
   "Google Sheet": {
    "units": 1151,
-   "tp": 514,
+   "tp": 504,
    "fp": 0,
-   "fn": 0,
+   "fn": 10,
    "tn": 637,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9805,
+   "f1": 0.9902,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0195
   },
   "Google Slides": {
    "units": 882,
-   "tp": 384,
+   "tp": 376,
    "fp": 0,
-   "fn": 0,
+   "fn": 8,
    "tn": 498,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9792,
+   "f1": 0.9895,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0208
   },
   "PowerPoint": {
    "units": 816,
-   "tp": 372,
+   "tp": 363,
    "fp": 0,
-   "fn": 0,
+   "fn": 9,
    "tn": 444,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9758,
+   "f1": 0.9878,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0242
   },
   "Word": {
    "units": 986,
-   "tp": 402,
+   "tp": 393,
    "fp": 0,
-   "fn": 0,
+   "fn": 9,
    "tn": 584,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9776,
+   "f1": 0.9887,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0224
   }
  },
  "by scenario": {
   "a folder allows another": {
    "units": 618,
-   "tp": 305,
+   "tp": 296,
    "fp": 0,
-   "fn": 0,
+   "fn": 9,
    "tn": 313,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9705,
+   "f1": 0.985,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0295
   },
   "a folder forbids one": {
    "units": 596,
-   "tp": 281,
+   "tp": 273,
    "fp": 0,
-   "fn": 0,
+   "fn": 8,
    "tn": 315,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9715,
+   "f1": 0.9856,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0285
   },
   "exempt check": {
    "units": 682,
-   "tp": 158,
+   "tp": 157,
    "fp": 0,
-   "fn": 0,
+   "fn": 1,
    "tn": 524,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9937,
+   "f1": 0.9968,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0063
   },
   "exempt folder": {
    "units": 672,
-   "tp": 171,
+   "tp": 168,
    "fp": 0,
-   "fn": 0,
+   "fn": 3,
    "tn": 501,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9825,
+   "f1": 0.9912,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0175
   },
   "forbidden": {
    "units": 664,
@@ -575,39 +575,39 @@
   },
   "none allowed": {
    "units": 307,
-   "tp": 307,
+   "tp": 301,
    "fp": 0,
-   "fn": 0,
+   "fn": 6,
    "tn": 0,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9805,
+   "f1": 0.9901,
    "false positive rate": null,
-   "false negative rate": 0.0
+   "false negative rate": 0.0195
   },
   "one allowed": {
    "units": 647,
-   "tp": 339,
+   "tp": 334,
    "fp": 0,
-   "fn": 0,
+   "fn": 5,
    "tn": 308,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9853,
+   "f1": 0.9926,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0147
   },
   "one type only": {
    "units": 693,
-   "tp": 159,
+   "tp": 156,
    "fp": 0,
-   "fn": 0,
+   "fn": 3,
    "tn": 534,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9811,
+   "f1": 0.9905,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0189
   },
   "picker colors": {
    "units": 97,
@@ -623,15 +623,15 @@
   },
   "several allowed": {
    "units": 526,
-   "tp": 253,
+   "tp": 242,
    "fp": 0,
-   "fn": 0,
+   "fn": 11,
    "tn": 273,
    "precision": 1.0,
-   "recall": 1.0,
-   "f1": 1.0,
+   "recall": 0.9565,
+   "f1": 0.9778,
    "false positive rate": 0.0,
-   "false negative rate": 0.0
+   "false negative rate": 0.0435
   },
   "two parts meet": {
    "units": 489,

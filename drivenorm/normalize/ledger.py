@@ -21,7 +21,7 @@ from drivenorm.normalize.models import Edit
 from drivenorm.normalize.proposal import PENDING, SENT, Item, Proposal
 from drivenorm.store import StoreError, now
 
-VERSION = 1
+VERSION = 2
 MAKING, OPEN, CLOSING, CLOSED, DROPPED = "making", "open", "closing", "closed", "given up"
 TABLES = """
 CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT);
@@ -57,8 +57,9 @@ class Conversion:
     item: str
     source: str
     made: str  # the ID of the Google file
-    state: str  # "staged", "verified" or "finished"
-    content: str = ""  # fingerprint of the Google file when it was verified
+    # "staged", "verified", "trashing" (the Office file is being put away) or "finished"
+    state: str
+    content: str = ""  # stands for the Google file, and what its formulas gave, when verified
 
 
 class Ledger:
@@ -86,8 +87,11 @@ class Ledger:
         if self.db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
             raise sqlite3.DatabaseError("its contents are damaged")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, VERSION):
+        if version not in (0, 1, VERSION):
             raise StoreError(f"{self.path} was made by another version of drivenorm ({version})")
+        if version == 1 and self.review():  # its Sheet has other columns
+            raise StoreError("A review of drivenorm 0.4 is still open. Finish it with that "
+                             "version, or give it up there")  # fmt: skip
         self.db.execute("PRAGMA synchronous = FULL")
         self.db.execute("PRAGMA secure_delete = ON")  # what is forgotten leaves the file
         with self.db:
@@ -253,6 +257,25 @@ class Ledger:
             self.db.execute("INSERT OR REPLACE INTO conversions VALUES (?, ?, ?, ?, ?, ?)",
                             (*c.__dict__.values(), now()))  # fmt: skip
 
-    def drop_conversion(self, item: str) -> None:
+    def drop_conversion(self, item: str, review: str, what: str) -> None:
+        """It is over without a result. Both IDs stay in the record."""
+        c = self.conversion(item)
+        if c is None:
+            return
+        self.forget_conversion(item)
+        self.note_copy(c, review, what)
+
+    def forget_conversion(self, item: str) -> None:
         with self.db:
             self.db.execute("DELETE FROM conversions WHERE item = ?", (item,))
+
+    def note_copy(self, c: Conversion, review: str, what: str) -> None:
+        """What became of a converted file. Also for one that Google made without this
+        program getting to know it at the time."""
+        with self.db:
+            self.db.execute(
+                "INSERT INTO record (time, review, item, file_id, name, what, outcome) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (now(), review, c.item, c.source, f"Office file {c.source}",
+                 f"converted file {c.made}", what),
+            )  # fmt: skip

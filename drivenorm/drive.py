@@ -46,6 +46,7 @@ SCOPES = [
 # another file. Nothing smaller can rename, move and convert files made without this tool.
 WRITE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 FOLDER = "application/vnd.google-apps.folder"
+SHORTCUT = "application/vnd.google-apps.shortcut"
 OFFICE = "application/vnd.openxmlformats-officedocument."
 GOOGLE_SHEET = "application/vnd.google-apps.spreadsheet"
 FORMATS = {
@@ -56,7 +57,10 @@ FORMATS = {
     OFFICE + "spreadsheetml.sheet": ("sheet", "Excel"),
     OFFICE + "presentationml.presentation": ("slide", "PowerPoint"),
 }
-FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size,ownedByMe,trashed,properties"
+FILE_FIELDS = (
+    "id,name,mimeType,parents,modifiedTime,webViewLink,size,ownedByMe,trashed,properties,driveId,"
+    "shortcutDetails"
+)
 REPORT_KEY = "drivenormReport"  # a property on every report this tool makes
 CONVERSION_KEY = "drivenormConversion"  # and on a file that an Office file was turned into
 STATE_KEY = "drivenormState"
@@ -76,6 +80,7 @@ SERVER_ERRORS = {500, 502, 503, 504}
 # How Google says that an API is switched off. The wording differs by API.
 API_OFF = ("accessNotConfigured", "SERVICE_DISABLED", "has not been used in project")
 RATE_LIMITS = ("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED")
+NO_ACCESS = "insufficientFilePermissions"
 USED_UP = ("dailyLimitExceeded", "storageQuotaExceeded")
 LOST = (OSError, httplib2.ServerNotFoundError, http.client.HTTPException, TransportError)
 ATTEMPTS = {"rate": 10, "server": 5, "lost": 7}
@@ -196,18 +201,22 @@ def execute(
     sleep: Callable[[float], None] | None = None,
     *,
     once: bool = False,
+    before: Callable[[], None] | None = None,
     **options: Any,
 ) -> Any:
     """Run a request. What may pass is tried again, waiting longer each time.
 
     Too many requests, server errors and lost connections may pass. Everything else is
     an answer. ``once`` is for a request that must not be carried out twice: after an error
-    that leaves this open, it is for the caller to look what happened.
+    that leaves this open, it is for the caller to look what happened. ``before`` is called
+    right before each attempt, and stops it with an exception.
     """
     attempt = 0
     while True:
         attempt += 1
         least = 0
+        if before:
+            before()
         try:
             return request.execute(**options)
         except RefreshError as error:
@@ -286,6 +295,7 @@ class Drive:
         self.unsupported: dict[str, int] = {}  # files of other types in the last listing
         self._local = threading.local()
         self._sheets_pace = Pace(0)
+        self.outside: set[str] = set()  # files of the person that the last listing left out
         self.known: dict[str, Json] = {}  # folders seen so far
         self._root: str | None = None  # the ID of the top folder
 
@@ -310,22 +320,23 @@ class Drive:
             write_private(token_file, json.dumps(data | {ACCOUNT_KEY: drive.account}))
         return drive
 
-    def execute(self, request: Any, once: bool = False) -> Any:
+    def execute(self, request: Any, once: bool = False,
+                before: Callable[[], None] | None = None) -> Any:  # fmt: skip
         """Each thread needs a connection of its own: httplib2 cannot share one."""
         if self.credentials is None:
-            return execute(request, once=once)
+            return execute(request, once=once, before=before)
         if once:  # on a new connection: an old one may have been closed meanwhile
             fresh = new_http(once=True)
             try:
                 signed = google_auth_httplib2.AuthorizedHttp(self.credentials, http=fresh)
-                return execute(request, once=True, http=signed)
+                return execute(request, once=True, before=before, http=signed)
             finally:
                 fresh.close()
         if not hasattr(self._local, "http"):
             self._local.http = google_auth_httplib2.AuthorizedHttp(
                 self.credentials, http=new_http()
             )
-        return execute(request, once=once, http=self._local.http)
+        return execute(request, once=once, before=before, http=self._local.http)
 
     def key(self, meta: Json) -> tuple[str, str]:
         """(format, the settings it is read with)"""
@@ -353,24 +364,59 @@ class Drive:
             if not token:
                 break
         self.known |= {i: f for i, f in found.items() if f["mimeType"] == FOLDER}
-        mine = [
-            f
-            for i, f in found.items()
-            if i not in not_these and not is_report(f) and not is_staged(f)
-        ]
+        mine, self.outside = [], set[str]()
+        for i, f in found.items():
+            if i in not_these or f["mimeType"] == FOLDER or is_report(f) or is_staged(f):
+                continue
+            if self.why_outside(f):
+                self.outside.add(i)
+            else:
+                mine.append(f)
         files = [f for f in mine if f["mimeType"] in FORMATS]
-        others = Counter(f["mimeType"] for f in mine if f["mimeType"] not in {*FORMATS, FOLDER})
+        others = Counter(f["mimeType"] for f in mine if f["mimeType"] not in FORMATS)
         self.unsupported = dict(sorted(others.items()))
         for f in files:
             f["path"], f["folder_ids"] = self.place(f)
         return files
 
-    def get_file(self, target: str, shared: bool = False) -> Json:
-        """One file by its link, within the same limits as a scan of the whole Drive.
+    def why_outside(self, meta: Json) -> str:
+        """Why a file is none of this tool's business, or "". Everything that reads, compares
+        or changes a file asks here: it has to belong to the person who signed in, and the
+        folders around it have to lead to the top of that person's own My Drive."""
+        if meta.get("trashed"):
+            return "it is in the trash"
+        if not meta.get("ownedByMe"):
+            return "it belongs to someone else"
+        if meta.get("driveId"):
+            return "it is in a shared drive"
+        if self.place(meta)[1][-1:] != [self.root]:
+            return "it is not in a folder of your own My Drive"
+        return ""
 
-        ``shared``: the person said that someone else's file is fine this time.
-        """
+    def lost(self, fid: str) -> bool:
+        """Is it certain that a file is not in the person's own My Drive any more? Google's
+        answer about this very file counts, not that it is missing from a list. Without an
+        answer nothing is known, and that ends the run."""
+        try:
+            meta: Json = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
+        except HttpError as error:
+            if error.resp.status == 404 or (error.resp.status == 403 and NO_ACCESS in str(error)):
+                return True  # deleted, or not open to this account any more
+            raise DriveError(
+                "Google did not say whether a file of your baseline is still in your My Drive "
+                f"(it answered {error.resp.status}), so nothing was compared. Try again later"
+            ) from error
+        return bool(self.why_outside(meta))
+
+    def get_file(self, target: str) -> Json:
+        """One file by its link, within the same limits as a scan of the whole Drive. A
+        shortcut stands for the file that it leads to."""
         meta = self._meta(file_id(target))
+        if meta["mimeType"] == SHORTCUT:
+            to = meta.get("shortcutDetails", {}).get("targetId", "")
+            if not to:
+                raise DriveError(f"{meta['name']} is a shortcut that leads nowhere")
+            meta = self._meta(to)
         name = meta["name"]
         if meta["mimeType"] == FOLDER:
             raise DriveError(f"{name} is a folder. Use --folder with its path")
@@ -378,14 +424,12 @@ class Drive:
             raise DriveError(f"{name}: not a Google or Office document")
         if is_report(meta):
             raise DriveError(f"{name} is a report made by drivenorm, so it is not checked")
-        if meta.get("trashed"):
-            raise DriveError(f"{name} is in the trash")
-        meta["mine"] = meta.get("ownedByMe", False)
-        if not meta["mine"] and not shared:
-            raise DriveError(
-                f"{name} belongs to someone else. To check it all the same, add --shared"
-            )
-        meta["path"], meta["folder_ids"] = self.place(meta) if meta["mine"] else (name, [])
+        if is_staged(meta):
+            raise DriveError(f"{name} is a conversion that is not finished")
+        why = self.why_outside(meta)
+        if why:
+            raise DriveError(f"{name} is not checked: {why}")
+        meta["path"], meta["folder_ids"] = self.place(meta)
         return meta
 
     def _meta(self, fid: str) -> Json:
@@ -406,6 +450,8 @@ class Drive:
 
     def place(self, meta: Json) -> tuple[str, list[str]]:
         """The path of a file, and the IDs of the folders around it, the nearest first."""
+        if meta["id"] == self.root:
+            return "", [self.root]
         names, ids = [meta["name"]], list[str]()
         seen: set[str] = set()
         while (parent := next(iter(meta.get("parents", [])), None)) != self.root:
@@ -437,7 +483,7 @@ class Drive:
         facts = FileFacts(
             meta["id"], meta["name"], kind, fmt, path=meta["path"],
             url=meta.get("webViewLink", ""), modified=meta.get("modifiedTime", ""),
-            in_drive=meta.get("mine", True), folder_ids=meta.get("folder_ids", []),
+            folder_ids=meta.get("folder_ids", []),
         )  # fmt: skip
         try:
             if facts.is_google:

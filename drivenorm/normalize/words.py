@@ -11,12 +11,13 @@ from typing import NamedTuple
 from drivenorm.facts import FileFacts
 from drivenorm.text import (
     EXTENSION,
-    NUMBERING,
+    GLUED,
     PATTERNS,
     keeps_together,
     name_marks,
     occurrences,
     scan_name,
+    split_number,
 )
 
 CHARACTERS = {
@@ -107,7 +108,61 @@ def replacements(
         half = [c for c in sure if text[c.start] == '"']  # never one half of a pair
         sure = [c for c in sure if c not in half]
         unsure = sorted(unsure + [(c.start, c.end) for c in half])
+    if check == "quotes":
+        marks = [(c.start, text[c.start]) for c in sure] + [(s, text[s]) for s, _ in unsure]
+        other, doubtful = _pairs(marks), {s for s, _ in unsure}
+        half = [c for c in sure if other.get(c.start) in doubtful]
+        sure = [c for c in sure if c not in half]
+        unsure = sorted(unsure + [(c.start, c.end) for c in half])
     return sure, unsure
+
+
+def _pairs(marks: Iterable[tuple[int, str]]) -> dict[int, int]:
+    """For each curly mark the one that belongs to it: an opening one and the next closing one."""
+    found: dict[int, int] = {}
+    opened: int | None = None
+    for at, mark in sorted(marks):
+        if mark == "\u201c":
+            opened = at
+        elif mark == "\u201d" and opened is not None:
+            found |= {opened: at, at: opened}
+            opened = None
+    return found
+
+
+class Instance(NamedTuple):
+    """One place that a person decides about. ``changes`` is empty if a program can't tell
+    what belongs there. ``key`` stays the same when other places in the text are put right."""
+
+    start: int
+    changes: tuple[Change, ...]
+    key: str
+
+
+def instances(check: str, value: str, wanted: str, text: str) -> list[Instance]:
+    """Every place in ``text`` that has ``value``, each on its own. Only the two marks around
+    a quotation belong together: nobody wants one half of a pair."""
+    sure, unsure = replacements(check, value, wanted, text)
+    curly = [(c.start, c.new if text[c.start] == '"' else text[c.start]) for c in sure]
+    other = _pairs(curly) if check == "quotes" else {}
+    by_start = {c.start: c for c in sure}
+    together = [
+        [c, by_start[other[c.start]]] if c.start in other else [c]
+        for c in sure
+        if other.get(c.start, c.start) >= c.start
+    ]
+    after = changed(text, sure)
+
+    def key(at: int) -> str:
+        moved = sum(len(c.new) - (c.end - c.start) for c in sure if c.end <= at)
+        return f"{after}@{at + moved}"
+
+    found = [Instance(cs[0].start, tuple(cs), key(cs[0].start)) for cs in together]
+    return sorted(found + [Instance(start, (), key(start)) for start, _ in unsure])
+
+
+def nth(where: str, n: int, total: int) -> str:
+    return f"{where}, place {n} of {total}" if total > 1 else where
 
 
 def _word(text: str, start: int, end: int) -> str:
@@ -214,7 +269,8 @@ class Name(NamedTuple):
     def __str__(self) -> str:
         number = {
             "": "", "#1": f" #{self.number}", "- 1": f" - {self.number}",
-            "(1)": f" ({self.number})", "1": f" {self.number}",
+            "(1)": f" ({self.number})", "1": f" {self.number}", "- #1": f" - #{self.number}",
+            GLUED: f"#{self.number}",
         }[self.numbering]  # fmt: skip
         return self.front + self.title + number + self.marker + self.extension
 
@@ -224,18 +280,14 @@ def _parts(name: str) -> Name:
     extension = match[0] if match else ""
     name = name.removesuffix(extension)
     _, front, bare, marker = name_marks(name)
-    for label, pattern in NUMBERING:
-        found = pattern.search(bare)
-        if found:
-            number = re.search(r"\d+(\.\d+)?(?=\)?$)", bare)
-            assert number
-            title = re.sub(r" ?[-\u2013\u2014#(]* ?\d+(\.\d+)?\)?$", "", bare)
-            return Name(title, label, number[0], marker, extension, front)
-    return Name(bare, "", "", marker, extension, front)
+    label, title = split_number(bare)
+    number = re.search(r"\d+(\.\d+)?(?=\)?$)", bare) if label else None
+    return Name(title, label, number[0] if number else "", marker, extension, front)
 
 
 _SEPARATOR = {"colon": ": ", "dash with spaces": " - "}
 STATUS = frozenset({"TBD", "TBI", "TBU", "TODO", "TO DO", "TO-DO", "DRAFT", "WIP"})
+NUMBERS = ("#1", "- 1", "(1)", "1", "- #1", GLUED)
 _STYLE = {"Category: Title": "colon", "Category - Title": "dash with spaces", "Title": ""}
 
 
@@ -275,8 +327,7 @@ def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
     if check == "name marker":
         return _unmarked(name, value)
     if check == "name numbering":
-        # "Boeing 737" is not number 737 of anything.
-        known = wanted in ("#1", "- 1", "(1)", "1") and parts.numbering not in ("", "1")
+        known = wanted in NUMBERS and parts.numbering
         return str(parts._replace(numbering=wanted)) if known else None
     if check == "name separator":
         title = _separated(parts.title, wanted) if wanted in _SEPARATOR else None
@@ -294,12 +345,19 @@ def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
             separator is None
             or bool(separator) != bool(old)
             or bool(numbering) != bool(parts.numbering)
-            or (parts.numbering == "1" and numbering != "1")
+            or (numbering and numbering not in NUMBERS)
         ):
             return None
         title = _separated(parts.title, separator) if separator else parts.title
         return title and str(parts._replace(title=title, numbering=numbering))
     return None
+
+
+def name_facts(name: str, google: bool) -> set[tuple[str, str]]:
+    """Each (check, value) that a file of this name has because of its name."""
+    facts = FileFacts("", name, "doc", "Google Doc" if google else "Word")
+    scan_name(facts)
+    return {(check, value) for check, values in facts.counts.items() for value in values}
 
 
 def new_name(
@@ -309,14 +367,14 @@ def new_name(
     fixes those were. Each fix has to do what it is for, or it is left to a person."""
 
     def shows(name: str) -> set[tuple[str, str]]:
-        facts = FileFacts("", name, "doc", "Google Doc" if google else "Word")
-        scan_name(facts)
-        return {(check, value) for check, values in facts.counts.items() for value in values}
+        return name_facts(name, google)
 
     order = ["name spacing", "name extension", "name marker", "dash in name", "name separator",
              "name numbering", "name style"]  # fmt: skip
     done: set[tuple[str, str]] = set()
     for check, value, wanted in sorted(fixes, key=lambda f: order.index(f[0])):
+        if (check, value) == ("name numbering", "1"):
+            continue  # "Boeing 737" is not number 737 of anything
         if (check, value) not in shows(name):
             done.add((check, value))  # an earlier fix took care of it
             continue

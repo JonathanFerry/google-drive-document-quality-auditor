@@ -7,14 +7,17 @@ request names single cells, and the whole file is compared before and after.
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
+from functools import cached_property
 from typing import Any
 
 from drivenorm.colors import from_google
 from drivenorm.normalize.models import (
+    LISTED,
     UNSURE,
     Edit,
     Json,
@@ -28,7 +31,7 @@ from drivenorm.normalize.models import (
     starts,
     units,
 )
-from drivenorm.normalize.words import TEXT_CHECKS, Change, changed, replacements
+from drivenorm.normalize.words import TEXT_CHECKS, Change, changed, instances, nth
 from drivenorm.readers.cells import (
     IMPORT_NOTE,
     NO,
@@ -42,18 +45,35 @@ from drivenorm.readers.cells import (
 from drivenorm.readers.gsheet import column_widths, merged_cells
 from drivenorm.text import PATTERNS
 
+# What a tab has besides its cells, and what a person calls it. Each can need cells that look
+# unused, and each has to be the same after a change.
+STRUCTURES = {
+    "conditionalFormats": "conditional formatting",
+    "basicFilter": "a filter",
+    "filterViews": "a filter view",
+    "protectedRanges": "a protected area",
+    "tables": "a table",
+    "bandedRanges": "a color pattern",
+    "charts": "a chart",
+    "slicers": "a slicer",
+    "rowGroups": "a group",
+    "columnGroups": "a group",
+    "developerMetadata": "a mark of another program",
+}
 TAB_FIELDS = (
     "properties.defaultFormat.textFormat.fontFamily,"
-    "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount,"
-    "frozenRowCount,frozenColumnCount)),merges,protectedRanges.range,filterViews.range,"
-    "tables.range,rowGroups.range,columnGroups.range,bandedRanges.range,charts.chartId,slicers.slicerId),"
-    "namedRanges(name,range)"
+    "sheets(properties(sheetId,title,sheetType,index,hidden,gridProperties(rowCount,columnCount,"
+    "frozenRowCount,frozenColumnCount)),merges,conditionalFormats,basicFilter,filterViews,"
+    "protectedRanges(protectedRangeId,range,namedRangeId,description,warningOnly,"
+    "unprotectedRanges),tables,bandedRanges,charts,slicers,rowGroups,columnGroups,"
+    "developerMetadata),namedRanges(namedRangeId,name,range),dataSources.dataSourceId"
 )
 _LOOK = (
     "backgroundColorStyle,textRotation,textFormat(fontFamily,fontSize,bold,foregroundColorStyle)"
 )
 CELL_FIELDS = (
-    "sheets(properties.title,data(startRow,rowMetadata.pixelSize,columnMetadata.pixelSize,"
+    "sheets(properties.title,data(startRow,rowMetadata(pixelSize,developerMetadata),"
+    "columnMetadata(pixelSize,developerMetadata),"
     "rowData.values("
     "userEnteredValue,effectiveValue,formattedValue,note,hyperlink,textFormatRuns,chipRuns,"
     f"dataValidation,pivotTable,userEnteredFormat,effectiveFormat(wrapStrategy,{_LOOK}))))"
@@ -82,8 +102,20 @@ _REFERENCE = re.compile(
     r"(?::\$?([A-Z]{1,3})?\$?(\d+)?)?(?![\w(])",
     re.I,
 )
+_QUOTED = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*\"""")
 _BY_POSITION = re.compile(r"\b(INDIRECT|OFFSET|ROWS|COLUMNS|ADDRESS|CELL)\(", re.I)
 _CALLS = re.compile(r"([A-Z][\w.]*)\(", re.I)
+# A text in quotes, or one cell. A formula of nothing but these, joined, shows texts as they are.
+_PIECE = re.compile(
+    r"""\s*(?:"((?:[^"]|"")*)"|(?:('(?:[^']|'')+'|[\w.]+)!)?\$?([A-Z]{1,3})\$?(\d+)(?![\w(:]))\s*""",
+    re.I,
+)
+_JOINED = re.compile(r"=\s*CONCATENATE\((.*)\)\s*", re.I | re.S)
+SMALL = 100  # cells
+_DEEPEST = 50  # formulas that show each other's text
+_AREA = {"sheetId", "startRowIndex", "endRowIndex", "startColumnIndex", "endColumnIndex"}
+_NAMED_AREA = {"range", "ranges", "dataRange", "source", "sources", "unprotectedRanges",
+               "dimensionRange"}  # fmt: skip
 # These give the same for A2:A however many empty cells it ends with.
 _IGNORE_EMPTY = frozenset(
     "SUM COUNT COUNTA MAX MIN AVERAGE VLOOKUP IF IFERROR ROUND AND OR NOT ABS".split()  # noqa: SIM905
@@ -98,6 +130,9 @@ _ONE_CELL = _IGNORE_EMPTY | frozenset(
     "LOWER PROPER SUBSTITUTE REPLACE FIND SEARCH REGEXMATCH REGEXREPLACE VALUE HYPERLINK IMAGE "
     "MATCH HLOOKUP ROW COLUMN COUNTBLANK CHAR CODE RAND RANDBETWEEN SPARKLINE INDEX".split()
 )
+# These hand on what they are given, so they fill many cells if that is an area.
+_HANDS_ON = frozenset({"IF", "IFERROR", "IFNA", "IFS", "SWITCH", "INDEX"})
+_INNERMOST = re.compile(r"([A-Z][\w.]*)?\(([^()]*)\)", re.I)
 
 
 class Book:
@@ -115,8 +150,14 @@ class Book:
         self.widths: dict[str, dict[int, int]] = {}
         self.sheets: dict[str, Json] = {}
         self.unread: set[str] = set()  # tabs of which only a part was read
+        self.marked: dict[tuple[str, str], int] = {}  # the last row or column with a mark
+        self.areas = {str(n.get("name", "")).casefold() for n in book.get("namedRanges", [])}
+        self.areas |= {str(t.get("name", "")).casefold() for s in book.get("sheets", [])
+                       for t in s.get("tables", [])}  # names that stand for cells  # fmt: skip
         self.named = book.get("namedRanges", [])
+        self.connected = bool(book.get("dataSources"))
         self.rest: list[Any] = []
+        self.structures: list[Any] = [_structure(self.named)]
         for sheet in book.get("sheets", []):
             props = sheet.get("properties", {})
             title, tab = props.get("title", ""), str(props.get("sheetId", 0))
@@ -125,7 +166,15 @@ class Book:
             self.rest.append([tab, title, grid.get("rowCount"), grid.get("columnCount"),
                               sheet.get("merges", []), grid.get("frozenRowCount", 0),
                               grid.get("frozenColumnCount", 0)])  # fmt: skip
+            self.structures.append([tab, props.get("index"), props.get("hidden", False),
+                                    {k: _structure(sheet[k]) for k in STRUCTURES if sheet.get(k)}]
+                                   )  # fmt: skip
             data = tabs.get(title, {})
+            for side, metas in (("ROWS", "rowMetadata"), ("COLUMNS", "columnMetadata")):
+                marks = {n: m["developerMetadata"] for n, m in enumerate(data.get(metas, []))
+                         if m.get("developerMetadata")}  # fmt: skip
+                self.marked[tab, side] = max(marks, default=-1)
+                self.structures += [[tab, side, n, _structure(m)] for n, m in marks.items()]
             self.widths[tab] = column_widths(data)
             if data.get("rowsRead", 0) < grid.get("rowCount", 0):
                 self.unread.add(tab)
@@ -185,6 +234,8 @@ class Book:
             return list(self._spare(value))
         if check == "narrow column":
             return list(self._narrow())
+        if check in LISTED:
+            return list(self._to_do(check, value))
         if check in FIELD:
             return self._looks(check, value, wanted)
         return []
@@ -194,26 +245,45 @@ class Book:
             text = cell.get("formattedValue", "")
             if "numberValue" in cell.get("effectiveValue", {}) or _is_error(cell):
                 continue
-            sure, unsure = replacements(check, value, wanted, text)
-            if not sure and not unsure:
-                continue
-            why = self._fixed(cell, text)
-            if not why and self._in_list(at):
-                why = "a list of choices takes its values from this cell"
-            if not why and changed(text, sure)[:1] in tuple("=+-'") and sure[:1]:
-                same = changed(text, sure)[:1] == text[:1]
-                why = "" if same else "the new text could be taken for a formula"
-            if sure and not why:
-                now, then = shown(text, sure)
+            found = instances(check, value, wanted, text)
+            fixed = self._fixed(cell, text) if found else ""
+            if found and not fixed and self.unread:
+                fixed = ("a tab is too long to be read to its end, and a formula there could "
+                         "use this text. Read more with --max-rows")  # fmt: skip
+            if found and not fixed and self._in_list(at):
+                fixed = "a list of choices takes its values from this cell"
+            for n, (start, changes, key) in enumerate(found, 1):
+                where, why, here = nth(self.where(at), n, len(found)), fixed, self._anchor([at])
+                new = changed(text, changes)[:1]
+                if not why and new in tuple("=+-'") and new != text[:1]:
+                    why = "the new text could be taken for a formula"
+                if why or not changes:
+                    yield Spot(where, clipped(text, start), "", (), why or UNSURE, content=key,
+                               anchor=here)  # fmt: skip
+                    continue
+                now, then = shown(text, changes)
                 edits = tuple(
                     Edit("text", _key(at), c.start, c.end, text[c.start : c.end], c.new)
-                    for c in sure
+                    for c in changes
                 )
-                yield Spot(self.where(at), now, then, edits, count=len(sure), content=text)
-            left = [start for start, _ in unsure] + ([c.start for c in sure] if why else [])
-            if left:
-                why = why or UNSURE
-                yield Spot(self.where(at), clipped(text, min(left)), "", (), why, len(left), text)
+                yield Spot(where, now, then, edits, content=key, anchor=here)
+
+    def _to_do(self, check: str, value: str) -> Iterator[Spot]:
+        """Each cell that has something for a person to put right."""
+        pattern = next((p for label, p in PATTERNS.get(check, []) if label == value), None)
+        for at, cell in self.cells.items():
+            text = cell.get("formattedValue", "")
+            if check == "error cell":
+                shows = text.strip() if _is_error(cell) else typed_error(text)
+                found = [0] if shows == value else []
+            else:
+                found = [m.start() for m in pattern.finditer(text)] if pattern else []
+            formula = cell.get("userEnteredValue", {}).get("formulaValue", "")
+            for n, start in enumerate(found, 1):
+                now = f"{clipped(text, start)}{f' from {clipped(formula, 0)}' if formula else ''}"
+                yield Spot(nth(self.where(at), n, len(found)), now, "", (), "for you to say",
+                           content=f"{self.where(at)} {text} {formula} {n}",
+                           anchor=self._anchor([at]))  # fmt: skip
 
     @staticmethod
     def _fixed(cell: Json, text: str) -> str:
@@ -232,41 +302,64 @@ class Book:
         return ""
 
     def _looks(self, check: str, value: str, wanted: str) -> list[Spot]:
-        good: list[Cell] = []
-        bad: list[Cell] = []
-        for at, cell in self.cells.items():
-            if self.value(check, cell, self.default) != value:
-                continue
-            # A color can come from a rule or a table style. Then it is not set on the cell.
-            own = not check.endswith("color") or self._own(check, cell) == value
-            (good if own else bad).append(at)
+        """Each area of cells that looks like this."""
+        has = {at: self.value(check, cell, self.default) for at, cell in self.cells.items()}
         spots = []
-        if good:
-            edits = tuple(
-                Edit(check, "|".join(map(str, area)), 0, 0, value, wanted)
-                for area in rectangles(good)
-            )
-            text = "\n".join(self.cells[at].get("formattedValue", "") for at in good)
-            spots.append(Spot(self._places(good), value, wanted, edits, count=len(good),
-                              content=text))  # fmt: skip
-        if bad:
-            why = "the color comes from conditional formatting or a table style"
-            spots.append(Spot(self._places(bad), value, "", (), why, len(bad),
-                              f"{value} {sorted(bad)}"))  # fmt: skip
+        for region in self._regions(check, value, has):
+            # A color can come from a rule or a table style. Then it is not set on the cell.
+            for own in (True, False):
+                cells = [
+                    at
+                    for at in region
+                    if own
+                    == (not check.endswith("color") or self._own(check, self.cells[at]) == value)
+                ]
+                if not cells:
+                    continue
+                edits = tuple(Edit(check, "|".join(map(str, area)), 0, 0, value, wanted)
+                              for area in rectangles(cells))  # fmt: skip
+                text = "\n".join(self.cells[at].get("formattedValue", "") for at in cells)
+                why = "" if own else "the color comes from conditional formatting or a table style"
+                spots.append(Spot(
+                    self._places(cells), value, wanted if own else "", edits if own else (), why,
+                    len(cells), text if own else f"{value} {cells}", self._anchor(cells),
+                ))  # fmt: skip
         return spots
 
-    def matching(self, check: str, value: str) -> list[str]:
-        """Every cell that has something for a person to put right."""
-        pattern = next((p for label, p in PATTERNS.get(check, []) if label == value), None)
-        return [
-            f"{self.where(at)} {cell.get('formattedValue', '')} {cell.get('userEnteredValue')}"
-            for at, cell in self.cells.items()
-            if (
-                check == "error cell"
-                and (_is_error(cell) or typed_error(cell.get("formattedValue", "")))
-            )
-            or (pattern and pattern.search(cell.get("formattedValue", "")))
-        ]
+    @staticmethod
+    def _regions(check: str, value: str, has: dict[Cell, str | None]) -> list[list[Cell]]:
+        """The cells with this value, those next to each other together. Cells that have
+        nothing to do with the check may lie between them, but no color may be missing
+        between two colored ones. Cells with nothing in them are one area for each tab."""
+        lines: defaultdict[tuple[str, str, int], list[Cell]] = defaultdict(list)
+        for at in sorted(has):
+            if has[at] is not None:
+                lines[at[0], "row", at[1]].append(at)
+                lines[at[0], "column", at[2]].append(at)
+        parent = {at: at for at, held in has.items() if held == value}
+
+        def top(at: Cell) -> Cell:
+            while parent[at] != at:
+                parent[at] = parent[parent[at]]
+                at = parent[at]
+            return at
+
+        for line in lines.values():
+            for a, b in itertools.pairwise(line):
+                close = check != "cell color" or b[1] - a[1] + b[2] - a[2] == 1
+                if a in parent and b in parent and close:
+                    parent[top(b)] = top(a)
+        found: defaultdict[object, list[Cell]] = defaultdict(list)
+        for at in sorted(parent, key=lambda at: (int(at[0]), *at[1:])):
+            found[at[0] if check == "font of empty cells" else top(at)].append(at)
+        return list(found.values())
+
+    @staticmethod
+    def _anchor(cells: Sequence[Cell]) -> str:
+        tab, top, left, bottom, right = rectangles(cells)[0]
+        first = f"{column_letter(left)}{top + 1}"
+        last = f"{column_letter(right)}{bottom + 1}"
+        return f"#gid={tab}&range={first}" + (f":{last}" if last != first else "")
 
     def _places(self, cells: Sequence[Cell]) -> str:
         areas = []
@@ -310,16 +403,13 @@ class Book:
             ([at for at in rows if at not in tall], ""),
             (sorted(tall), "a lower row could hide part of its text or picture"),
         ):
-            if not chosen:
-                continue
-            edits = tuple(
-                Edit("row height", f"{tab}|{first}|{last}", 0, 0, value, wanted)
-                for tab, first, last in _stretches(chosen)
-            )
-            said = enough(f"{self.names[t]}, row {a + 1}" + (f" to {b + 1}" if b > a else "")
-                          for t, a, b in _stretches(chosen))  # fmt: skip
-            spots.append(Spot(said, value, "" if why else wanted, () if why else edits, why,
-                              len(chosen), content=repr(chosen)))  # fmt: skip
+            for tab, first, last in _stretches(chosen):
+                edits = (Edit("row height", f"{tab}|{first}|{last}", 0, 0, value, wanted),)
+                said = f"{self.names[tab]}, row {first + 1}"
+                said += f" to {last + 1}" if last > first else ""
+                spots.append(Spot(said, value, "" if why else wanted, () if why else edits, why,
+                                  last - first + 1, content=f"{tab} {first} {last}",
+                                  anchor=f"#gid={tab}&range={first + 1}:{last + 1}"))  # fmt: skip
         return spots
 
     def _default_rows(self, rows: Sequence[tuple[str, int]], value: str, options: Sequence[str]
@@ -341,7 +431,8 @@ class Book:
                     f"no other row of this tab shows whether {' or '.join(options)} is normal here"
                 )
                 spots.append(Spot(f"{self.names[tab]}, {len(mine):,} rows", value, "", (), why,
-                                  len(mine), content=repr(mine)))  # fmt: skip
+                                  len(mine), content=repr(mine),
+                                  anchor=f"#gid={tab}"))  # fmt: skip
         return spots
 
     def _checkboxes(self, value: str) -> Iterator[Spot]:
@@ -360,20 +451,20 @@ class Book:
             top, bottom = found[0][0], found[-1][0]
             area = [(tab, r, c) for r in range(top, bottom + 1)]
             where = f"{self.where(area[0])}:{column_letter(c)}{bottom + 1}"
-            now = f"{len(found)} cells say {value}"
+            now, here = f"{len(found)} cells say {value}", self._anchor(area)
             why, values = self._ticks(area)
             if found[0] == cells[0]:  # "X" on top can be the name of the column, or "times"
                 why = "nothing above these cells says what they are about"
             content = f"{now} {[t for _, t in found]}"
             if why:
-                yield Spot(where, now, "", (), why, len(found), content)
+                yield Spot(where, now, "", (), why, len(found), content, here)
                 continue
             ticked = values[0] if values else "TRUE"
             other = values[1] if len(values) > 1 else "FALSE" if not values else "nothing"
             then = f"checkboxes: {ticked} is a tick, {other} is none"
             edit = Edit("yes/no text", f"{tab}|{top}|{c}|{bottom}|{c}", 0, 0, value,
                         json.dumps(values, ensure_ascii=False))  # fmt: skip
-            yield Spot(where, now, then, (edit,), count=len(found), content=content)
+            yield Spot(where, now, then, (edit,), count=len(found), content=content, anchor=here)
 
     def _ticks(self, area: Sequence[Cell]) -> tuple[str, list[str]]:
         """(why not, the values that stand for a tick and for none) of a column"""
@@ -417,7 +508,8 @@ class Book:
                 why = "a column this wide may not be what you want" if needs > 400 else ""
                 edit = Edit("narrow column", f"{tab}|{c}", 0, 0, f"{width} px", f"{needs} px")
                 yield Spot(self.where(at), now, "" if why else f"about {needs} px",
-                           () if why else (edit,), why, content=now)  # fmt: skip
+                           () if why else (edit,), why, content=now,
+                           anchor=self._anchor([at]))  # fmt: skip
 
     # Empty rows and columns after the data. Only what is certain to be unused is deleted.
 
@@ -441,11 +533,11 @@ class Book:
                 where = f"{title}, column {first} to {column_letter(size - 1)}"
             now, content = f"{count:,} {what} after the data", f"{tab} {side}"
             if why:
-                yield Spot(where, now, "", (), why, count, content)
+                yield Spot(where, now, "", (), why, count, content, f"#gid={tab}")
                 continue
             edit = Edit("unused grid", f"{tab}|{side}|{start}|{size}", 0, 0, value, "")
             yield Spot(where, now, f"deleted: the tab ends after {start:,}", (edit,),
-                       count=count, content=content)  # fmt: skip
+                       count=count, content=content, anchor=f"#gid={tab}")  # fmt: skip
 
     def _why_kept(self, tab: str, side: str) -> str:
         """Why not one of the empty rows or columns can go."""
@@ -478,20 +570,39 @@ class Book:
         sheet, way = self.sheets[tab], "Row" if side == "ROWS" else "Column"
         if self.unread:
             return "a tab is too long to be read to its end, and could need these cells"
+        if self.connected:
+            return "it is connected to data outside, which can need these cells"
         if sheet.get("charts") or sheet.get("slicers"):
             return "a chart or slicer lies on this tab, and could lie over these cells"
 
-        def beyond(area: Json) -> bool:
-            here = str(area.get("sheetId", 0)) == tab
-            return here and int(area.get(f"end{way}Index", start + 1)) > start
+        if self.marked[tab, side] >= start:
+            return "another program put a mark on these cells"
 
-        for key, what in (("protectedRanges", "a protected area"), ("filterViews", "a filter view"),
-                          ("tables", "a table"), ("bandedRanges", "a color pattern")):  # fmt: skip
-            if any(beyond(thing.get("range", {})) for thing in sheet.get(key, [])):
-                return f"{what} reaches into these cells"
+        def beyond(area: Json) -> bool:
+            if str(area.get("sheetId", 0)) != tab or area.get("dimension", side) != side:
+                return False
+            end = "endIndex" if "dimension" in area else f"end{way}Index"
+            return int(area.get(end, start + 1)) > start
+
         groups = sheet.get(f"{way.lower()}Groups", [])
         if any(g.get("range", {}).get("endIndex", start + 1) > start for g in groups):
             return "a group reaches into these cells"
+        for own, other in self.sheets.items():
+            for key, what in STRUCTURES.items():
+                if key.endswith("Groups"):
+                    continue
+                held = other.get(key, [])
+                for thing in held if isinstance(held, list) else [held]:
+                    where = "" if own == tab else f" on the tab '{self.names[own]}'"
+                    areas = list(_areas(thing))
+                    if any(map(beyond, areas)):
+                        return f"{what}{where} reaches into these cells"
+                    # A formula in a rule moves along with each cell that the rule is for.
+                    size = max((a.get(f"end{way}Index", 0) - a.get(f"start{way}Index", 0) - 1
+                                for a in areas), default=0)  # fmt: skip
+                    if any(self._reaches(f, own, tab, side, start - max(size, 0))
+                           for f in _formulas(thing)):  # fmt: skip
+                        return f"the formula of {what}{where} names these cells"
         for name in self.named:
             if beyond(name.get("range", {})):
                 return f"the named range '{name.get('name')}' reaches into these cells"
@@ -504,12 +615,14 @@ class Book:
             formula = cell.get("userEnteredValue", {}).get("formulaValue", "")
             if formula and self._reaches(formula, at[0], tab, side, start):
                 return f"the formula in {self.where(at)} counts or names these cells"
-            if formula and at[0] == tab and _spills(formula):
+            if formula and at[0] == tab and _spills(formula, self.areas):
                 return f"the formula in {self.where(at)} may need these cells for its results"
             values = cell.get("dataValidation", {}).get("condition", {}).get("values", [])
             if any(self._reaches(v.get("userEnteredValue", ""), at[0], tab, side, start)
                    for v in values):  # fmt: skip
                 return f"the rule for {self.where(at)} names these cells"
+            if "pivotTable" in cell and at[0] == tab:
+                return f"the pivot table in {self.where(at)} can grow into these cells"
             source = cell.get("pivotTable", {}).get("source")
             if source and beyond(source):
                 return f"the pivot table in {self.where(at)} reads these cells"
@@ -522,7 +635,7 @@ class Book:
             return False
         if _BY_POSITION.search(formula):
             return True
-        bare = re.sub(r'"[^"]*"', '""', formula)
+        bare = _bare(formula)
         plain = {c.upper() for c in _CALLS.findall(bare)} <= _IGNORE_EMPTY and "{" not in bare
         for m in _REFERENCE.finditer(bare):
             if not (m[2] or m[3]) or (not (m[2] and m[3]) and not (m[4] or m[5])):
@@ -560,10 +673,12 @@ class Book:
             left = _without_import(note)
             if IMPORT_NOTE not in left.lower():
                 edit = Edit("import note", _key(at), 0, 0, note, left)
-                yield Spot(self.where(at), note, left or "(no note)", (edit,), content=note)
+                yield Spot(self.where(at), note, left or "(no note)", (edit,), content=note,
+                           anchor=self._anchor([at]))  # fmt: skip
             else:
                 why = "it is not clear where the import's own words end"
-                yield Spot(self.where(at), clipped(note, 0), "", (), why, content=note)
+                yield Spot(self.where(at), clipped(note, 0), "", (), why, content=note,
+                           anchor=self._anchor([at]))  # fmt: skip
 
     # -- what will be -------------------------------------------------------------------
 
@@ -617,7 +732,7 @@ class Book:
         rest = copy.deepcopy(self.rest)
         for tab, side, start, _ in _trims(edits):
             next(r for r in rest if r[0] == tab)[2 if side == "ROWS" else 3] = start
-        return digest([rest, [r for r in rows if any(r[3:])]])
+        return digest([rest, self.structures, [r for r in rows if any(r[3:])]])
 
     def holds(self, edits: Iterable[Edit]) -> bool:
         for e in edits:
@@ -653,50 +768,197 @@ class Book:
                 return False
         return True
 
-    def _results(self, edits: Iterable[Edit]) -> dict[Cell, Any]:
-        """What each formula gives. Numbers, yes or no, and errors count as they are. In a
-        text, what is replaced and what it is replaced with count as the same. So a formula
-        that just shows a changed text gives the same as before, and one that compared it
-        or looked it up does not."""
-        same: dict[str, str] = {}
-        for e in (e for e in edits if e.what == "text"):
-            old, new = "".join(e.before.split()), "".join(e.after.split())
-            one, other = same.get(old, old), same.get(new, new)
-            same |= {k: min(one, other) for k, v in same.items() if v in (one, other)}
-            same |= {old: min(one, other), new: min(one, other)}
-        swaps = sorted((s for s in same if s), key=len, reverse=True)
-        pattern = re.compile("|".join(map(re.escape, swaps)) or r"(?!)")
-        found: dict[Cell, Any] = {}
-        for at, cell in self.cells.items():
-            formula = cell.get("userEnteredValue", {}).get("formulaValue")
-            if formula and not CHANGING.search(formula):
-                result = cell.get("effectiveValue", {})
-                if "stringValue" in result:
-                    text = "".join(result["stringValue"].split())
-                    result = pattern.sub(lambda m: same[m[0]], text)
-                found[at] = result
+    # What formulas give. A result is compared exactly as Google gives it: every space, every
+    # character, its type and its error. Only one kind of change is expected: a formula that does
+    # nothing but show a changed text has to show exactly the new one.
+
+    def _formula(self, at: Cell) -> str:
+        return str(self.cells.get(at, {}).get("userEnteredValue", {}).get("formulaValue", ""))
+
+    def _gives(self) -> dict[Cell, Any]:
+        """Every result of a formula, also in the cells next to it that it fills."""
+        return {
+            at: [cell.get("effectiveValue", {}), cell.get("hyperlink", "")]
+            for at, cell in self.cells.items()
+            if "formulaValue" in cell.get("userEnteredValue", {})
+            or ("userEnteredValue" not in cell and "effectiveValue" in cell)
+        }
+
+    def _shows(self, at: Cell, new: dict[Cell, str], deep: int = 0) -> str | None:
+        """The text in a cell once the cells in ``new`` have theirs. None: it is not certain."""
+        if at in new:
+            return new[at]
+        value = self.cells.get(at, {}).get("effectiveValue", {})
+        pieces = self._pieces(at)
+        if pieces is not None and deep < _DEEPEST:
+            texts = [p if isinstance(p, str) else self._shows(p, new, deep + 1) for p in pieces]
+            return None if None in texts else "".join(t for t in texts if t is not None)
+        whole = value.get("numberValue")
+        if whole is not None:
+            return str(int(whole)) if whole == int(whole) and abs(whole) < 10**10 else None
+        return value.get("stringValue", "") if value.keys() <= {"stringValue"} else None
+
+    def _pieces(self, at: Cell) -> list[str | Cell] | None:
+        """The texts and cells that a formula puts one after the other, if it does only that."""
+        formula = self._formula(at)
+        joined = _JOINED.fullmatch(formula)
+        body, between = (joined[1], ",;") if joined else (formula[1:], "&")
+        found: list[str | Cell] = []
+        start = 0
+        while m := _PIECE.match(body, start):
+            if m[3] is None:
+                found.append(m[1].replace('""', '"'))
+            else:
+                title = m[2].strip("'").replace("''", "'") if m[2] else self.names[at[0]]
+                tab = next((t for t, n in self.names.items() if n.casefold() == title.casefold()),
+                           None)  # fmt: skip
+                if tab is None:
+                    return None
+                found.append((tab, int(m[4]) - 1, _column(m[3])))
+            if m.end() == len(body):
+                return found
+            if body[m.end()] not in between:
+                return None
+            start = m.end() + 1
+        return None
+
+    def _foretold(self, edits: Sequence[Edit]) -> dict[Cell, Any]:
+        """What every formula has to give after these edits."""
+        after = self._after([e for e in edits if e.what == "text"])
+        new = {at: after[at].get("userEnteredValue", {}).get("stringValue", "")
+               for at in {_cell(e.at) for e in edits if e.what == "text"}}  # fmt: skip
+        found = self._gives()
+        for at, (value, link) in found.items() if new else ():
+            # Only if the formula is understood well enough to tell what it gives now.
+            if (
+                "stringValue" in value
+                and self._pieces(at) is not None
+                and self._shows(at, {}) == value["stringValue"]
+            ):
+                shown = self._shows(at, new)
+                if shown is not None:
+                    found[at] = [{"stringValue": shown}, link]
         return found
 
-    def results(self, edits: Iterable[Edit]) -> str:
-        edits = [e for e in edits if e.what in ("text", "unused grid")]
-        return digest([[*at, r] for at, r in self._results(edits).items()]) if edits else ""
+    def _changing(self, at: Cell) -> bool:
+        return bool(CHANGING.search(_bare(self._formula(at))))
 
-    def side_effects(self, before: Book, edits: Iterable[Edit]) -> list[str]:
-        """The cells whose formula gives another result because a text was changed, or because
-        empty cells are gone."""
-        edits = [e for e in edits if e.what in ("text", "unused grid")]
-        if not edits:
+    def _steady(self, results: dict[Cell, Any], edits: Sequence[Edit]) -> str:
+        """Clocks, random numbers and what follows from them are left out, unless one could
+        depend on these edits."""
+        passing = {at for at in results if self._changing(at)}
+        passing |= self._followers(passing)
+        if passing:
+            passing -= self._followers({_cell(e.at) for e in edits if e.what == "text"})
+        fixed = {at: r for at, r in results.items() if at not in passing}
+        return digest([[*at, r] for at, r in sorted(fixed.items(), key=_place)])
+
+    def _telling(self, edits: Iterable[Edit]) -> list[Edit]:
+        """The edits that a formula could notice. CELL can ask for the width of a column."""
+        asks = any(re.search(r"\bCELL\(", self._formula(at), re.I) for at in self.cells)
+        return [e for e in edits if asks or e.what in ("text", "unused grid")]
+
+    def foretold(self, edits: Iterable[Edit]) -> str:
+        """Stands for the results that formulas have to give after these edits, or ""."""
+        edits = self._telling(edits)
+        return self._steady(self._foretold(edits), edits) if edits else ""
+
+    def results(self, edits: Iterable[Edit] = ()) -> str:
+        """Stands for what the formulas give, to be compared with what was foretold."""
+        return self._steady(self._gives(), list(edits))
+
+    def side_effects(self, before: Book, edits: Iterable[Edit], always: bool = False
+                     ) -> list[str]:  # fmt: skip
+        """The cells in which a formula gives something that these edits do not account for.
+        A clock or a random number may go on, and so may what only follows from one."""
+        edits = before._telling(edits)
+        if not edits and not always:
             return []
-        old = before._results(edits)
-        return [self.where(at) for at, r in self._results(edits).items() if old.get(at) != r]
+        wanted, old, now = before._foretold(edits), before._gives(), self._gives()
+        odd = {at for at in wanted.keys() | now.keys() if wanted.get(at) != now.get(at)}
+        if not odd:
+            return []
+        ours = {_cell(e.at) for e in edits if e.what == "text"}
+        ours |= {at for at in now if old.get(at) != now[at]} - odd
+        passing = {at for at in odd if self._changing(at)}
+        passing |= self._followers(passing, odd)
+        passing -= self._followers(ours | (odd - passing), passing)
+        return [
+            self.where(at) for at in sorted(odd - passing, key=lambda at: (int(at[0]), *at[1:]))
+        ]
 
-    def texts(self, edits: Iterable[Edit]) -> dict[str, str]:
-        """The cells that get another text, and what is in them now."""
-        found = {}
-        for at in (_cell(e.at) for e in edits if e.what == "text"):
+    def _reads(self, at: Cell) -> list[tuple[str, int, int, int, int]] | None:
+        """The areas that the formula in this cell names. None: that can't be told."""
+        bare = _bare(self._formula(at))
+        words = {w.casefold() for w in re.findall(r"[^\W\d][\w.]*", bare)}
+        if not bare or "[" in bare or _BY_POSITION.search(bare) or words & self.areas:
+            return None
+        found, far = [], 10**8
+        for m in _REFERENCE.finditer(bare):
+            if not (m[2] or m[3]):
+                continue
+            title = (m[1] or "").strip("'").replace("''", "'") or self.names[at[0]]
+            left, right = _column(m[2]) if m[2] else 0, _column(m[4]) if m[4] else None
+            top, bottom = int(m[3] or 1) - 1, int(m[5]) - 1 if m[5] else None
+            if ":" not in m[0]:
+                right, bottom = left if m[2] else far, top if m[3] else far
+            right, bottom = far if right is None else right, far if bottom is None else bottom
+            found.append((title.casefold(), min(top, bottom), min(left, right),
+                          max(top, bottom), max(left, right)))  # fmt: skip
+        return found
+
+    @cached_property
+    def _readers(self) -> tuple[set[Cell], dict[Any, set[Cell]], dict[Any, set[Cell]]]:
+        """Which formulas could read a cell: those that could read any, by single cell, and
+        by area where that is large."""
+        anything: set[Cell] = set()
+        single: defaultdict[Any, set[Cell]] = defaultdict(set)
+        large: defaultdict[Any, set[Cell]] = defaultdict(set)
+        for at in self._gives():
+            areas = self._reads(at)
+            if areas is None:
+                anything.add(at)
+            for area in areas or ():
+                title, top, left, bottom, right = area
+                if (bottom - top + 1) * (right - left + 1) > SMALL:
+                    large[area].add(at)
+                    continue
+                for r in range(top, bottom + 1):
+                    for c in range(left, right + 1):
+                        single[title, r, c].add(at)
+        return anything, single, large
+
+    def _followers(self, cells: set[Cell], within: set[Cell] | None = None) -> set[Cell]:
+        """The formulas whose result could depend on one of these cells, also through others."""
+        if not cells:
+            return set()
+        anything, single, large = self._readers
+        left = dict(large)
+        found: set[Cell] = set()
+        news, first = set(cells), True
+        while news:
+            hit = set(anything) if first else set()
+            first = False
+            places = [(self.names[tab].casefold(), r, c) for tab, r, c in news]
+            for place in places:
+                hit |= single.get(place, set())
+            for area in [k for k in left if any(
+                    t == k[0] and k[1] <= r <= k[3] and k[2] <= c <= k[4]
+                    for t, r, c in places)]:  # fmt: skip
+                hit |= left.pop(area)
+            news = (hit if within is None else hit & within) - found
+            found |= news
+        return found
+
+    def texts(self, edits: Iterable[Edit], after: bool = False) -> dict[str, str]:
+        """The cells that get another text, with what is in them now, or ``after``."""
+        found, edits = {}, [e for e in edits if e.what == "text"]
+        cells = self._after(edits) if after else self.cells
+        for at in (_cell(e.at) for e in edits):
             title, _, cell = self.where(at).rpartition("!")
             quoted = "'" + title.replace("'", "''") + "'"
-            found[f"{quoted}!{cell}"] = self.cells[at]["userEnteredValue"]["stringValue"]
+            value = cells[at].get("userEnteredValue", {})
+            found[f"{quoted}!{cell}"] = value.get("stringValue", "")
         return found
 
     def requests(self, edits: Iterable[Edit]) -> list[Json]:
@@ -723,6 +985,8 @@ class Book:
                     "fields": "pixelSize"}})  # fmt: skip
             elif e.what == "row height":
                 tab, first, last = map(int, e.at.split("|"))
+                grid = self.sheets[str(tab)]["properties"].get("gridProperties", {})
+                last = min(last, grid.get("rowCount", last + 1) - 1)  # the rest was deleted
                 result.append({"updateDimensionProperties": {
                     "range": {"sheetId": tab, "dimension": "ROWS", "startIndex": first,
                               "endIndex": last + 1},
@@ -753,6 +1017,38 @@ class Book:
         return result
 
 
+def _structure(thing: Any) -> Any:
+    """What stays the same. The name of a table's column is the text of a cell."""
+    if isinstance(thing, dict):
+        return {k: _structure(v) for k, v in thing.items() if k != "columnName"}
+    return [_structure(v) for v in thing] if isinstance(thing, list) else thing
+
+
+def _areas(thing: Any, key: str = "") -> Iterator[Json]:
+    """Every area of cells that is named anywhere in this."""
+    if isinstance(thing, list):
+        for v in thing:
+            yield from _areas(v, key)
+    elif isinstance(thing, dict):
+        if (key in _NAMED_AREA or thing) and thing.keys() <= _AREA | {
+            "dimension", "startIndex", "endIndex"}:  # fmt: skip
+            yield thing
+        else:
+            for k, v in thing.items():
+                yield from _areas(v, k)
+
+
+def _formulas(thing: Any, key: str = "") -> Iterator[str]:
+    if isinstance(thing, dict):
+        for k, v in thing.items():
+            yield from _formulas(v, k)
+    elif isinstance(thing, list):
+        for v in thing:
+            yield from _formulas(v, key)
+    elif isinstance(thing, str) and thing.startswith("="):
+        yield thing
+
+
 def _without_import(note: str) -> str:
     lines = []
     for line in note.split("\n"):
@@ -762,9 +1058,21 @@ def _without_import(note: str) -> str:
     return "\n".join(lines).strip()
 
 
-def _spills(formula: str) -> bool:
-    bare = re.sub(r'"[^"]*"', '""', formula)
-    return "{" in bare or not {c.upper() for c in _CALLS.findall(bare)} <= _ONE_CELL
+def _bare(formula: str) -> str:
+    """Without the texts in it. The name of a tab can have quotation marks too."""
+    return _QUOTED.sub(lambda m: m[0] if m[0][0] == "'" else '""', formula)
+
+
+def _spills(formula: str, areas: set[str]) -> bool:
+    """Could it fill more cells than its own? Yes, if in the end it gives an area."""
+    bare = re.sub(r"'(?:[^']|'')*'", "tab", _bare(formula))
+    if "{" in bare or not {c.upper() for c in _CALLS.findall(bare)} <= _ONE_CELL:
+        return True
+    while m := _INNERMOST.search(bare):
+        given = f" {m[2]} " if not m[1] or m[1].upper() in _HANDS_ON else "0"
+        bare = bare[: m.start()] + given + bare[m.end() :]
+    words = {w.casefold() for w in re.findall(r"[^\W\d][\w.]*", bare)}
+    return ":" in bare or bool(words & areas)
 
 
 def _index(at: Cell, side: str) -> int:
@@ -803,6 +1111,7 @@ def _matters(cell: Json) -> bool:
     return (
         colored
         or bool(look.get("borders"))
+        or bool(look.get("numberFormat"))
         or any(k in cell for k in keys)
         or bool(cell.get("formattedValue", ""))
     )
@@ -861,7 +1170,10 @@ def _rewritten(cell: Json, changes: Sequence[Change]) -> Json:
                      if units(text[: c.end]) <= start)  # fmt: skip
             moved = {k: v for k, v in run.items() if k != "startIndex"}
             runs.append(moved | ({"startIndex": start + by} if start + by else {}))
-        new["textFormatRuns"] = runs
+        # A piece that is gone has no look any more: the last one that starts there counts.
+        kept = {r.get("startIndex", 0): r for r in runs}
+        length = units(changed(text, changes))
+        new["textFormatRuns"] = [r for at, r in kept.items() if at < length]
     return new
 
 

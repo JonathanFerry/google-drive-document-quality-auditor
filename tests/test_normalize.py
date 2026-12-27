@@ -100,14 +100,15 @@ def test_approved_changes_are_made_in_the_same_file_and_the_sheet_goes(world, ho
     run(capsys, "review", "--all")
     rows = world.rows()
     assert {(r["Now"], r["Proposed"]) for r in rows} == {
-        ("One 😀 — two — three.", "One 😀 - two - three."),
+        ("One 😀 — two — three.", "One 😀 - two — three."),  # each place is a row of its own
+        ("One 😀 — two — three.", "One 😀 — two - three."),
         ("Closed—shut", "Closed - shut"),
         ("Comic Sans MS", "Georgia"),
     }
     assert {r["Judged by"] for r in rows} == {"your rule"}
-    assert {r["Decision"] for r in rows} == {""} and {r["File"] for r in rows} == {"Day #99"}
+    assert {r["Decision"] for r in rows} == {"Pending"} and {r["File"] for r in rows} == {"Day #99"}
     sheet = world.sheet
-    world.decide("Approved")
+    world.decide("Approve")
     code, said = apply(capsys)
     assert code == 0, said
     doc = world.content[ODD]
@@ -133,38 +134,39 @@ def test_approved_changes_are_made_in_the_same_file_and_the_sheet_goes(world, ho
         held = db.execute("SELECT proposal, edits FROM items").fetchall()
     assert set(held) == {("", "[]")} and b"Closed" not in raw
     history = run(capsys, "history")[1]
-    assert history.count("applied and verified") == 3 and "Version history" in history
+    assert history.count("applied and verified") == 4 and "Version history" in history
     assert "There is nothing to propose" in run(capsys, "review", "--all")[1]
 
 
 def test_nothing_is_changed_by_filling_in_the_sheet_or_by_a_preview(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     assert run(capsys, "preview")[0] == 0
     assert run(capsys, "check", "--all")[0] == 0
     assert reviewed.writes == []
 
 
 def test_apply_needs_the_code_of_a_preview_of_these_decisions(reviewed, capsys):
-    reviewed.decide("Approved", Check="font")
+    reviewed.decide("Approve", Check="font")
     code = code_of(run(capsys, "preview")[1])
     assert run(capsys, "apply")[0] == 2
     assert run(capsys, "apply", "--confirm", "00000000")[0] == 2
-    reviewed.decide("Approved", Check="dash")  # after the preview
+    reviewed.decide("Approve", Check="dash")  # after the preview
     status, said = run(capsys, "apply", "--confirm", code)
     assert status == 2 and "are not the ones" in said
     assert reviewed.writes == []
 
 
 def test_the_preview_shows_every_change(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     said = run(capsys, "preview")[1]
     assert "Closed—shut" in said and "Closed - shut" in said and "Notes/Day #99" in said
 
 
 def test_mixed_decisions_in_one_document(reviewed, capsys):
-    reviewed.decide("Approved", Now="Closed—shut")
-    reviewed.decide("Rejected", Check="font")
-    reviewed.decide("Later", Where="paragraph 1")
+    reviewed.decide("Approve", Now="Closed—shut")
+    reviewed.decide("Reject", Check="font")
+    for n in (1, 2):
+        assert reviewed.decide("Manual review", Where=f"paragraph 1, place {n} of 2") == 1
     code, said = apply(capsys)
     assert code == 1, said
     doc = reviewed.content[ODD]
@@ -177,14 +179,38 @@ def test_mixed_decisions_in_one_document(reviewed, capsys):
     }
     assert reviewed.sheet  # it stays: something is still open
     # What was put off is approved later. The tool's own change did not make it stale.
-    reviewed.decide("Approved", Where="paragraph 1")
+    for n in (1, 2):
+        reviewed.decide("Approve", Where=f"paragraph 1, place {n} of 2")
     code, said = apply(capsys)
     assert code == 0, said
-    assert "One 😀 - two - three." in doc.text or "One 😀 - two" in reviewed.content[ODD].text
+    assert "One 😀 - two - three." in reviewed.content[ODD].text
 
 
-@pytest.mark.parametrize("answer", ["", "Later", "yes", "=TRUE", "Approved?"])
-def test_only_the_word_approved_approves(reviewed, capsys, answer):
+@pytest.mark.parametrize("kept, left", [
+    (1, "One 😀 — two - three."), (2, "One 😀 - two — three.")])  # fmt: skip
+def test_one_place_in_a_paragraph_is_approved_and_the_other_rejected(reviewed, capsys, kept, left):
+    reviewed.decide("Reject")
+    assert reviewed.decide("Approve", Where=f"paragraph 1, place {3 - kept} of 2") == 1
+    code, said = apply(capsys)
+    assert code == 0, said
+    text = reviewed.content[ODD].text
+    assert left in text and "Closed—shut" in text
+
+
+def test_one_place_is_approved_after_the_other_was_applied(reviewed, capsys):
+    """The tool's own change to a paragraph does not make the rest of it out of date."""
+    reviewed.decide("Approve", Where="paragraph 1, place 1 of 2")
+    assert apply(capsys)[0] == 1
+    assert "One 😀 - two — three." in reviewed.content[ODD].text
+    reviewed.decide("Approve", Where="paragraph 1, place 2 of 2")
+    assert apply(capsys)[0] == 1
+    assert "One 😀 - two - three." in reviewed.content[ODD].text
+
+
+@pytest.mark.parametrize(
+    "answer", ["", "Manual review", "yes", "=TRUE", "Approved?", "Approve remaining"]
+)
+def test_only_the_word_approve_approves(reviewed, capsys, answer):
     reviewed.decide(answer)
     code, _ = apply(capsys)
     assert code == 1 and reviewed.sheet and touched(reviewed) == []
@@ -195,98 +221,202 @@ def test_only_rejections_leave_the_files_alone_and_end_the_review(world, home, c
     (home / "write-token.json").unlink()  # nothing here needs it
     run(capsys, "review", "--all")
     sheet = world.sheet
-    world.decide("Rejected")
+    world.decide("Reject")
     code, said = apply(capsys)
     assert code == 0, said
     assert touched(world) == [] and world.metas[sheet]["trashed"]
-    assert run(capsys, "rejections")[1].count("Day #99") == 3
+    assert run(capsys, "rejections")[1].count("Day #99") == 4
 
 
-# --- groups -----------------------------------------------------------------
+# --- a decision for a whole file --------------------------------------------
 
 
-def test_a_group_decides_its_members_and_an_own_decision_comes_first(reviewed, capsys):
-    groups = {r["Group"]: r for r in reviewed.rows("Groups")}
-    assert set(groups) == {"dash: em dash → hyphen (your rule)", "Notes/Day #99"}
-    reviewed.decide("Approved", "Groups", Group="dash: em dash → hyphen (your rule)")
-    reviewed.decide("Later", Now="Closed—shut")
+def test_a_file_decides_what_is_pending_and_an_own_decision_comes_first(reviewed, capsys):
+    (row,) = reviewed.rows("FILES")
+    assert (row["File"], row["Findings"], row["Unresolved"]) == ("Day #99", "4", "4")
+    assert row["File decision"] == "Pending"
+    reviewed.decide("Approve remaining", "FILES")
+    reviewed.decide("Manual review", Now="Closed—shut")
+    reviewed.decide("Reject", Check="font")
     assert apply(capsys)[0] == 1
+    doc = reviewed.content[ODD]
+    assert "One 😀 - two - three." in doc.text and "Closed—shut" in doc.text
+    assert "Comic Sans MS" in json.dumps(doc.json())
+    (row,) = reviewed.rows("FILES")
+    assert (row["Findings"], row["Unresolved"]) == ("4", "1")
+    # The column Decision is the person's. What became of a row is said in front of the fix.
+    assert sorted((r["Decision"], r["Proposed fix"].partition("\n")[0][:9])
+                  for r in reviewed.rows()) == [
+        ("Manual review", "Before: C"), ("Pending", "[Applied "), ("Pending", "[Applied "),
+        ("Reject", "[Rejected")]  # fmt: skip
+
+
+def test_a_file_can_reject_what_remains(reviewed, capsys):
+    reviewed.decide("Approve", Now="Closed—shut")
+    reviewed.decide("Reject remaining", "FILES")
+    code, said = apply(capsys)
+    assert code == 0, said
     text = reviewed.content[ODD].text
-    assert "One 😀 - two - three." in text and "Closed—shut" in text
+    assert "One 😀 — two — three." in text and "Closed - shut" in text
 
 
-def test_groups_that_disagree_decide_nothing(reviewed, capsys):
-    reviewed.decide("Approved", "Groups", What="all changes of this kind")
-    reviewed.decide("Rejected", "Groups", What="all changes of this file")
-    said = run(capsys, "preview")[1]
-    assert "decided in different ways" in said
+def test_a_file_decision_does_not_hold_for_a_newer_proposal(reviewed, capsys):
+    reviewed.decide("Approve remaining", "FILES")
+    reviewed.edit(ODD, lambda d: d.tabs[0][1][""].insert(0, Para.of(("New — start", BODY))))
+    apply(capsys)
+    code, said = run(capsys, "review", "--renew")
+    assert code == 0, said
+    (row,) = reviewed.rows("FILES")
+    assert (row["File decision"], row["Findings"], row["Unresolved"]) == ("Pending", "5", "5")
     apply(capsys)
     assert touched(reviewed) == []
+
+
+@pytest.mark.parametrize("word", ["Approve", "approve all", "Done manually"])
+def test_only_the_choices_of_a_file_count(reviewed, capsys, word):
+    reviewed.decide(word, "FILES")
+    assert "not one of the choices" in run(capsys, "preview")[1]
+    apply(capsys)
+    assert touched(reviewed) == []
+
+
+# --- what the review Sheet looks like ---------------------------------------
+
+
+def requests_of(google, kind):
+    return [r[kind] for body in google.batches for r in body["requests"] if kind in r]
+
+
+def test_the_sheet_shows_two_tabs_and_six_columns(world, capsys):
+    run(capsys, "review", "--all")
+    grids = world.grids[world.sheet]
+    assert list(grids) == ["FINDINGS", "FILES", "About"]
+    assert grids["FINDINGS"][0] == [
+        "File", "Issue", "Location", "Why flagged", "Proposed fix", "Decision", "ID"]  # fmt: skip
+    assert grids["FILES"][0] == ["File", "Findings", "Unresolved", "File decision", "ID"]
+    tabs = world.tabs[world.sheet]
+    hidden = [r["range"] for r in requests_of(world, "updateDimensionProperties")
+              if r["properties"].get("hiddenByUser")]  # fmt: skip
+    assert {(r["sheetId"], r["startIndex"], r["endIndex"]) for r in hidden} == {
+        (tabs["FINDINGS"], 6, 7), (tabs["FILES"], 4, 5)}  # fmt: skip
+    away = [r["properties"]["sheetId"] for r in requests_of(world, "updateSheetProperties")
+            if r["properties"].get("hidden")]  # fmt: skip
+    assert away == [tabs["About"]]
+
+
+def test_a_row_says_what_where_why_and_what_would_change(reviewed):
+    first, second, last, font = reviewed.rows()
+    assert first["Issue"] == "Em dash in the text (1 of 3 in this file)"
+    assert second["Issue"] == "Em dash in the text (2 of 3 in this file)"
+    assert font["Issue"] == "Font: Comic Sans MS"
+    assert last["Proposed fix"] == "Before: Closed—shut\nAfter: Closed - shut"
+    assert last["Location"] == "Paragraph 3 (“Closed—shut”)"
+    assert last["Why flagged"].startswith("Your rule: Use hyphen; 0 of 14 comparable")
+
+
+def test_unusual_is_not_called_wrong(world, home, capsys):
+    """What is only rare says so. What breaks a rule names the rule."""
+    (home / "rules.toml").write_text(RULES.partition('[[rule]]\nfeature = "font"')[0], "utf-8")
+    run(capsys, "review", "--all")
+    why = {r["Check"]: r["Why flagged"] for r in world.rows()}
+    assert why["font"].startswith("Unusual here, which does not make it wrong: 14 of 14")
+    assert why["dash"].startswith("Your rule: ") and "wrong" not in why["dash"]
+
+
+def test_links_open_the_file_and_choices_are_limited(world, capsys):
+    run(capsys, "review", "--all")
+    tab = world.tabs[world.sheet]["FINDINGS"]
+    dressed = [r for r in requests_of(world, "updateCells")
+                  if r["start"]["sheetId"] == tab and "link" in r["fields"]]  # fmt: skip
+    assert [r["start"]["rowIndex"] for r in dressed] == [1, 2, 3, 4]
+    for row in (r["rows"][0] for r in dressed):
+        name, _, where, *_ = row["values"]
+        for cell_ in (name, where):
+            assert ODD in cell_["userEnteredFormat"]["textFormat"]["link"]["uri"]
+        choices = row["values"][5]["dataValidation"]["condition"]["values"]
+        assert [c["userEnteredValue"] for c in choices] == [
+            "Pending", "Approve", "Reject", "Manual review", "Done manually"]  # fmt: skip
+
+
+def test_the_sheet_tells_approved_from_applied(reviewed, capsys):
+    """An approval that was not carried out does not look like one that was."""
+    reviewed.decide("Approve", Now="Closed—shut")
+    assert not any(r["Proposed fix"].startswith("[") for r in reviewed.rows())
+    apply(capsys)
+    says = {r["Proposed fix"].partition("\n")[0] for r in reviewed.rows() if r["Proposed fix"]}
+    assert "[Applied and verified]" in says
+    reviewed.decide("Approve", Check="font")
+    reviewed.edit(ODD, lambda d: d.tabs[0][1][""].insert(0, Para.of(("Top", BODY))))
+    apply(capsys)
+    (font,) = [r for r in reviewed.rows() if r["Check"] == "font"]
+    assert font["Proposed fix"].startswith("[Out of date, not applied")
+    assert run(capsys, "preview")[1].count("counts as not decided") == 0  # a status is no edit
 
 
 # --- a review Sheet that was tampered with ----------------------------------
 
 
-def cell(google, column, value, tab="Changes", row=1):
+def cell(google, column, value, tab="FINDINGS", row=1):
     head = google.grids[google.sheet][tab][0]
     google.grids[google.sheet][tab][row][head.index(column)] = value
 
 
-@pytest.mark.parametrize("column", ["File", "Now", "Proposed", "Where", "Link", "Places",
-                                    "Operation", "Change ID"])  # fmt: skip
+@pytest.mark.parametrize("column", ["File", "Issue", "Location", "Why flagged",
+                                    "Proposed fix", "ID"])  # fmt: skip
 def test_a_row_that_was_changed_is_not_used(reviewed, capsys, column):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     cell(reviewed, column, "=HYPERLINK(evil)")
     code, said = apply(capsys)
     assert code == 1 and "counts as not decided" in said
-    assert outcomes(reviewed).count("applied and verified") == 2
+    texts = [r["Outcome"] for r in reviewed.rows() if "Outcome" in r]
+    assert texts.count("applied and verified") == 3
 
 
 def test_an_approval_cannot_be_moved_to_another_change(reviewed, capsys):
     rows = reviewed.rows()
-    reviewed.decide("Approved", Change_ID=rows[0]["Change ID"])
-    cell(reviewed, "Change ID", rows[1]["Change ID"], row=1)
-    cell(reviewed, "Change ID", rows[0]["Change ID"], row=2)
+    reviewed.decide("Approve", ID=rows[0]["ID"])
+    cell(reviewed, "ID", rows[1]["ID"], row=1)
+    cell(reviewed, "ID", rows[0]["ID"], row=2)
     apply(capsys)
     assert touched(reviewed) == []
 
 
 def test_rows_may_be_sorted_but_not_doubled_or_deleted(reviewed, capsys):
-    reviewed.decide("Approved")
-    grid = reviewed.grids[reviewed.sheet]["Changes"]
+    reviewed.decide("Approve")
+    grid = reviewed.grids[reviewed.sheet]["FINDINGS"]
     grid[1:] = grid[:0:-1]
-    grid.append(["Rejected", *grid[1][1:]])
+    grid.append([*grid[1][:5], "Reject", grid[1][6]])
     first = dict(zip(grid[0], grid[1], strict=True))
     code, said = apply(capsys)
     assert code == 1 and "twice, with different decisions" in said
-    done = {r["Change ID"]: r["Outcome"] for r in reviewed.rows()}
-    assert done.pop(first["Change ID"]) == "pending"
+    done = {r["ID"]: r["Outcome"] for r in reviewed.rows()}
+    assert done.pop(first["ID"]) == "pending"
     assert set(done.values()) == {"applied and verified"}
     del grid[1], grid[-1]
     assert "no longer in the Sheet" in run(capsys, "preview")[1]
 
 
 def test_a_row_that_the_tool_did_not_write_does_nothing(reviewed, capsys):
-    grid = reviewed.grids[reviewed.sheet]["Changes"]
-    grid.append(["Approved", *["x"] * 13, "0123456789ab"])
-    grid.append(["Approved"])
+    grid = reviewed.grids[reviewed.sheet]["FINDINGS"]
+    grid.append([*["x"] * 5, "Approve", "0123456789ab"])
+    grid.append(["", "", "", "", "", "Approve"])
     said = run(capsys, "preview")[1]
-    assert "is no change of this review" in said and "a row without an ID" in said
+    assert "0123456789ab is no finding of this review" in said and "without an ID" in said
     apply(capsys)
     assert touched(reviewed) == []
 
 
-def test_a_group_row_that_was_changed_decides_nothing(reviewed, capsys):
-    reviewed.decide("Approved", "Groups")
-    cell(reviewed, "Changes", "999", "Groups", 1)
-    cell(reviewed, "Group", "all", "Groups", 2)
+@pytest.mark.parametrize("column", ["File", "ID"])
+def test_a_file_row_that_was_changed_decides_nothing(reviewed, capsys, column):
+    reviewed.decide("Approve remaining", "FILES")
+    cell(reviewed, column, "Another file", "FILES")
     apply(capsys)
     assert touched(reviewed) == []
 
 
-@pytest.mark.parametrize("tab", ["Changes", "Groups"])
+@pytest.mark.parametrize("tab", ["FINDINGS", "FILES"])
 def test_other_columns_stop_the_reading(reviewed, capsys, tab):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.grids[reviewed.sheet][tab][0][3] = "Something else"
     code, said = run(capsys, "preview")
     assert code == 2 and "columns were changed" in said
@@ -296,8 +426,8 @@ def test_other_columns_stop_the_reading(reviewed, capsys, tab):
 
 
 def test_a_file_that_changed_after_the_review_is_left_and_proposed_anew(reviewed, capsys):
-    reviewed.decide("Approved")
-    old = {r["Change ID"] for r in reviewed.rows()}
+    reviewed.decide("Approve")
+    old = {r["ID"] for r in reviewed.rows()}
     reviewed.edit(ODD, lambda d: d.tabs[0][1][""].insert(0, Para.of(("New — start", BODY))))
     code, said = apply(capsys)
     assert code == 1 and "review --renew" in said
@@ -306,34 +436,34 @@ def test_a_file_that_changed_after_the_review_is_left_and_proposed_anew(reviewed
     code, said = run(capsys, "review", "--renew")
     assert code == 0, said
     rows = reviewed.rows()
-    new = [r for r in rows if r["Change ID"] not in old]
-    assert len(new) == 4 and {r["Decision"] for r in new} == {""}  # asks again
+    new = [r for r in rows if r["ID"] not in old]
+    assert len(new) == 5 and {r["Decision"] for r in new} == {"Pending"}  # asks again
     assert {r["Outcome"].split(":")[0] for r in rows if r not in new} == {
         "replaced by a newer proposal"}  # fmt: skip
     apply(capsys)
     assert touched(reviewed) == []  # the old approvals do not count for the new ones
     for r in new:
-        reviewed.decide("Approved", Change_ID=r["Change ID"])
+        reviewed.decide("Approve", ID=r["ID"])
     code, said = apply(capsys)
     assert code == 0, said
     assert reviewed.content[ODD].text.startswith("New - start\nOne 😀 - two - three.\n")
 
 
 def test_renewing_that_was_interrupted_is_finished(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.edit(ODD, lambda d: d.tabs[0][1][""].insert(0, Para.of(("New — start", BODY))))
     apply(capsys)
     reviewed.fail["values", reviewed.sheet] = http_error(400)
     assert run(capsys, "review", "--renew")[0] != 0
     reviewed.fail.clear()
-    assert len(reviewed.rows()) == 3
+    assert len(reviewed.rows()) == 4
     run(capsys, "review", "--renew")
     rows = [r for r in reviewed.rows() if not r["Outcome"].startswith("replaced")]
-    assert len(rows) == 4 and {r["Decision"] for r in rows} == {""}
+    assert len(rows) == 5 and {r["Decision"] for r in rows} == {"Pending"}
 
 
 def test_a_change_between_looking_and_writing_is_refused_by_google(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.before["docs batch", ODD] = lambda: reviewed.edit(
         ODD, lambda d: d.tabs[0][1][""].append(Para.of(("Added", BODY))))  # fmt: skip
     code, _ = apply(capsys)
@@ -342,14 +472,14 @@ def test_a_change_between_looking_and_writing_is_refused_by_google(reviewed, cap
 
 
 def test_a_deleted_file_is_reported(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.metas[ODD]["trashed"] = True
     code, said = apply(capsys)
     assert code == 1 and "gone or in the trash" in said
 
 
 def test_new_rules_need_a_new_review(reviewed, home, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     code = code_of(run(capsys, "preview")[1])
     (home / "rules.toml").write_text(RULES.replace("hyphen", "en dash"), "utf-8")
     status, said = run(capsys, "apply", "--confirm", code)
@@ -366,7 +496,7 @@ def test_new_rules_need_a_new_review(reviewed, home, capsys):
 
 
 def reject(google, capsys, **where):
-    google.decide("Rejected", **where)
+    google.decide("Reject", **where)
     apply(capsys)
     run(capsys, "review", "--give-up")
 
@@ -410,7 +540,7 @@ def test_rejections_can_be_seen_and_taken_back(reviewed, capsys):
     reject(reviewed, capsys)
     said = run(capsys, "rejections")[1]
     ids = re.findall(r"^(\w{12}) ", said, re.M)
-    assert len(ids) == 3 and "font: Comic Sans MS → Georgia" in said
+    assert len(ids) == 4 and "font: Comic Sans MS → Georgia" in said
     assert "nothing to propose" in run(capsys, "review", "--all")[1]
     assert run(capsys, "rejections", "--allow", "nonsense")[0] == 2
     run(capsys, "rejections", "--allow", ids[0])
@@ -422,9 +552,9 @@ def test_rejections_can_be_seen_and_taken_back(reviewed, capsys):
 
 
 def test_a_rejection_can_be_changed_while_the_review_is_open(reviewed, capsys):
-    reviewed.decide("Rejected", Check="font")
+    reviewed.decide("Reject", Check="font")
     apply(capsys)
-    reviewed.decide("Approved", Check="font")
+    reviewed.decide("Approve", Check="font")
     apply(capsys)
     assert "applied and verified" in outcomes(reviewed)
     assert "rejected nothing" in run(capsys, "rejections")[1]
@@ -440,7 +570,7 @@ def test_rejections_of_one_account_do_not_count_for_another(reviewed, home, caps
     sign_in(monkeypatch, home, other)
     run(capsys, "learn")
     run(capsys, "review", "--all")
-    assert len(other.rows()) == 3
+    assert len(other.rows()) == 4
 
 
 # --- lost answers, crashes and running twice --------------------------------
@@ -449,7 +579,7 @@ def test_rejections_of_one_account_do_not_count_for_another(reviewed, home, caps
 @pytest.mark.parametrize("error", [LOST, http_error(500), http_error(503)])
 @pytest.mark.parametrize("done", [True, False])
 def test_a_lost_answer_never_leads_to_a_second_change(reviewed, capsys, error, done):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.fail["docs batch", ODD] = [committed(type(error)(*error.args)) if done and
                                         isinstance(error, OSError) else
                                         committed(http_error(error.resp.status)) if done else
@@ -461,26 +591,26 @@ def test_a_lost_answer_never_leads_to_a_second_change(reviewed, capsys, error, d
 
 
 def test_a_rate_limit_is_waited_for(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.fail["docs batch", ODD] = [http_error(429), http_error(429)]
     assert apply(capsys)[0] == 0
 
 
 def test_an_answer_that_stays_away_leaves_a_failure_and_no_change(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.fail["docs batch", ODD] = [http_error(500)] * 3
     code, said = apply(capsys)
     assert code == 1 and "The file is as it was" in said
     assert touched(reviewed) == [] and reviewed.sheet
     run(capsys, "review", "--renew")
     assert set(outcomes(reviewed)) == {"pending"}
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     assert apply(capsys)[0] == 0
 
 
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_a_crash_around_the_writing_is_found_out_later(reviewed, capsys, monkeypatch, when):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     real = writing.edit
 
     def crash(*args):
@@ -500,7 +630,7 @@ def test_a_crash_around_the_writing_is_found_out_later(reviewed, capsys, monkeyp
 
 
 def test_applying_again_changes_nothing(reviewed, capsys):
-    reviewed.decide("Approved", Check="font")
+    reviewed.decide("Approve", Check="font")
     code = code_of(run(capsys, "preview")[1])
     run(capsys, "apply", "--confirm", code)
     assert touched(reviewed) == [("docs batch", ODD)]
@@ -510,7 +640,7 @@ def test_applying_again_changes_nothing(reviewed, capsys):
 
 
 def test_two_runs_at_the_same_time(reviewed, home, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     code = code_of(run(capsys, "preview")[1])
     account = ledger_of(home).parent.name
     other = Ledger(ledger_of(home), account)
@@ -527,7 +657,7 @@ def test_two_runs_at_the_same_time(reviewed, home, capsys):
 
 
 def test_a_result_that_is_not_as_expected_is_a_failure(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     batch = reviewed.content[ODD].batch
 
     def odd(body):  # Google also does something that nobody asked for
@@ -554,7 +684,7 @@ def test_text_that_a_comment_is_about_is_left_to_the_person(world, capsys):
 
 def test_a_comment_that_got_lost_is_noticed(reviewed, capsys):
     reviewed.notes[ODD] = {"c1": "three"}
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     batch = reviewed._whole
 
     def loses(fid, body):
@@ -571,7 +701,7 @@ def test_a_comment_that_got_lost_is_noticed(reviewed, capsys):
 
 def test_without_permission_to_write_nothing_happens(reviewed, home, capsys):
     (home / "write-token.json").unlink()
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     code, said = apply(capsys)
     assert code == 2 and "login CLIENT_FILE --write" in said
     assert reviewed.writes == [] and set(outcomes(reviewed)) == {"pending"}
@@ -594,7 +724,7 @@ def test_only_apply_uses_the_permission_to_write(world, home, capsys, monkeypatc
 
 
 def test_the_permission_must_be_of_the_same_account(reviewed, home, capsys, monkeypatch):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     build = drive.build
     other = Workspace("account-b")
     monkeypatch.setattr(drive, "build", lambda *a, credentials, **k: (
@@ -617,7 +747,7 @@ def test_logout_write_removes_only_the_permission_to_write(world, home, capsys):
     ({"ownedByMe": False}, "someone else"),
 ])  # fmt: skip
 def test_files_that_may_not_be_changed(reviewed, capsys, change, why):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     reviewed.metas[ODD] |= change
     code, said = apply(capsys)
     assert code == 1 and why in said and touched(reviewed) == []
@@ -639,7 +769,7 @@ def test_the_person_is_told_when_others_see_the_change(world, capsys):
 
 
 def done(google, capsys):
-    google.decide("Approved")
+    google.decide("Approve")
     sheet = google.sheet
     return sheet, apply(capsys)
 
@@ -653,7 +783,7 @@ def test_a_sheet_with_a_tab_of_the_person_is_kept(reviewed, capsys):
 
 def test_a_file_that_is_not_the_review_is_never_removed(reviewed, home, capsys):
     db = sqlite3.connect(ledger_of(home))
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     sheet = reviewed.sheet
     code = code_of(run(capsys, "preview")[1])
     reviewed.metas[sheet]["properties"]["drivenormReport"] = "something else"
@@ -664,16 +794,16 @@ def test_a_file_that_is_not_the_review_is_never_removed(reviewed, home, capsys):
 
 
 def test_a_decision_changed_at_the_last_moment_keeps_the_sheet(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     sheet = reviewed.sheet
-    reviewed.before["values", sheet] = lambda: reviewed.decide("Later", Check="font")
+    reviewed.before["batch", sheet] = lambda: reviewed.decide("Manual review", Check="font")
     code, said = apply(capsys)
     assert code == 1 and "changed a decision in the meantime" in said
     assert not reviewed.metas[sheet].get("trashed")
 
 
 def test_removing_the_sheet_is_finished_after_an_interruption(reviewed, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     sheet = reviewed.sheet
     reviewed.fail["update", sheet] = [http_error(500)] * 5
     assert apply(capsys)[0] != 0
@@ -701,8 +831,8 @@ def test_making_the_sheet_is_finished_after_an_interruption(world, capsys, call,
     if [m for m in world.made if m["name"].startswith("Review")] == []:
         assert run(capsys, "preview")[0] == 2
         assert run(capsys, "review", "--all")[0] == 0
-    assert len(world.made) == 1 and len(world.rows()) == 3
-    world.decide("Approved")
+    assert len(world.made) == 1 and len(world.rows()) == 4
+    world.decide("Approve")
     assert apply(capsys)[0] == 0
 
 
@@ -720,8 +850,8 @@ def test_a_second_review_waits_for_the_first(reviewed, capsys):
 
 
 def test_done_by_hand_is_checked(reviewed, capsys):
-    reviewed.decide("Done by hand", Check="font")
-    reviewed.decide("Rejected", Check="dash")
+    reviewed.decide("Done manually", Check="font")
+    reviewed.decide("Reject", Check="dash")
     code, said = apply(capsys)
     assert code == 1 and "still in the file: Comic Sans MS" in said
 
@@ -744,7 +874,7 @@ def test_what_to_review_has_to_be_said(world, capsys):
 
 
 def test_a_damaged_ledger_changes_nothing(reviewed, home, capsys):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     code = code_of(run(capsys, "preview")[1])
     db = sqlite3.connect(ledger_of(home))
     db.execute("UPDATE items SET proposal = '{}'")
@@ -760,7 +890,7 @@ def test_a_damaged_ledger_changes_nothing(reviewed, home, capsys):
     (lambda path: sql(path, "UPDATE info SET value = 'x' WHERE key = 'account'"), "another Google"),
 ])  # fmt: skip
 def test_decisions_that_cannot_be_trusted_are_not_used(reviewed, home, capsys, damage, why):
-    reviewed.decide("Approved")
+    reviewed.decide("Approve")
     damage(ledger_of(home))
     status, said = run(capsys, "preview")
     assert status == 2 and why in said and touched(reviewed) == []

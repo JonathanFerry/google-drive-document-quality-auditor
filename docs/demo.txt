@@ -88,7 +88,7 @@ Notes/Packing List: Trip Weald
 40 files checked, 3 with differences: 0 to fix, 5 to review
 Not judged (too few files, or no clear habit):
   Google Docs: name separator, name style
-Report b204defad4c8c211 · baseline made-up · rules e3b0c44298fc
+Report b77d3f3971dadacc · baseline made-up · rules e3b0c44298fc
 
 
 4. Rules in the person's own words, which outrank the baseline

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import copy
+import functools
 import itertools
 import json
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
+import googleapiclient.discovery_cache
 import httplib2
 from googleapiclient.errors import HttpError
 
@@ -62,6 +65,7 @@ class FakeGoogle:
         self.account = account
         self.metas = {"root": {"id": "root", "name": "Top", "mimeType": drive.FOLDER}}
         self.content = {}
+        self.batches = []  # every change of a spreadsheet's look or structure
         self.grids = {}  # what was written to spreadsheets: id -> tab -> rows
         self.tabs = {}
         self.fail = {}
@@ -265,6 +269,7 @@ class FakeGoogle:
             # Like Google, without the empty cells at the end of a row.
             width = 1 if range.endswith(":A") else 26 if "!" in range else None
             rows = [r[:width] for r in self.grids[spreadsheetId][tab]]
+            rows = [[str(v) for v in r] for r in rows]  # as a person sees them
             return {"values": [r[: max((n + 1 for n, v in enumerate(r) if v), default=0)]
                                for r in rows]}  # fmt: skip
 
@@ -279,7 +284,12 @@ class FakeGoogle:
 
     def _batch(self, spreadsheetId, body):
         def answer():
+            check_schema(body, "BatchUpdateSpreadsheetRequest")
+            self.batches.append(body)
+            names = {n: t for t, n in self.tabs.get(spreadsheetId, {}).items()}
             for request in body["requests"]:
+                if "updateCells" in request:
+                    self._update_cells(self.grids[spreadsheetId], names, request["updateCells"])
                 if "addSheet" in request:
                     title = request["addSheet"]["properties"]["title"]
                     self.grids[spreadsheetId][title] = []
@@ -292,10 +302,54 @@ class FakeGoogle:
 
         return self._answer("batch", spreadsheetId, answer)
 
+    @staticmethod
+    def _update_cells(grids, names, request):
+        """Only values are kept. What a cell looks like is checked against Google's schema."""
+        if request["fields"] != "userEnteredValue":
+            return
+        at = request["start"]
+        for n, row in enumerate(request["rows"], at["rowIndex"]):
+            held = grids[names[at["sheetId"]]][n]
+            for c, cell in enumerate(row["values"], at["columnIndex"]):
+                held += [""] * (c + 1 - len(held))
+                (held[c],) = map(str, cell["userEnteredValue"].values())
+
     @property
     def made(self):
         """Files that exist now because the tool made them."""
         return [m for fid, m in self.metas.items() if fid.startswith("made-by-tool")]
+
+
+@functools.cache
+def schemas():
+    """How requests to Google Sheets have to look, from the description that Google publishes
+    and that comes with its library."""
+    folder = Path(googleapiclient.discovery_cache.__file__).parent
+    return json.loads((folder / "documents" / "sheets.v4.json").read_text("utf-8"))["schemas"]
+
+
+KINDS = {"string": str, "integer": int, "number": (int, float), "boolean": bool}
+
+
+def check_schema(thing, name):
+    """Every key is one that Google knows, with a value of the right kind."""
+    known = schemas()[name]["properties"]
+    for key, value in thing.items():
+        assert key in known, f"{name} has no {key}"
+        _check_value(value, known[key], f"{name}.{key}")
+
+
+def _check_value(value, wanted, where):
+    if "$ref" in wanted:
+        assert isinstance(value, dict), where
+        check_schema(value, wanted["$ref"])
+    elif wanted["type"] == "array":
+        assert isinstance(value, list), where
+        for one in value:
+            _check_value(one, wanted["items"], where)
+    elif wanted["type"] in KINDS:
+        assert isinstance(value, KINDS[wanted["type"]]), (where, value)
+        assert value in wanted.get("enum", [value]), (where, value)
 
 
 def committed(error):

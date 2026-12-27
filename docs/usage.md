@@ -15,13 +15,13 @@
 | `login CLIENT_FILE` | Signs in to Google. |
 | `learn` | Reads your Drive and records the baseline. If a file could not be read, nothing is recorded, unless you add `--allow-incomplete`. |
 | `learn --refresh` | Replaces the baseline, for example after a cleanup. With unread files the old one stays, in the same way. |
-| `baseline` | Shows what counts as normal, in plain words. |
+| `baseline` | Shows what counts as normal, in plain words. Asks Google first which of its files are still in your own My Drive. |
 | `rules FILE` | Shows what your list, or a `.toml` rules file, means. |
 | `rules FILE --save` | Uses those rules from now on. The earlier ones are kept as a dated copy, and their settings and exemptions stay in force. If a line was not understood, nothing is saved unless you add `--accept-partial`. |
 | `features` | Lists everything that is checked. |
 | `check TARGET...` | Checks Drive links, or `.docx`, `.xlsx` and `.pptx` files on this computer. |
 | `check --folder PATH` | Checks one folder and its subfolders. |
-| `check --all` | Checks all files you own. |
+| `check --all` | Checks every file that belongs to you and is in your own My Drive. |
 | `review TARGET...` | Proposes changes in a temporary Google Sheet. Also `--folder PATH`, `--all` and `--rules-only`. [The whole way](normalization.md) |
 | `review --renew` | Proposes anew what is out of date, failed or in conflict. |
 | `review --give-up` | Drops the open review and its Sheet. |
@@ -33,7 +33,9 @@
 | `history` | Lists what was changed, and how to take it back. |
 | `demo` | Shows a report on made-up files. Needs no account. |
 
-`--csv` and `--json` never replace an existing file, so your notes in an earlier report are safe.
+`--csv` and `--json` never replace an existing file, so your notes in an earlier report are safe. They are not saved inside a git repository, where they could be committed by mistake. The same goes for `DRIVENORM_HOME`.
+
+While you are signed in, checking a file on your computer also needs the network: the baseline may only hold files that are still yours.
 
 Options of `check`:
 
@@ -41,8 +43,7 @@ Options of `check`:
 |---|---|
 | `--csv FILE` | For a spreadsheet program. The first column tells the rows apart: "run" (what was checked, with which result), findings, and "coverage" (how far each file was checked). |
 | `--json FILE` | The full record, for another program. [What is in it](architecture.md#the-record-of-an-audit) |
-| `--sheet` | A new Google Sheet with the tabs Findings, Files, Coverage and About. |
-| `--shared` | Allows a link to a file that belongs to someone else. Without it, only your own files are read. |
+| `--sheet` | A new Google Sheet to read: FINDINGS (file, issue, location, why flagged, suggested fix) and FILES (file, findings, checked). Nothing is decided in it; for that there is `review`. The full record is in the hidden tabs Findings details, Files details, Coverage and About. |
 | `--max-rows N` | Reads the first N rows of each spreadsheet tab (default 5000). Also for `learn`, `review`, `preview` and `apply`: use the same number for one review. |
 
 The first `check` without a baseline records one.
@@ -80,5 +81,7 @@ For settings, exemptions and rules for one folder, write the [rules file](../exa
 - **`apply` was cut off:** run `preview` and `apply` again. What was sent is looked at first, and nothing is done twice.
 - **A file is called "CONVERTING - ...":** a conversion was cut off. Run `preview` and `apply` again. The Office file is still there.
 - **"Your baseline was recorded by another version":** run `drivenorm learn --refresh`.
+- **"... files of your baseline are no longer in your own My Drive":** they were moved out, given away, trashed or deleted, and stopped counting. Nothing else in the baseline changed. `drivenorm learn --refresh` records a new one, if you want the files that came since to count.
+- **"... is inside the git repository":** choose a place outside it, or set `DRIVENORM_HOME` to one.
 - **"The file is damaged or in use":** the message names the file. Move it away and run `drivenorm learn`. Only the scan is lost, and your rules are in another file. But `changes.sqlite` holds your decisions and rejections: put back a copy from a backup if you can.
 - **To start over or to remove everything:** delete `~/.config/drivenorm`, and remove the access under "Third-party apps" in your Google account.

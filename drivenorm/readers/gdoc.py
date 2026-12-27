@@ -166,6 +166,8 @@ class _DocTab:
         color = from_google(self._style(kind, own, "foregroundColor"))
         if "link" in own:
             add("link color", color or "no color set", where=where, snippet=text)
+            if not self._style(kind, own, "underline"):
+                add("link without underline", "no underline", where=where, snippet=text)
         elif color:
             add("text color", color, n, where=where, snippet=text)
         elif "foregroundColor" in own:  # there, but with nothing in it

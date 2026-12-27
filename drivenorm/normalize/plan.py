@@ -19,9 +19,8 @@ from drivenorm.drive import FOLDER, GOOGLE_SHEET, Drive, Json
 from drivenorm.facts import OUTSIDE
 from drivenorm.features import COLOR, NAME_CHECKS, PRESENCE
 from drivenorm.normalize import office
-from drivenorm.normalize.book import Book
 from drivenorm.normalize.google import comments, details, load, namesakes, why_not
-from drivenorm.normalize.models import Spot, TextModel, clipped, digest, telling
+from drivenorm.normalize.models import LISTED, Spot, TextModel, clipped, digest, telling
 from drivenorm.normalize.proposal import (
     CONVERT,
     LOOK,
@@ -33,11 +32,19 @@ from drivenorm.normalize.proposal import (
     Proposal,
 )
 from drivenorm.normalize.review import exact
-from drivenorm.normalize.words import TEXT_CHECKS, new_name
+from drivenorm.normalize.words import TEXT_CHECKS, name_facts, new_name
 from drivenorm.readers.local import Unreadable
 from drivenorm.rules import ID, matches
 from drivenorm.store import FileStatus
 from drivenorm.text import HIDDEN
+
+
+def _why(f: Finding) -> str:
+    """The evidence, with what the rule says if there is one."""
+    if f.basis != RULE:
+        return f.evidence
+    return f.evidence.replace("Your rule", f"Your rule: {f.advice}", 1)
+
 
 _HEX = "#[0-9a-f]{6}"
 # What a program can set, and what a value has to look like. "" means "none at all".
@@ -74,6 +81,7 @@ WHY_BY_HAND = {
     "bullet": "Google only offers fixed sets of bullets, and setting one rebuilds the list",
     "bullet color": "Google changes it only together with the text of its line",
     "typed bullet": "a program can't tell a list from a sentence that starts like one",
+    "link without underline": "select the link and press Ctrl+U or Cmd+U",
     "separator": "Google lets no program insert a horizontal line. Use Insert > Horizontal line, "
     "then delete this",
     "unresolved color": "it belongs to the file's theme, or nobody set it. Choose a color of "
@@ -140,17 +148,17 @@ class Planner:
 
     def for_file(self, status: FileStatus, findings: Sequence[Finding]) -> Iterator[Proposal]:
         meta = details(self.drive, status.file_id)
-        if meta is None or meta.get("trashed"):
+        if meta is None or self.drive.why_outside(meta):
             return  # it went away since the scan
         make = _Maker(status, meta, self)
         names = [f for f in findings if f.feature in NAME_CHECKS]
-        content = []
+        content, google = [], meta["mimeType"] not in office.TARGETS
         for f in findings:
             if f.feature == "location":
                 yield self._move(make, f)
             elif f.feature == "file format" or f in names:
                 continue
-            elif f.feature in SETTABLE:
+            elif f.feature in SETTABLE or (f.feature in LISTED and google):
                 content.append(f)
             else:
                 yield make.by_hand(f, WHY_BY_HAND.get(f.feature, "this has no safe automatic fix"))
@@ -162,10 +170,23 @@ class Planner:
         elif content:
             yield from self._content(make, content)
 
+    def still_follows(self, status: FileStatus, findings: Sequence[Finding], p: Proposal) -> bool:
+        """Do these findings still give this proposal, with the same rule or habit behind it?"""
+        because = [f for f in findings if f.finding_id == p.finding_id]
+        if p.operation == RENAME:  # one name for several findings
+            said = {f: f"{f.feature}: {f.value}" for f in findings
+                    if f.basis == p.basis and f.feature in NAME_CHECKS}  # fmt: skip
+            because = [f for f, words in said.items() if words in p.value]
+            if ", ".join(sorted(said[f] for f in because)) != p.value:
+                return False
+        policies = [_Maker(status, {}, self)._policy(f) for f in because]
+        whole = p.operation in (RENAME, MOVE, CONVERT)
+        return bool(policies) and p.policy == (digest(policies)[:12] if whole else policies[0])
+
     # -- content ------------------------------------------------------------------------
 
     def _content(self, make: _Maker, findings: list[Finding]) -> Iterator[Proposal]:
-        why = why_not(make.meta, "canEdit")
+        why = why_not(self.drive, make.meta, "canEdit")
         if why:
             yield from (make.by_hand(f, why) for f in findings)
             return
@@ -174,7 +195,7 @@ class Planner:
         notes = [] if model.blocked or not isinstance(model, TextModel) else list(
             comments(self.drive, make.meta["id"]).values())  # fmt: skip
         for f in findings:
-            wanted, why = one_answer(f)
+            wanted, why = ("", "") if f.feature in LISTED else one_answer(f)
             if why:
                 yield make.by_hand(f, why)
                 continue
@@ -223,7 +244,7 @@ class Planner:
     ) -> tuple[bytes, str, office.Texts | None]:
         """(contents, why not, what was read) of an Office file."""
         drive = drive or self.drive
-        why = why_not(meta, "canTrash")
+        why = why_not(drive, meta, "canTrash")
         if not why and meta.get("shared"):
             why = "it is shared, and the Google file would not be shared with the same people"
         if not why and comments(drive, meta["id"], resolved=True):
@@ -244,10 +265,14 @@ class Planner:
     def _rename(self, make: _Maker, findings: list[Finding]) -> Iterator[Proposal]:
         """One new name for everything your rules ask. What is only unusual is proposed on
         its own: it must not come along with an approval of something else."""
-        why, name = why_not(make.meta, "canRename"), make.meta["name"]
+        why, name = why_not(self.drive, make.meta, "canRename"), make.meta["name"]
         google = make.meta["mimeType"] not in office.TARGETS
+        ruled = ""
         for basis in (RULE, LEARNED):
             mine = [f for f in findings if f.basis == basis]
+            if ruled:  # what the new name by your rules puts right too is not asked twice
+                left = name_facts(ruled, google)
+                mine = [f for f in mine if (f.feature, f.value) in left]
             fixes = {}
             for f in mine:
                 wanted, unclear = one_answer(f, any_value=True)
@@ -266,12 +291,13 @@ class Planner:
             if done and new != name and not taken:
                 chosen = [f for f in mine if (f.feature, f.value) in done]
                 fixed = ", ".join(sorted(f"{f.feature}: {f.value}" for f in chosen))
-                said = "; ".join(f"{f.feature}: {f.evidence}" for f in chosen)
+                said = "; ".join(f"{f.feature}: {_why(f)}" for f in chosen)
                 yield make.whole(chosen, RENAME, name, new, name, wanted=new, value=fixed,
                                  why=said)  # fmt: skip
+                ruled = new if basis == RULE else ruled
 
     def _move(self, make: _Maker, f: Finding) -> Proposal:
-        why = why_not(make.meta, "canMoveItemWithinDrive")
+        why = why_not(self.drive, make.meta, "canMoveItemWithinDrive")
         here = make.meta.get("parents", [])
         if why or not f.wanted:
             return make.by_hand(f, why or "which folder it belongs in is for you to say")
@@ -282,7 +308,7 @@ class Planner:
             return make.by_hand(f, "there is no folder of that name yet" if not ids else
                                 "more than one folder has that name")  # fmt: skip
         old, new = details(self.drive, here[0]), details(self.drive, ids[0])
-        why = moving_changes_access(old, new)
+        why = moving_changes_access(old, new) or self.drive.why_outside(new or {})
         if why or old is None or new is None:
             return make.by_hand(f, why)
         path = self._path(new)
@@ -302,10 +328,15 @@ class Planner:
                     self._paths.setdefault(self._path(meta), []).append(fid)
         return [i for path, ids in self._paths.items() if matches(path, wanted) for i in ids]
 
-    def _path(self, meta: Json) -> str:
+    def _path(self, meta: Json, drive: Drive | None = None) -> str:
+        drive = drive or self.drive
         if not meta.get("parents"):
-            return "" if meta["id"] == self.drive.root else f"{OUTSIDE}/{meta['name']}"
-        return self.drive.place(meta)[0]
+            return "" if meta["id"] == drive.root else f"{OUTSIDE}/{meta['name']}"
+        return drive.place(meta)[0]
+
+    def said_path(self, meta: Json, drive: Drive) -> str:
+        """A folder as a proposal shows it, looked up with this sign-in."""
+        return self._path(meta, drive) or "(top of the Drive)"
 
 
 def google_name(name: str) -> str:
@@ -348,8 +379,7 @@ def _commented(spot: Spot, notes: Sequence[str]) -> Spot:
     """A comment is lost when all the text it is about is replaced."""
     gone = [e.before for e in spot.edits if e.what == "text"]
     if any(note and note in text for note in notes for text in gone):
-        return Spot(spot.where, spot.now, "", (), "a comment is about exactly this text",
-                    spot.count, spot.content)  # fmt: skip
+        return replace(spot, then="", edits=(), reason="a comment is about exactly this text")
     return spot
 
 
@@ -373,8 +403,6 @@ class _Maker:
 
     def __init__(self, status: FileStatus, meta: Json, planner: Planner) -> None:
         self.status, self.meta, self.rules = status, meta, planner.baseline.rules
-        self._drive = planner.drive
-        self._model: TextModel | Book | None = None
 
     def _policy(self, f: Finding) -> str:
         """The rules or the habit behind a finding. Another one may lead to another answer."""
@@ -394,8 +422,9 @@ class _Maker:
             "file_id": s.file_id, "name": self.meta["name"], "folder": f.folder, "url": s.url,
             "format": s.format, "check": f.feature, "operation": operation, "value": f.value,
             "wanted": "", "where": f.where, "now": f.snippet or f.found, "then": "", "count": 1,
-            "why": f.evidence, "basis": f.basis, "policy": self._policy(f), "state": "",
+            "why": _why(f), "basis": f.basis, "policy": self._policy(f), "state": "",
             "content": digest([f.value, f.snippet]), "finding_id": f.finding_id,
+            "home": next(iter(self.meta.get("parents", [])), ""),
         }  # fmt: skip
         return Proposal(**(data | more))  # type: ignore[arg-type]
 
@@ -409,22 +438,17 @@ class _Maker:
 
     def _others(self, f: Finding) -> list[str]:
         """A finding names only its first place. A rejection is about all of them."""
-        if self.meta["mimeType"] in office.TARGETS:
-            return [self.meta.get("md5Checksum", "")] if f.feature in WHY_BY_HAND else []
-        if f.feature not in ("placeholder", "error cell", "long heading"):
-            return []
-        if self._model is None:
-            self._model = load(self._drive, self.meta)
-        return self._model.matching(f.feature, f.value)
+        office_file = self.meta["mimeType"] in office.TARGETS and f.feature in WHY_BY_HAND
+        return [self.meta.get("md5Checksum", "")] if office_file else []
 
     def content(self, f: Finding, wanted: str, spot: Spot, state: str, content: str, *,
                 converting: bool = False) -> Proposal:  # fmt: skip
         said = {"wanted": wanted, "where": spot.where, "now": spot.now, "count": spot.count,
-                "state": state, "content": content}  # fmt: skip
+                "state": state, "content": content, "anchor": spot.anchor}  # fmt: skip
         if f.feature == "hidden character":  # or the text would look the same as before
             char = next(c for c, label in HIDDEN.items() if label == f.value)
             said["now"] = spot.now.replace(char, f"[{f.value}]")
-        reason = spot.reason
+        reason = WHY_BY_HAND[f.feature] if f.feature in LISTED else spot.reason
         if max(len(exact(str(said["now"]))), len(exact(spot.then))) > MOST_SHOWN:
             reason, said["now"] = "the text is too long to show it all here", clipped(spot.now, 0)
         if reason:
@@ -453,4 +477,4 @@ class _Maker:
         return self._make(f, operation, where="", now=now, then=then, state=state, wanted=wanted,
                           value=value or f.value, content=digest([state, now]),
                           policy=digest([self._policy(b) for b in because])[:12],
-                          why=why or f.evidence, note=note)  # fmt: skip
+                          why=why or _why(f), note=note)  # fmt: skip

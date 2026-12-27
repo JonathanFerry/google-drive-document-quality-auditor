@@ -25,7 +25,6 @@ from tests import support, test_files, workspace
 from tests.support import DOCX, SHEET, committed, http_error, run
 from tests.test_files import (
     GOOGLE,
-    NAMES,
     OLD,
     PLACE,
     add_office,
@@ -100,7 +99,7 @@ def test_renewing_never_drops_a_change_of_a_file_it_could_not_read(
 ):
     put(world, texts("a — b"), name)
     review(world, home, capsys)
-    world.decide("Approved")
+    world.decide("Approve")
     write_below(world)
     apply(capsys)
     if where == "scan":
@@ -119,7 +118,7 @@ def test_renewing_never_drops_a_change_of_a_file_it_could_not_read(
 def test_renewing_after_the_file_was_deleted_settles_it(world, home, capsys):
     put(world, texts("a — b"))
     review(world, home, capsys)
-    world.decide("Approved")
+    world.decide("Approve")
     world.metas[DOC_ID]["trashed"] = True
     apply(capsys)
     assert run(capsys, "review", "--renew")[0] == 0
@@ -129,7 +128,7 @@ def test_renewing_after_the_file_was_deleted_settles_it(world, home, capsys):
 def test_renewing_asks_only_what_the_review_asked(world, home, capsys):
     put(world, SimDoc(Para.of(("a — b", look("Georgia", 31)))))
     assert len(review(world, home, capsys)) == 1
-    world.decide("Approved")
+    world.decide("Approve")
     write_below(world)
     apply(capsys)
     run(capsys, "review", "--renew")
@@ -139,10 +138,10 @@ def test_renewing_asks_only_what_the_review_asked(world, home, capsys):
 def test_a_rejection_just_before_renewing_is_remembered(world, home, capsys):
     put(world, texts("a — b"))
     review(world, home, capsys)
-    world.decide("Approved")
+    world.decide("Approve")
     write_below(world)
     apply(capsys)
-    world.decide("Rejected")
+    world.decide("Reject")
     run(capsys, "review", "--renew")
     assert len(world.rows()) == 1 and "Plan" in run(capsys, "rejections")[1]
     assert apply(capsys)[0] == 0
@@ -157,7 +156,7 @@ def test_a_rejection_does_not_hide_another_placeholder_or_error(world, home, cap
     rules = rule("placeholder", 'forbidden = ["[TBD]"]') + rule(
         "error cell", 'forbidden = ["#REF!"]')  # fmt: skip
     assert len(review(world, home, capsys, rules)) == 2
-    world.decide("Rejected")
+    world.decide("Reject")
     assert apply(capsys)[0] == 0
     assert "nothing to propose" in again(capsys)[1]
     write_below(world)  # nothing that was rejected changes by this
@@ -171,7 +170,7 @@ def test_a_rejection_does_not_hide_another_placeholder_or_error(world, home, cap
 def test_a_rejection_does_not_move_to_a_paragraph_of_the_same_text(world, home, capsys):
     put(world, texts("Same — line", "between", "Same — line"))
     review(world, home, capsys)
-    world.decide("Rejected", Where="paragraph 1")
+    world.decide("Reject", Where="paragraph 1")
     apply(capsys)
     run(capsys, "review", "--give-up")
     world.edit(DOC_ID, lambda d: d.tabs[0][1][""].pop(0))
@@ -181,7 +180,7 @@ def test_a_rejection_does_not_move_to_a_paragraph_of_the_same_text(world, home, 
 def test_a_rejection_in_the_open_review_is_taken_back_there(world, home, capsys):
     put(world, texts("a — b", "c — d"))
     review(world, home, capsys)
-    world.decide("Rejected", Where="paragraph 1")
+    world.decide("Reject", Where="paragraph 1")
     apply(capsys)
     known = run(capsys, "rejections")[1].split()[0]
     code, said = run(capsys, "rejections", "--allow", known)
@@ -195,8 +194,8 @@ def test_a_rejection_in_the_open_review_is_taken_back_there(world, home, capsys)
 def test_done_by_hand_is_about_one_place(world, home, capsys, fixed):
     put(world, texts("alpha —", "beta —"))
     review(world, home, capsys)
-    world.decide("Rejected", Where="paragraph 1")
-    world.decide("Done by hand", Where="paragraph 2")
+    world.decide("Reject", Where="paragraph 1")
+    world.decide("Done manually", Where="paragraph 2")
     new = "beta" if fixed else "beta, but still —"
     world.edit(DOC_ID, lambda d: d.tabs[0][1][""].__setitem__(1, Para.of((new, BODY))))
     code, said = apply(capsys)
@@ -208,8 +207,8 @@ def test_done_by_hand_is_checked_in_the_converted_file(world, home, capsys, monk
         "placeholder", 'forbidden = ["[TBD]"]'))  # fmt: skip
     add_office(world, data=word("Sum: [TBD]"))
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
-    world.decide("Done by hand", Operation=HAND)
+    world.decide("Approve")
+    world.decide("Done manually", Operation=HAND)
     code, said = apply(capsys)
     assert code == 1 and "still in the file" in said and world.metas[OLD]["trashed"]
 
@@ -217,7 +216,7 @@ def test_done_by_hand_is_checked_in_the_converted_file(world, home, capsys, monk
 def test_a_file_that_cannot_be_checked_does_not_stop_the_others(world, home, capsys):
     put(world, texts("a — b"))
     review(world, home, capsys)
-    world.decide("Done by hand")
+    world.decide("Done manually")
     world.metas[DOC_ID]["ownedByMe"] = False
     world.fail["doc", DOC_ID] = [http_error(403)]
     code, _ = apply(capsys)
@@ -234,8 +233,9 @@ def test_each_place_has_a_name_of_its_own(world, home, capsys):
     rows = review(world, home, capsys)
     assert {r["Where"] for r in rows if r["Check"] == "dash"} == {
         f"table 1, row {r}, column {c}, paragraph 1" for r in (1, 2) for c in (1, 2)}  # fmt: skip
-    (font,) = [r for r in rows if r["Check"] == "font"]
-    assert font["Where"] == "paragraph 1 to 9, paragraph 11 (“odd 0”)" and font["Places"] == "10"
+    fonts = [r for r in rows if r["Check"] == "font"]
+    assert [(r["Where"], r["Places"]) for r in fonts] == [
+        ("paragraph 1 to 9 (“odd 0”)", 9), ("paragraph 11 (“odd 0”)", 1)]  # fmt: skip
 
 
 def test_what_cannot_be_seen_is_said(world, home, capsys):
@@ -250,24 +250,27 @@ def test_what_cannot_be_seen_is_said(world, home, capsys):
     assert rows["paragraph 3"]["Change"] == "dash: non-breaking hyphen → hyphen"
 
 
-def test_a_text_that_is_long_when_shown_is_left_to_the_person(world, home, capsys):
-    put(world, texts("\u202fx" * 2300))
+def test_a_change_in_a_long_text_is_shown_with_what_is_around_it(world, home, capsys):
+    put(world, texts("\u202fx" * 300))
     rows = review(world, home, capsys, rule("hidden character", "allowed = []"))
-    assert rows[0]["Operation"] == HAND and max(len(v) for v in rows[0].values()) < 5000
+    assert len(rows) == 300 and len({r["Where"] for r in rows}) == 300
+    assert all(len(r["Proposed fix"]) < 5000 and r["Now"] != r["Proposed"] for r in rows)
 
 
-def test_a_group_says_what_it_does_and_a_conversion_is_not_hidden_in_one(world, home, capsys):
-    for n in range(2):
-        world.add(f"document-to-rename-{n}", f"Invoice {n} - May", texts("x"), "folder-Notes")
-    world.add("document-to-rename-9", "Plan*", texts("x"), "folder-Notes")
-    review(world, home, capsys, NAMES)
-    assert [g["Group"] for g in world.rows("Groups")] == [
-        "rename the file (name separator: dash with spaces) (your rule)"]  # fmt: skip
-    run(capsys, "review", "--give-up")
+def test_a_conversion_is_not_approved_with_the_rest_of_its_file(world, home, capsys):
     add_office(world, data=word("One — more"))
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved", tab="Groups", What="all changes of this file")
-    assert "wait for a conversion" in run(capsys, "preview")[1]
+    world.decide("Approve remaining", "FILES")
+    said = run(capsys, "preview")[1]
+    assert "wait for a conversion" in said and "for you to decide in FINDINGS" in said
+
+
+def test_two_files_with_one_name_are_told_apart(world, home, capsys):
+    for n, folder in enumerate(("folder-Notes", "folder-Notes", "folder-Invoices")):
+        world.add(f"document-of-a-pair-{n}", "Plan" if n else "Other", texts("a — b"), folder)
+    review(world, home, capsys)
+    assert {r["File"] for r in world.rows("FILES")} == {
+        "Other", "Plan (in Notes)", "Plan (in Invoices)"}  # fmt: skip
 
 
 def test_a_look_in_an_office_file_is_changed_everywhere_and_says_so(world, home, capsys):
@@ -288,7 +291,7 @@ def test_a_formula_that_changes_only_a_sign_or_a_dash_is_noticed(world, home, ca
     sign = Cell(lambda b: -1 if b.shows("Log", (0, 0)) == "3 - 5" else 1, formula="=IF(A1,-1,1)")
     put(world, SimBook({"Log": {(0, 0): Cell("3 – 5"), (2, 2): sign}}))
     review(world, home, capsys)
-    world.decide("Approved", Operation="replace text")
+    world.decide("Approve", Operation="replace text")
     code, said = apply(capsys)
     assert code == 1 and "the result of a formula changed (Log!C3)" in said
     assert world.content[BOOK_ID].shows("Log", (0, 0)) == "3 – 5"
@@ -311,8 +314,8 @@ def test_a_cell_that_becomes_empty_and_one_that_would_become_a_formula(world, ho
     rows = review(world, home, capsys, rule("hidden character", "allowed = []"))
     (formula,) = [r for r in rows if r["Operation"] == HAND]
     assert "taken for a formula" in formula["Please note"]
-    world.decide("Approved")
-    world.decide("Rejected", Operation=HAND)
+    world.decide("Approve")
+    world.decide("Reject", Operation=HAND)
     code, said = apply(capsys)
     assert code == 0, said
 
@@ -320,7 +323,7 @@ def test_a_cell_that_becomes_empty_and_one_that_would_become_a_formula(world, ho
 def test_what_someone_types_into_the_cell_itself_is_kept(world, home, capsys):
     put(world, book())
     review(world, home, capsys)
-    world.decide("Approved", Operation="replace text")
+    world.decide("Approve", Operation="replace text")
     world.before["cells", BOOK_ID] = lambda: world.edit(
         BOOK_ID, lambda b: setattr(b.tabs["Log"][1, 0], "value", "My sentence"))  # fmt: skip
     code, said = apply(capsys)
@@ -331,7 +334,7 @@ def test_taking_a_text_back_does_not_overwrite_what_someone_typed(world, home, c
     count = Cell(lambda b: int(b.shows("Log", (0, 0)) == "Start — end"), formula="=COUNTIF(A1)")
     put(world, book(cells={(3, 3): count}))
     review(world, home, capsys)
-    world.decide("Approved", Operation="replace text")
+    world.decide("Approve", Operation="replace text")
     real = writing.edit
 
     def edit(*args):
@@ -373,9 +376,9 @@ def test_a_finished_sheet_is_not_made_twice(world, home, capsys, monkeypatch):
     monkeypatch.setattr(ledger.Ledger, "update", stop)
     assert again(capsys)[0] == 130
     monkeypatch.setattr(ledger.Ledger, "update", real)
-    world.decide("Approved")
+    world.decide("Approve")
     assert again(capsys)[0] == 0
-    assert len(world.made) == 1 and world.rows()[0]["Decision"] == "Approved"
+    assert len(world.made) == 1 and world.rows()[0]["Decision"] == "Approve"
 
 
 # --- a conversion that is resumed -------------------------------------------
@@ -387,14 +390,14 @@ def test_what_is_approved_after_an_interruption_is_really_done(
 ):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved", Check="file format")
-    world.decide("Later", Check="dash")
+    world.decide("Approve", Check="file format")
+    world.decide("Manual review", Check="dash")
     if trouble == "stopped":
         stop_at(monkeypatch, capsys, "trash")
     else:
         world.fail["update", OLD] = [http_error(503)] * 5
         assert apply(capsys)[0] != 0
-    world.decide("Approved", Check="dash")
+    world.decide("Approve", Check="dash")
     code, said = apply(capsys)
     assert code == 0, said
     assert "Start - end" in report_text(world) and reports(world) == ["Report #1"]
@@ -405,14 +408,14 @@ def test_what_is_approved_when_the_old_file_is_gone_is_not_claimed(
 ):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved", Check="file format")
-    world.decide("Later", Check="dash")
+    world.decide("Approve", Check="file format")
+    world.decide("Manual review", Check="dash")
     stop_at(monkeypatch, capsys, "trash", after=True)
-    world.decide("Approved", Check="dash")
+    world.decide("Approve", Check="dash")
     code, said = apply(capsys)
     assert code == 1 and "a Google file already" in said and "Start — end" in report_text(world)
     run(capsys, "review", "--renew")
-    world.decide("Approved")
+    world.decide("Approve")
     code, said = apply(capsys)
     assert code == 0 and "Start - end" in report_text(world), said
 
@@ -425,13 +428,17 @@ def test_a_file_that_moved_during_the_interruption_stays_there(
     monkeypatch.setattr(test_files, "RULES", test_files.RULES + place)
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
-    world.decide("Later", Check="location")
+    world.decide("Approve")
+    world.decide("Manual review", Check="location")
     stop_at(monkeypatch, capsys, "trash")
-    world.decide("Approved", Check="location")
+    world.decide("Approve", Check="location")
     if who == "person":
         world.metas[OLD]["parents"] = ["folder-Invoices"]
     code, said = apply(capsys)
+    if who == "person":  # another folder can have other rules, as without an interruption
+        assert code == 1 and "out of date" in said
+        assert not world.metas[OLD].get("trashed") and reports(world) == ["Report #1.docx"]
+        return
     assert code == 0, said
     assert world.active["Report #1"]["parents"] == ["folder-Invoices"]
     assert reports(world) == ["Report #1"]
@@ -440,7 +447,7 @@ def test_a_file_that_moved_during_the_interruption_stays_there(
 def test_a_copy_that_google_was_late_to_list_is_removed(world, home, capsys, monkeypatch):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     world.fail["create", ""] = [committed(LOST)]
     real, late = writing.staged, iter([[]] * 4)
     monkeypatch.setattr(writing, "staged", lambda *a: next(late, None) or real(*a))
@@ -452,7 +459,7 @@ def test_a_copy_that_google_was_late_to_list_is_removed(world, home, capsys, mon
 def test_a_file_that_was_locked_meanwhile_is_kept_alone(world, home, capsys, monkeypatch, step):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     stop_at(monkeypatch, capsys, step)
     world.metas[OLD]["contentRestrictions"] = [{"readOnly": True}]
     code, said = apply(capsys)
@@ -462,7 +469,7 @@ def test_a_file_that_was_locked_meanwhile_is_kept_alone(world, home, capsys, mon
 def test_an_unfinished_file_that_someone_works_in_is_kept(world, home, capsys, monkeypatch):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     stop_at(monkeypatch, capsys, "edit")
     (fid,) = [i for i, m in world.metas.items() if m["name"].startswith("CONVERTING")]
     world.edit(fid, lambda d: d.tabs[0][1][""].append(Para.of("My new work")))
@@ -474,7 +481,7 @@ def test_an_unfinished_file_that_someone_works_in_is_kept(world, home, capsys, m
 def test_a_stop_after_the_last_step_is_not_taken_for_a_failure(world, home, capsys, monkeypatch):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     real = ledger.Ledger.set_conversion
 
     def stop(self, conversion):
@@ -492,10 +499,10 @@ def test_a_stop_after_the_last_step_is_not_taken_for_a_failure(world, home, caps
 def test_what_was_begun_can_be_finished_after_new_rules(world, home, capsys, monkeypatch):
     put(world, texts("a — b", "c — d"))
     review(world, home, capsys)
-    world.decide("Approved", Where="paragraph 1")
+    world.decide("Approve", Where="paragraph 1")
     stop_at(monkeypatch, capsys, "edit", after=True)
     run(capsys, "learn", "--refresh")
-    world.decide("Approved")
+    world.decide("Approve")
     assert run(capsys, "review", "--give-up")[0] == 2
     code, said = apply(capsys)
     assert code == 1 and "Only what an interrupted run has begun" in said
@@ -747,7 +754,7 @@ def test_when_the_office_file_went_away_nothing_else_is_thrown_away(
 ):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     stop_at(monkeypatch, capsys, step)
     world.metas[OLD]["trashed"] = True
     code, said = apply(capsys)
@@ -763,7 +770,7 @@ def test_when_the_converted_file_was_thrown_away_the_office_file_stays(
 ):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     stop_at(monkeypatch, capsys, "trash")
     (fid,) = [i for i, m in world.metas.items() if m["name"].startswith("CONVERTING")]
     world.metas[fid]["trashed"] = True
@@ -776,7 +783,7 @@ def test_a_file_that_someone_moved_already_is_not_moved(world, home, capsys):
     review(world, home, capsys, PLACE)
     world.metas["document-to-move-it"]["parents"] = ["folder-Invoices"]
     code, _ = approve_all(world, capsys)
-    assert code == 1 and "in this folder already" in outcomes(world)[0]
+    assert code == 1 and "in another folder since this was proposed" in outcomes(world)[0]
 
 
 # --- what a third look at the repairs found ----------------------------------
@@ -801,7 +808,7 @@ def test_work_in_a_file_that_was_never_read_is_kept_too(
 ):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     stop_at(monkeypatch, capsys, step, after)
     fid = unfinished(world)
     type_in(world, fid)
@@ -813,7 +820,7 @@ def test_work_in_a_file_that_was_never_read_is_kept_too(
 def test_an_unfinished_file_that_cannot_be_read_is_kept(world, home, capsys, monkeypatch):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     stop_at(monkeypatch, capsys, "raw")
     fid = unfinished(world)
     world.fail["doc", fid] = [http_error(400)] * 3
@@ -825,7 +832,7 @@ def test_an_unfinished_file_that_cannot_be_read_is_kept(world, home, capsys, mon
 def test_work_during_the_run_itself_is_kept(world, home, capsys, monkeypatch):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     real = writing.edit
 
     def edit(writer, meta, *args):
@@ -842,7 +849,7 @@ def test_work_during_the_run_itself_is_kept(world, home, capsys, monkeypatch):
 def test_a_second_copy_that_someone_works_in_is_kept(world, home, capsys, monkeypatch):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     world.fail["create", ""] = [committed(LOST)]
     real, late = writing.staged, iter([[]] * 4)
 
@@ -864,7 +871,7 @@ def test_a_second_copy_that_someone_works_in_is_kept(world, home, capsys, monkey
 def test_a_converted_file_that_the_person_keeps_is_checked_again(world, home, capsys, monkeypatch):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     stop_at(monkeypatch, capsys, "edit")
     fid = unfinished(world)
     type_in(world, fid)
@@ -884,11 +891,11 @@ def test_a_converted_file_that_the_person_keeps_is_checked_again(world, home, ca
 def test_done_by_hand_is_also_checked_after_renewing(world, home, capsys, fixed):
     put(world, texts("a — b"))
     review(world, home, capsys)
-    world.decide("Approved")
+    world.decide("Approve")
     write_below(world)
     apply(capsys)
     run(capsys, "review", "--renew")
-    world.decide("Done by hand")
+    world.decide("Done manually")
     if fixed:
         world.edit(DOC_ID, lambda d: d.tabs[0][1][""].__setitem__(0, Para.of(("a - b", BODY))))
     assert apply(capsys)[0] == (0 if fixed else 1)
@@ -898,7 +905,7 @@ def test_full_storage_stops_only_the_conversion(world, home, capsys):
     add_office(world)
     world.add("document-that-comes-last", "Zed", texts("a — b"), "folder-Notes")
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     world.fail["create", ""] = [http_error(403, "storageQuotaExceeded")] * 9
     code, said = apply(capsys)
     assert code == 1 and "storage of this Google account is full" in said
@@ -910,7 +917,7 @@ def test_full_storage_stops_only_the_conversion(world, home, capsys):
 def test_a_daily_limit_leaves_nothing_marked_as_sent(world, home, capsys):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     world.fail["create", ""] = [http_error(403, "dailyLimitExceeded")] * 9
     assert apply(capsys)[0] == 2 and kept(world)
     assert run(capsys, "review", "--give-up")[0] == 0

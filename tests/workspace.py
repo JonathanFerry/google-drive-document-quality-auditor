@@ -12,8 +12,12 @@ from __future__ import annotations
 import copy
 import hashlib
 import io
+import os
 import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 
 import docx
@@ -21,6 +25,8 @@ import openpyxl
 import pptx
 
 from drivenorm import drive
+from drivenorm.normalize.proposal import OPERATIONS, Proposal
+from drivenorm.normalize.review import exact
 from tests import support
 from tests.support import DOC, DOCX, SHEET, SLIDES, FakeGoogle, http_error
 
@@ -429,6 +435,7 @@ class Cell:
     formula: str = ""
     more: dict = field(default_factory=dict)  # such as dataValidation or textFormatRuns
     typed: bool = False  # a text that looks like an error and is none
+    spilled: bool = False  # filled in by a formula in another cell
 
 
 class SimBook:
@@ -500,6 +507,8 @@ class SimBook:
             entered = {"formulaValue": cell.formula} if cell.formula else {kind: value}
             out |= {"userEnteredValue": entered, "effectiveValue": {kind: value},
                     "formattedValue": shown}  # fmt: skip
+            if cell.spilled:
+                del out["userEnteredValue"]
         if cell.note:
             out["note"] = cell.note
         text, whole = {}, {}
@@ -814,7 +823,8 @@ class Workspace(FakeGoogle):
 
         def answer():
             data = media_body.getbytes(0, media_body.size())
-            made = CONVERT[media_body.mimetype()](data)
+            kept = body["mimeType"] == media_body.mimetype()  # an Office file that stays one
+            made = data if kept else CONVERT[media_body.mimetype()](data)
             fid = f"made-by-tool-{next(self.ids):04}"
             more = {k: v for k, v in body.items() if k not in ("name", "mimeType", "parents")}
             self.add(fid, body["name"], made, body["parents"][0], body["mimeType"], **more)
@@ -871,8 +881,11 @@ class Workspace(FakeGoogle):
             return super()._book(spreadsheetId, ranges, fields)
 
         def answer():
-            if ranges is None:
-                return held.book()
+            if ranges is None:  # only what was asked for
+                book = held.book()
+                book["sheets"] = [{k: v for k, v in s.items() if re.search(rf"\b{k}\b", fields)}
+                                  for s in book["sheets"]]  # fmt: skip
+                return book
             out = []
             for r in ranges:
                 title, cells = r.rsplit("!", 1)
@@ -923,17 +936,41 @@ class Workspace(FakeGoogle):
         ]
         return fid
 
-    def rows(self, tab="Changes"):
+    def rows(self, tab="FINDINGS"):
+        """What each row says, and what the ledger on this computer knows about it."""
         head, *rows = self.grids[self.sheet][tab]
-        return [dict(zip(head, r + [""] * (len(head) - len(r)), strict=True)) for r in rows]
+        rows = [
+            dict(zip(head, [*map(str, r)] + [""] * (len(head) - len(r)), strict=False))
+            for r in rows
+        ]
+        return rows if tab == "FILES" else [r | self._known(r["ID"]) for r in rows]
 
-    def decide(self, answer, tab="Changes", **where):
-        """Choose ``answer`` in each row whose columns say this. Returns how many."""
-        head, *rows = self.grids[self.sheet][tab]
-        found = [r for r in rows if all(r[head.index(k.replace("_", " "))] == v
-                                        for k, v in where.items())]  # fmt: skip
-        for r in found:
-            r[0] = answer
+    @staticmethod
+    def _known(item):
+        for path in Path(os.environ["DRIVENORM_HOME"]).glob("accounts/*/changes.sqlite"):
+            with closing(sqlite3.connect(path)) as db:
+                for raw, outcome, detail in db.execute(
+                    "SELECT proposal, outcome, detail FROM items WHERE id = ?", (item,)
+                ):
+                    if raw:
+                        p = Proposal.from_json(raw)
+                        return {
+                            "Check": p.check, "Change": p.change, "Now": exact(p.now),
+                            "Proposed": exact(p.then), "Where": p.where, "Places": p.count,
+                            "Operation": OPERATIONS[p.operation], "Evidence": p.why,
+                            "Judged by": p.basis, "Please note": p.note, "Folder": p.folder,
+                            "Outcome": f"{outcome}: {detail}" if detail else outcome,
+                        }  # fmt: skip
+        return {}
+
+    def decide(self, answer, tab="FINDINGS", **where):
+        """Choose ``answer`` in each row of which this is so. Returns how many."""
+        column = self.grids[self.sheet][tab][0].index(
+            "Decision" if tab == "FINDINGS" else "File decision")  # fmt: skip
+        found = [n for n, r in enumerate(self.rows(tab), 1)
+                 if all(r.get(k.replace("_", " ")) == v for k, v in where.items())]  # fmt: skip
+        for n in found:
+            self.grids[self.sheet][tab][n][column] = answer
         return len(found)
 
     @property
@@ -959,8 +996,8 @@ def sign_in(monkeypatch, home, google, write=True):
         drive, "build", lambda *_, credentials, **__: google.seen_with(credentials.scopes)
     )
     monkeypatch.setattr(drive, "SECONDS_PER_SHEETS_READ", 0)
-    monkeypatch.setattr(drive.Drive, "execute", lambda self, request, once=False: (
-        drive.execute(request, once=once)))  # fmt: skip
+    monkeypatch.setattr(drive.Drive, "execute", lambda self, request, **how: (
+        drive.execute(request, **how)))  # fmt: skip
     return google
 
 

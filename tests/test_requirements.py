@@ -233,8 +233,8 @@ WAYS = {
     "separator in a name": Way(
         "name separator", rule("name separator", allowed=["colon"]),
         lambda: doc("x"), lambda: doc("x"),
-        [("", "Exam - Unit 1", "Exam: Unit 1")], lambda s: None, None,
-        name="Exam - Unit 1", good_name="Exam: Unit 1"),
+        [("", "Quiz - Part 1", "Quiz: Part 1")], lambda s: None, None,
+        name="Quiz - Part 1", good_name="Quiz: Part 1"),
     "tag in a name": Way(
         "name marker", rule("name marker", allowed=[]),
         lambda: doc("x"), lambda: doc("x"),
@@ -290,8 +290,8 @@ def test_approved_it_is_changed_and_checked(world, home, capsys, way):  # noqa: 
     sim = way.bad()
     kept = way.keeps(sim)
     seen(world, home, capsys, way, sim, way.name)
-    world.decide("Approved")
-    world.decide("Rejected", Operation=HAND)
+    world.decide("Approve")
+    world.decide("Reject", Operation=HAND)
     code, said = apply(capsys)
     assert code == 0, said
     now = world.content[ODD]
@@ -306,7 +306,7 @@ def test_approved_it_is_changed_and_checked(world, home, capsys, way):  # noqa: 
 def test_rejected_it_stays_and_is_not_proposed_again(world, home, capsys, way):  # noqa: F811
     seen(world, home, capsys, way, way.bad(), way.name)
     held = repr(world.content[ODD].__dict__)
-    world.decide("Rejected")
+    world.decide("Reject")
     code, said = apply(capsys)
     assert code == 0, said
     assert touched(world) == [] and repr(world.content[ODD].__dict__) == held
@@ -423,8 +423,8 @@ def test_no_two_tabs_get_the_same_name(world, home, capsys, names):  # noqa: F81
     text = rule("several tab names", allowed=["Tab 1"])
     rows = look_at(world, home, capsys, "several tab names", text, tabs(*names))
     assert len(rows) == sum(n != "Tab 1" for n in names)
-    world.decide("Approved")
-    world.decide("Rejected", Operation=HAND)
+    world.decide("Approve")
+    world.decide("Reject", Operation=HAND)
     assert apply(capsys)[0] == 0
     after = titles(world.content[ODD])
     assert after.count("Tab 1") == 1 and len(after) == 2
@@ -576,7 +576,7 @@ def test_which_columns_can_become_checkboxes(world, home, capsys, cells, why):  
         return
     assert row["Proposed"].startswith("checkboxes")
     before = world.content[ODD].text
-    world.decide("Approved")
+    world.decide("Approve")
     code, said = apply(capsys)
     assert code == 0, said
     assert world.content[ODD].text == before
@@ -668,7 +668,7 @@ def test_how_many_rows_stay(world, home, capsys, cells, more, left):  # noqa: F8
     text = rule("unused grid", allowed=[])
     look_at(world, home, capsys, "unused grid", text, sheet(cells, 20, 3, **more), SHEET)
     before = world.content[ODD].text
-    world.decide("Approved")
+    world.decide("Approve")
     code, said = apply(capsys)
     assert code == 0, said
     assert world.content[ODD].size["Log"]["ROWS"] == left and world.content[ODD].text == before
@@ -680,7 +680,7 @@ def test_a_formula_that_gives_something_else_afterwards_is_no_success(
     cells = grid() | {(0, 1): Cell(lambda b: b.size["Log"]["ROWS"], formula="=SUM(A:A)")}
     text = rule("unused grid", allowed=[])
     look_at(world, home, capsys, "unused grid", text, sheet(cells, 20, 3), SHEET)
-    world.decide("Approved")
+    world.decide("Approve")
     code, said = apply(capsys)
     assert code == 1 and "the result of a formula changed (Log!B1)" in said
 
@@ -688,7 +688,7 @@ def test_a_formula_that_gives_something_else_afterwards_is_no_success(
 def test_a_tab_that_was_filled_in_the_meantime_keeps_its_rows(world, home, capsys):  # noqa: F811
     text = rule("unused grid", allowed=[])
     look_at(world, home, capsys, "unused grid", text, sheet(grid(), 20, 3), SHEET)
-    world.decide("Approved")
+    world.decide("Approve")
     world.edit(ODD, lambda b: b.tabs["Log"].update({(15, 0): Cell("new")}))
     assert apply(capsys)[0] == 1
     assert world.content[ODD].shows("Log", (15, 0)) == "new"

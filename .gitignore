@@ -16,20 +16,34 @@ htmlcov/
 .vscode/
 .DS_Store
 
-# Anything that could hold a sign-in or someone's Drive contents. The tool keeps
-# these in ~/.config/drivenorm; this is a second line of defense.
-**/credentials*.json
-**/client_secret*.json
-**/token*.json
-*.sqlite*
+# Anything that could hold a sign-in or someone's Drive contents. The tool keeps these in
+# ~/.config/drivenorm and refuses to save them in a repository; this is a second line of
+# defense. Data files are left out whatever they are called, except the made-up ones.
+*.json
+!/benchmark/*.lock.json
+!/benchmark/results/*.json
+*.txt
+!/constraints.txt
+!/docs/demo.txt
+!/examples/my-rules.txt
+*.toml
+!/pyproject.toml
+!/examples/live-test.toml
+!/examples/rules.toml
 *.csv
+*.tsv
+*.sqlite*
+*.lock
+*.log
+*.pdf
 *.docx
 *.xlsx
-!tests/data/*.docx
-!tests/data/*.xlsx
+*.pptx
+!/tests/data/*.docx
+!/tests/data/*.xlsx
+!/tests/data/*.pptx
 *.gdoc
 *.gsheet
-/rules.toml
-/my-rules.txt
+*.gslides
 .env*
 .claude/

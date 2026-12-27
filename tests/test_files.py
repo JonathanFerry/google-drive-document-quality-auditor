@@ -80,7 +80,7 @@ def review(google, home, capsys, rules="", *args):
 
 
 def approve_all(google, capsys):
-    google.decide("Approved")
+    google.decide("Approve")
     return apply(capsys)
 
 
@@ -233,8 +233,8 @@ def test_a_spreadsheet_is_changed_in_place(world, home, capsys):
         "Log!A1", "Log!A2"}  # fmt: skip
     (formula,) = [r for r in rows if r["Operation"] == "for you to do by hand"]
     assert "a formula makes this text" in formula["Please note"]
-    world.decide("Approved")
-    world.decide("Done by hand", Operation="for you to do by hand")
+    world.decide("Approve")
+    world.decide("Done manually", Operation="for you to do by hand")
     code, said = apply(capsys)
     assert code == 0, said  # the formula shows the new text by itself
     sim = world.content["spreadsheet-to-change"]
@@ -247,8 +247,8 @@ def test_a_formula_that_compares_the_text_gets_it_back(world, home, capsys):
     count = Cell(lambda b: int(b.shows("Log", (0, 0)) == "Start — end"), formula='=COUNTIF(A1,"…")')
     world.add("spreadsheet-to-change", "Log #1", book(cells={(3, 3): count}), "folder-Notes", SHEET)
     review(world, home, capsys)
-    world.decide("Approved", Operation="replace text")
-    world.decide("Approved", Operation="change formatting")
+    world.decide("Approve", Operation="replace text")
+    world.decide("Approve", Operation="change formatting")
     code, said = apply(capsys)
     assert code == 1 and "the result of a formula changed (Log!D4)" in said
     sim = world.content["spreadsheet-to-change"]
@@ -261,7 +261,7 @@ def test_a_crash_does_not_hide_that_a_formula_changed(world, home, capsys, monke
     count = Cell(lambda b: int(b.shows("Log", (0, 0)) == "Start — end"), formula='=COUNTIF(A1,"…")')
     world.add("spreadsheet-to-change", "Log #1", book(cells={(3, 3): count}), "folder-Notes", SHEET)
     review(world, home, capsys)
-    world.decide("Approved", Operation="replace text")
+    world.decide("Approve", Operation="replace text")
     real = writing.edit
 
     def crash(*args):
@@ -273,16 +273,17 @@ def test_a_crash_does_not_hide_that_a_formula_changed(world, home, capsys, monke
     assert run(capsys, "apply", "--confirm", code)[0] == 130
     monkeypatch.setattr(writing, "edit", real)
     code, said = apply(capsys)
-    assert code == 1 and "the result of a formula changed" in said
+    assert code == 1 and "the result of a formula is not what it had to be" in said
+    assert "not verified" in said
 
 
 @pytest.mark.parametrize("error", [committed(LOST), LOST, committed(http_error(502))])
 def test_a_lost_answer_for_a_spreadsheet(world, home, capsys, error):
     world.add("spreadsheet-to-change", "Log #1", book(), "folder-Notes", SHEET)
     review(world, home, capsys)
-    world.decide("Rejected", Operation="for you to do by hand")
-    world.decide("Approved", Operation="replace text")
-    world.decide("Approved", Operation="change formatting")
+    world.decide("Reject", Operation="for you to do by hand")
+    world.decide("Approve", Operation="replace text")
+    world.decide("Approve", Operation="change formatting")
     world.fail["batch", "spreadsheet-to-change"] = [error]
     code, said = apply(capsys)
     assert code == 0, said
@@ -293,7 +294,7 @@ def test_someone_who_types_while_a_spreadsheet_is_changed_is_noticed(world, home
     """Google cannot refuse a change of a spreadsheet that is no longer the same."""
     world.add("spreadsheet-to-change", "Log #1", book(), "folder-Notes", SHEET)
     review(world, home, capsys)
-    world.decide("Approved", Operation="replace text")
+    world.decide("Approve", Operation="replace text")
     fid = "spreadsheet-to-change"
     world.before["batch", fid] = lambda: world.edit(
         fid, lambda b: b.tabs["Log"].update({(5, 5): Cell("typed")}))  # fmt: skip
@@ -402,7 +403,7 @@ def test_an_office_file_becomes_one_google_file(world, home, capsys, name):
 def test_without_approval_of_the_conversion_nothing_in_the_file_is_changed(world, home, capsys):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved", Check="dash")
+    world.decide("Approve", Check="dash")
     said = run(capsys, "preview")[1]
     assert "wait for a conversion that is not approved" in said
     code, _ = apply(capsys)
@@ -568,7 +569,7 @@ def test_a_conversion_that_was_interrupted_goes_on(world, home, capsys, monkeypa
     """Wherever it stops: there is always one good file, and in the end exactly one."""
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     code = code_of(run(capsys, "preview")[1])
     real = getattr(writing, step)
 
@@ -618,7 +619,7 @@ def test_a_converted_file_that_someone_changed_is_never_thrown_away(
 ):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
     code = code_of(run(capsys, "preview")[1])
     real = writing.trash
     monkeypatch.setattr(writing, "trash", lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
@@ -643,7 +644,7 @@ def test_a_google_file_of_the_same_name_is_in_the_way(world, home, capsys):
 def test_rejecting_a_conversion_keeps_the_file_and_is_remembered(world, home, capsys):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Rejected")
+    world.decide("Reject")
     assert apply(capsys)[0] == 0
     assert kept(world)
     assert "nothing to propose" in run(capsys, "review", "--all")[1]

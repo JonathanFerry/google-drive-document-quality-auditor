@@ -33,7 +33,7 @@ from drivenorm.drive import FORMATS, GOOGLE_SHEET, OFFICE, Json
 from drivenorm.facts import FileFacts
 from drivenorm.normalize.book import Book
 from drivenorm.normalize.models import UNSURE, Spot, clipped, shown
-from drivenorm.normalize.words import TEXT_CHECKS, replacements
+from drivenorm.normalize.words import TEXT_CHECKS, instances, nth
 from drivenorm.readers import gdoc, gslides
 from drivenorm.readers.excel import _color
 from drivenorm.readers.local import read_office
@@ -618,10 +618,11 @@ def spots(facts: Texts, check: str, value: str, wanted: str) -> list[Spot]:
                      content=f"{check}: {value}")]  # fmt: skip
     found = []
     for where, text in facts.texts:
-        sure, unsure = replacements(check, value, wanted, text)
-        if sure and not unsure:
-            now, then = shown(text, sure)
-            found.append(Spot(where, now, then, count=len(sure), content=text))
-        elif sure or unsure:
-            found.append(Spot(where, clipped(text, 0), "", (), UNSURE, content=text))
+        places = instances(check, value, wanted, text)
+        for n, (start, changes, key) in enumerate(places, 1):
+            here = nth(where, n, len(places))
+            if changes:
+                found.append(Spot(here, *shown(text, changes), content=key))
+            else:
+                found.append(Spot(here, clipped(text, start), "", (), UNSURE, content=key))
     return found

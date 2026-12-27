@@ -1,0 +1,11 @@
+# The rules for the test against real Google (docs/live-test.md).
+
+[[rule]]
+feature = "dash"
+forbidden = ["em dash"]
+use = "hyphen"
+
+[[rule]]
+feature = "name numbering"
+forbidden = ["(1)"]
+use = "#1"

@@ -17,6 +17,8 @@ Neither lets the program change, move, share or delete any other file. Google en
 
 Google has no smaller permission that can edit a file this tool did not make. So the limits are in the program: this sign-in is kept in a file of its own, only `apply` opens it, and only once an approved change has to be made. It must belong to the same account. All requests that change your files are in one module, `google.py`, and none of them deletes: files go to the trash at most. Tests check each of these. `drivenorm logout-write` removes it.
 
+The permission would also reach files that others share with you. The program leaves those alone: a file has to belong to you and be in your own My Drive, and that is looked up again right before a change.
+
 "Seeing all your files" is a lot. `drive.file` alone would not do, because it hides every file that this tool did not make.
 
 ## What leaves your computer
@@ -62,7 +64,22 @@ CI checks them against the public vulnerability list, and `constraints.txt` fixe
 
 ## This repository
 
-It holds made-up data only. `scripts/leak_guard.py` refuses sign-ins, email addresses, links to Google files, scans and documents. CI runs it over every version of every file.
+It holds made-up data only. Three things keep it so:
+
+1. **The program saves outside.** Sign-ins, rules, scans and the baseline go to `~/.config/drivenorm`, and saving anything inside a git repository is refused.
+2. **Git leaves data files out.** `.gitignore` leaves out every JSON, CSV, text, TOML, Office and database file, whatever its name, except the made-up ones.
+3. **`scripts/leak_guard.py` checks the rest.** It lets through only the kinds of file that belong here, each in its place. In them it looks for sign-ins, email addresses, home folders, links to Google files and folders, their IDs, and data that only a report or a scan has. It also opens the made-up Office files and looks at who made them. It checks what git would commit and what is on the disk. CI runs it over every version of every file, also deleted ones, and over commits, branches and tags.
+
+On the owner's computer it can also look for the names of real files and folders:
+
+```bash
+python scripts/leak_guard.py --words-from-scan  # writes ~/.config/drivenorm/private-words.txt
+python scripts/leak_guard.py --history
+```
+
+That list never leaves the computer, so CI runs without it. The guard says in which line a problem is and of what kind, but not what it found.
+
+**What it can't find:** private text that is not on the list, names of fewer than 8 characters or of one word, a name that was reworded, and text inside pictures. It is a net under careful work, not a proof.
 
 ## Not for
 

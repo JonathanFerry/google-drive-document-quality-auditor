@@ -1,17 +1,17 @@
 cff-version: 1.2.0
 message: "If you use or build on this software, please cite it as below."
-title: "drive-normalizer"
+title: "google-drive-document-quality-auditor"
 abstract: >-
-  Conformance auditing for Google Drive and Office files: learns the formatting, naming and
-  filing conventions of a document collection, reports deviations with evidence, and applies
-  only the changes a person approved, each verified afterwards.
+  Python pipeline for document quality auditing and normalization in Google Drive, with learned
+  and configurable standards, evidence-based findings, human approval, and post-change
+  verification.
 type: software
 authors:
   - family-names: Ferry
     given-names: Jonathan
 repository-code: "https://github.com/JonathanFerry/google-drive-document-quality-auditor"
 license: Apache-2.0
-version: 0.4.0
+version: 0.5.0
 keywords:
   - document-conformance
   - data-integrity

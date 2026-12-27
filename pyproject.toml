@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "drive-normalizer"
-version = "0.4.0"
-description = "Conformance auditing for Google Drive and Office files: learns a collection's conventions and reports deviations with evidence, and applies only the changes a person approved."
+name = "google-drive-document-quality-auditor"
+version = "0.5.0"
+description = "Document quality auditing and normalization in Google Drive, with learned and configurable standards, evidence-based findings, human approval, and post-change verification."
 keywords = ["document conformance", "quality control", "data integrity", "google drive", "audit"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -38,6 +38,7 @@ dev = [
     "pytest>=8",
     "pytest-cov>=5",
     "pytest-timeout>=2.3",
+    "pytest-xdist>=3.5",
     "ruff==0.17.8",
 ]
 
@@ -74,6 +75,7 @@ disallow_untyped_calls = false  # google-auth has types, but not for these calls
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 60
+markers = ["waits_for_the_disk: the databases save as they do for a person"]
 filterwarnings = ["error", "ignore::DeprecationWarning:google.*", "ignore::DeprecationWarning:httplib2.*"]
 
 [tool.coverage.run]

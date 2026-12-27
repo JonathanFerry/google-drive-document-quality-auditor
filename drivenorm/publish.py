@@ -31,7 +31,7 @@ from drivenorm.drive import (
     Drive,
     DriveError,
 )
-from drivenorm.report import tables, without_times
+from drivenorm.report import ABOUT, VISIBLE, WIDTHS, linked, links, tables, without_times
 
 Rows = list[list[str]]
 
@@ -61,6 +61,7 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
     remember(report["id"])
     try:
         fill(drive, report["id"], tabs, font)
+        _present(drive, report["id"], links(audit))
         body = {"name": title, "properties": {STATE_KEY: "complete"}}
         drive.execute(drive.drive.files().update(fileId=report["id"], body=body, fields="id"))
     except HttpError as error:
@@ -69,6 +70,36 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
             f"'{report['name']}'. Run the same check again to finish it"
         ) from error
     return str(report["webViewLink"]), True
+
+
+def _present(drive: Drive, fid: str, opens: dict[str, list[str]]) -> None:
+    """Two tabs to read, with links to the files. The full evidence is in hidden ones."""
+    api = drive.sheets.spreadsheets()
+    book = drive.execute(api.get(spreadsheetId=fid, fields="sheets.properties(sheetId,title)"))
+    ids = {s["properties"]["title"]: s["properties"]["sheetId"] for s in book["sheets"]}
+    requests: list[dict[str, Any]] = [
+        {"updateSheetProperties": {"properties": {"sheetId": n, "hidden": True},
+                                   "fields": "hidden"}}
+        for title, n in ids.items() if title not in VISIBLE
+    ]  # fmt: skip
+    whole = {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}
+    for title, widths in WIDTHS.items():
+        tab = {"sheetId": ids[title]}
+        requests.append({"repeatCell": {
+            "range": tab, "cell": {"userEnteredFormat": whole},
+            "fields": "userEnteredFormat(wrapStrategy,verticalAlignment)"}})  # fmt: skip
+        for n, width in enumerate(widths):
+            requests.append({"updateDimensionProperties": {
+                "range": tab | {"dimension": "COLUMNS", "startIndex": n, "endIndex": n + 1},
+                "properties": {"pixelSize": width}, "fields": "pixelSize"}})  # fmt: skip
+        for start in range(0, len(opens[title]), BATCH):
+            requests.append({"updateCells": {
+                "start": tab | {"rowIndex": start + 1, "columnIndex": 0},
+                "rows": [{"values": [linked(url)]} for url in opens[title][start : start + BATCH]],
+                "fields": "userEnteredFormat.textFormat.link"}})  # fmt: skip
+    links = [r for r in requests if "updateCells" in r]  # tens of thousands are many MB
+    for some in ([r for r in requests if r not in links], *([r] for r in links)):
+        drive.execute(api.batchUpdate(spreadsheetId=fid, body={"requests": some}))
 
 
 def find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
@@ -180,7 +211,7 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
                     body={"values": rows[start : start + BATCH]},
                 )
             )
-        if trimmed(stored(drive, fid, title) or []) != trimmed(rows):
+        if trimmed(stored(drive, fid, title) or []) != trimmed([[*map(str, r)] for r in rows]):
             raise DriveError(
                 f"The report's tab '{title}' is not what was sent. "
                 "Run the same check again to finish it"
@@ -195,7 +226,7 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
                 {"repeatCell": {"range": area, "cell": {"userEnteredFormat": style},
                                 "fields": "userEnteredFormat.textFormat(fontFamily,bold)"}}
             )  # fmt: skip
-        if title != "About":
+        if title != ABOUT:
             requests.append({"setBasicFilter": {"filter": {"range": sheet}}})
     change(requests)
 

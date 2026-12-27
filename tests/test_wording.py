@@ -231,9 +231,9 @@ def test_a_report_longer_than_one_request(monkeypatch, tmp_path, capsys):
     google.change("document-number-003", doc_json("One\u2014two."))
     assert run(capsys, "check", "--all", "--sheet")[0] == 0
     (made,) = google.made
-    names = [row[1] for row in google.grids[made["id"]]["Files"]]
+    names = [row[1] for row in google.grids[made["id"]]["Files details"]]
     assert names == ["File", *sorted(f"Day #{n}" for n in range(14))]
-    assert google.grids[made["id"]]["Findings"][0] == report.COLUMNS
+    assert google.grids[made["id"]]["Findings details"][0] == report.COLUMNS
     assert run(capsys, "check", "--all", "--sheet")[1].count("https://") == 1
     assert len(google.made) == 1
 

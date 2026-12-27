@@ -34,13 +34,13 @@ from drivenorm.drive import (
     token_account,
 )
 from drivenorm.features import CHECKS
-from drivenorm.files import write_private
+from drivenorm.files import InRepository, outside_repositories, write_private
 from drivenorm.normalize import commands as normalize
 from drivenorm.normalize.ledger import Ledger
 from drivenorm.publish import publish
 from drivenorm.readers.local import Unreadable, new_facts, read_path
 from drivenorm.rules import RulesError, load_rules, parse_rules, to_toml
-from drivenorm.scan import scan
+from drivenorm.scan import refresh_scope, scan
 from drivenorm.store import (
     UNREADABLE,
     BaselineInfo,
@@ -107,10 +107,8 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("target", nargs="*", help="a Drive link, or a .docx, .xlsx or .pptx file")
     check.add_argument("--all", action="store_true", help="check your whole Drive")
     check.add_argument("--folder", metavar="PATH", help="check one folder, e.g. Reports/2025")
-    check.add_argument("--shared", action="store_true",
-                       help="allow a link to a file that belongs to someone else")  # fmt: skip
-    check.add_argument("--csv", type=Path, metavar="FILE", help="save the findings as CSV")
-    check.add_argument("--json", type=Path, metavar="FILE", help="save the full record as JSON")
+    check.add_argument("--csv", type=_path, metavar="FILE", help="save the findings as CSV")
+    check.add_argument("--json", type=_path, metavar="FILE", help="save the full record as JSON")
     check.add_argument("--sheet", action="store_true", help="save it as a new Google Sheet")
 
     review = commands.add_parser("review", help="propose changes in a temporary Google Sheet")
@@ -195,11 +193,17 @@ class Session:
             )
         return info
 
-    def baseline(self) -> Baseline:
+    def learned(self) -> tuple[Baseline, BaselineInfo | None]:
+        """The baseline as it is now, and what a report says about it. Ask after the scan: a
+        scan takes out files that left your My Drive."""
         rules = load_rules(rules_file())
         if not self.signed_in:
-            return Baseline(rules)
-        return Baseline(rules, self.store.baseline(), self.store.places())
+            return Baseline(rules), None
+        info, files = self.store.learned()
+        return Baseline(rules, files, self.store.places()), info
+
+    def baseline(self) -> Baseline:
+        return self.learned()[0]
 
     def close(self) -> None:
         if self._store:
@@ -213,6 +217,8 @@ NONE_RECORDED = "no baseline was recorded"
 
 def run_learn(session: Session, refresh: bool, allow_incomplete: bool) -> int:
     old = session.store.baseline_info()
+    if old and not refresh and not old.current:
+        session.baseline_info()  # says that it is out of date, and what to do
     if old and not refresh:
         print(f"Your baseline was recorded on {old.recorded[:10]}. To replace it: "
               "drivenorm learn --refresh")  # fmt: skip
@@ -224,7 +230,7 @@ def run_learn(session: Session, refresh: bool, allow_incomplete: bool) -> int:
         print(f"\n{missed:,} files could not be read, so {said}. Run this again, or accept the "
               "gaps with --allow-incomplete")  # fmt: skip
         return 1
-    print("\n" + report.describe_baseline(session.baseline(), session.store.baseline_info()))
+    print("\n" + report.describe_baseline(*session.learned()))
     return 1 if missed else 0
 
 
@@ -283,8 +289,8 @@ def read_target(path: Path, max_rows: int) -> FileStatus:
         return replace(status_of(facts), status=UNREADABLE, detail=str(error), facts=None)
 
 
-def read_link(session: Session, target: str, shared: bool) -> FileStatus:
-    meta = session.drive.get_file(target, shared)
+def read_link(session: Session, target: str) -> FileStatus:
+    meta = session.drive.get_file(target)
     try:
         return status_of(session.drive.read(meta))
     except Unreadable as error:
@@ -307,6 +313,8 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
     for path in (args.csv, args.json):
         if path and path.exists():
             raise DriveError(f"{path} already exists and is not replaced. Choose another name")
+        if path:
+            outside_repositories(path)
     one, other = (str(p.resolve()).casefold() if p else "" for p in (args.csv, args.json))
     if one and one == other:
         raise DriveError("--csv and --json need two different files")
@@ -314,20 +322,19 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
     files = [read_target(p, args.max_rows) for p in local]
 
     needs_scan = args.all or args.folder
-    info, missed = None, 0
+    missed = 0
     if needs_scan or remote or session.signed_in:
-        info = session.baseline_info() if session.signed_in else None
-        first_time = info is None
+        first_time = not (session.signed_in and session.baseline_info())
         if needs_scan or first_time:
             if first_time:
                 print("First run: recording how your Drive looks now, as the baseline")
             missed = scan(session.drive, session.store, "if complete" if first_time else "no")
-            if first_time:
-                info = session.store.baseline_info()
             print()
             if first_time and missed:
                 print(f"{missed:,} files could not be read, so {NONE_RECORDED}")
-    baseline = session.baseline()
+        else:
+            refresh_scope(session.drive, session.store)
+    baseline, info = session.learned()
     if not len(baseline):
         said = "only your rules apply" if baseline.rules.rules else "nothing can be compared"
         todo = "drivenorm learn" if session.signed_in else "drivenorm login, then drivenorm learn"
@@ -343,7 +350,7 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
         if not scanned:
             raise DriveError(f"No files that can be checked in {args.folder or 'your Drive'}")
         files += scanned
-    files += [read_link(session, t, args.shared) for t in remote]
+    files += [read_link(session, t) for t in remote]
     files = list({f.file_id: f for f in files}.values())
 
     audit = run_audit(
@@ -370,7 +377,13 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
     return 0 if audit.complete and (info or not missed) else 1
 
 
+def _path(text: str) -> Path:
+    return Path(text).expanduser()  # a shell leaves the ~ of --csv=~/a.csv
+
+
 def run(args: argparse.Namespace) -> int:
+    if args.command not in ("demo", "features"):
+        outside_repositories(home())  # before any sign-in or reading
     if args.command == "login":
         if not args.client_file.is_file():
             raise DriveError(f"No such file: {args.client_file}")
@@ -404,10 +417,10 @@ def run(args: argparse.Namespace) -> int:
         if args.command == "learn":
             return run_learn(session, args.refresh, args.allow_incomplete)
         if args.command == "baseline":
-            info = session.store.baseline_info()
-            if not info:
+            if not session.store.baseline_info():
                 raise DriveError("No baseline yet. Run: drivenorm learn")
-            print(report.describe_baseline(session.baseline(), info))
+            refresh_scope(session.drive, session.store)
+            print(report.describe_baseline(*session.learned()))
             return 0
         if args.command == "check":
             return run_check(session, args)
@@ -436,7 +449,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return run(args)
-    except (DriveError, RulesError, StoreError, Unreadable) as error:
+    except (DriveError, RulesError, StoreError, Unreadable, InRepository) as error:
         print(f"drivenorm: {report.printable(str(error))}", file=sys.stderr)
         return 2
     except sqlite3.Error as error:  # a full disk, or another run that holds on to the store

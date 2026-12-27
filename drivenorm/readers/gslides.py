@@ -139,6 +139,8 @@ class _Deck:
         color = from_google(style("foregroundColor"))
         if "link" in own:
             add("link color", color or "no color set", where=where, snippet=text)
+            if not style("underline"):
+                add("link without underline", "no underline", where=where, snippet=text)
         elif color:
             add("text color", color, n, where=where, snippet=text)
         elif why := unresolved(style("foregroundColor"), self.scheme, "text"):
