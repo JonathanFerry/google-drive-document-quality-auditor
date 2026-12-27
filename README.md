@@ -125,7 +125,7 @@ A cell in the Sheet never changes a file by itself, "Pending" is never an approv
 
 ## Tests
 
-2,347 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+2,349 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 

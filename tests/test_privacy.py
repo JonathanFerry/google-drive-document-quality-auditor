@@ -389,3 +389,37 @@ def test_a_home_folder_that_is_a_repository_still_works(checkout, monkeypatch):
     (checkout / "sub" / ".git").write_text("gitdir: elsewhere", "utf-8")  # a worktree
     with pytest.raises(InRepository):
         outside_repositories(checkout / "sub" / "a.csv")
+
+
+def test_all_files_are_read_with_one_process(tmp_path, monkeypatch):
+    """One for each file took more than a minute on a slow Windows computer."""
+    git(tmp_path, "init", "-q")
+    files = {f"file-{n}.txt": f"text {n}\n".encode() for n in range(20)} | {
+        "empty.txt": b"", "no-end.txt": b"no line end", "bytes.bin": b"\0\r\n\xff\n\n",
+        "looks-like-git.txt": b"0123456789012345678901234567890123456789 blob 5\nabcde\n",
+        "the-same.txt": b"text 1\n"}  # fmt: skip
+    for name, held in files.items():
+        (tmp_path / name).write_bytes(held)
+    git(tmp_path, "-c", "core.autocrlf=false", "add", ".")
+    monkeypatch.chdir(tmp_path)
+    started, real = [], leak_guard.subprocess.run
+
+    def counted(args, **more):
+        started.append(args)
+        return real(args, **more)
+
+    monkeypatch.setattr(leak_guard.subprocess, "run", counted)
+    assert dict(leak_guard.tracked()) == files
+    assert len(started) == 2  # the list of files, and what they hold
+
+
+def test_a_version_that_git_cannot_give_is_not_passed_over(tmp_path, monkeypatch):
+    git(tmp_path, "init", "-q")
+    (tmp_path / "a.txt").write_text("text", "utf-8")
+    git(tmp_path, "add", ".")
+    (held,) = [p for p in (tmp_path / ".git" / "objects").glob("??/*") if p.is_file()]
+    held.chmod(0o600)
+    held.unlink()
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="git could not give version"):
+        leak_guard.tracked()
