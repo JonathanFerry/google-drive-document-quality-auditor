@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -128,7 +129,8 @@ def test_approved_changes_are_made_in_the_same_file_and_the_sheet_goes(world, ho
     # The record stays, the texts do not.
     raw = ledger_of(home).read_bytes() + b"".join(
         p.read_bytes() for p in ledger_of(home).parent.glob("changes.sqlite-*"))  # fmt: skip
-    held = sqlite3.connect(ledger_of(home)).execute("SELECT proposal, edits FROM items").fetchall()
+    with closing(sqlite3.connect(ledger_of(home))) as db:
+        held = db.execute("SELECT proposal, edits FROM items").fetchall()
     assert set(held) == {("", "[]")} and b"Closed" not in raw
     history = run(capsys, "history")[1]
     assert history.count("applied and verified") == 3 and "Version history" in history
