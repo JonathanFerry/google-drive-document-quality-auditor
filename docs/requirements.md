@@ -22,13 +22,13 @@ One row for each kind of requirement a person can have about their files. "Rule"
 
 | Requirement | Check | Files | Detected | Corrected | Basis | Limits and wrong guesses |
 |---|---|---|---|---|---|---|
-| Hidden characters | `hidden character` | all | yes, 14 kinds | in Google files | rule, learned | Left alone: joiners in Persian, Hindi or emoji, direction marks in right-to-left text, zero-width spaces in Thai. By hand: no-break spaces as French uses them, or that indent a line |
+| Hidden characters | `hidden character` | all | yes, 14 kinds | in Google files | rule, learned | Left alone: joiners in Persian, Hindi or emoji, direction marks in right-to-left text, zero-width spaces in Thai. So are no-break spaces before `:` or `%`, or in 10 000, as French and others write them. By hand: those that indent a line |
 | Fonts | `font`, `font of empty cells` | all | yes | in Google files | rule, learned | A font you hardly use comes first in the report. Why a font is there, such as an old export, can't be known |
-| Arrows | `arrow` | all | yes | in Google files | rule, learned | By hand: arrows in code and formulas, and `=>`, unless your rule says what it stands for |
+| Arrows | `arrow` | all | yes | in Google files | rule, learned | By hand: arrows in code and formulas, arrows to the left, and `=>`, unless your rule says what it stands for |
 | Typed bullets | `typed bullet` | all | in part | by hand | heuristic | A bullet sign at the start of a line. Letters and signs that also mean something else (`-`, `+`, `o`, ✓) count only on two lines in a row, so a list of one is missed |
 | Bullet symbols by level | `bullet` | documents, slides | yes | by hand | rule, learned | Google can only set whole sets of bullets, and would rebuild the list |
-| Dividing lines that are not real ones | `separator` | Google Docs | in part | by hand | heuristic | Seen: paragraph borders, empty tables of one row, typed lines such as `-----`. Not seen: drawings and pictures of a line. No program can insert Google's horizontal line |
-| Headings that hold no words | `heading without text` | Google Docs | yes | yes, to Normal text | rule, learned | A line, a picture or nothing in a heading style. Headings with words are never touched, and an outline is not reorganized |
+| Dividing lines that are not real ones | `separator` | Google Docs | in part | by hand | heuristic | Seen: paragraph borders, empty tables of one cell, typed lines such as `-----`. `____` counts as a place to write in. Not seen: drawings and pictures of a line. No program can insert Google's horizontal line |
+| Headings that hold no words | `heading without text` | Google Docs | yes | yes, to Normal text | rule, learned | A line, a picture or nothing in a heading style. By hand if there are spaces too. Headings with words are never touched, and an outline is not reorganized |
 | Long headings | `long heading` | documents | yes | by hand | learned, rule | Length proves nothing, so this is only a hint |
 | Tab names | `tab name`, `several tab names` | Google Docs | yes | yes; with several tabs only the first | rule; for one tab also learned | Two tabs of one document never get the same name |
 | Tags such as [TBD] in the text | `placeholder` | all | yes | by hand | rule, learned | |
@@ -37,20 +37,20 @@ One row for each kind of requirement a person can have about their files. "Rule"
 
 | Requirement | Check | Detected | Corrected | Basis | Limits and wrong guesses |
 |---|---|---|---|---|---|
-| X, yes/no, TRUE/FALSE, +/- that could be checkboxes | `yes/no text` | in part | yes, if one word means yes and at most one means no | heuristic | Only a column that holds nothing else. The cells keep their words, so formulas see no difference. By hand: two spellings, `+`, words TRUE and FALSE, formulas, lists of choices, merged cells |
+| X, yes/no, TRUE/FALSE, +/- that could be checkboxes | `yes/no text` | in part | yes, if one word means yes and at most one means no | heuristic | Only a column that holds nothing else. The cells keep their words, so formulas see no difference. By hand: two spellings, `+`, no heading above, words TRUE and FALSE, formulas, lists of choices, merged cells |
 | Errors | `error cell` | yes | by hand | rule, learned | Results such as `#REF!`, and the same as typed text, and a cell that only says ERROR |
-| Empty rows and columns after the data | `unused grid` | yes | yes, by deleting them | rule, learned | Gaps inside the data stay. A formula that shows nothing counts as used. By hand: if a color, note, rule, filter, table, named or protected area, chart or formula reaches there. Not visible to a program: floating pictures, and other files that read this one |
+| Empty rows and columns after the data | `unused grid` | yes | yes, by deleting them | rule, learned | Gaps inside the data stay. A formula that shows nothing counts as used. By hand: if a color, note, rule, filter, table, pivot table, group, named or protected area, chart or formula reaches there, or if a formula could give another result with fewer rows. Results are compared afterwards. Not visible to a program: floating pictures, and other files that read this one |
 | Row height | `row height` | yes | yes | rule, learned | Google does not say what the normal height of a tab is. With a rule that allows 20 and 21 px, the untouched rows of the tab decide, and if they don't, it is by hand |
-| Columns narrower than their heading | `narrow column` | in part | yes, wider only | heuristic | The heading is the first row with two texts or more. Google does not tell how wide a text is, so the width is estimated |
+| Columns narrower than their heading | `narrow column` | in part | yes, wider only | heuristic | The heading is the first row with two texts or more. Google does not tell how wide a text is, so the width is estimated. A heading that runs on over empty cells is not cut |
 | Notes of the Excel import | `import note` | yes | yes, only that sentence | rule, learned | Your own words in the note stay. If the end of the sentence is not clear, it is by hand |
-| The same as a real comment | `import comment` | yes | by hand | rule, learned | Only the author can edit a comment, and deleting it takes the replies along |
+| The same as a real comment | `import comment` | yes | by hand | rule, learned | Only the author can edit a comment, and deleting it takes the replies along. Resolved comments are left out |
 
 ## Names
 
 | Requirement | Check | Detected | Corrected | Basis | Limits and wrong guesses |
 |---|---|---|---|---|---|
 | Your way of naming | `name style`, `name separator`, `name numbering`, `dash in name` | yes | yes | rule, or learned from each folder | `learn_since` leaves old files out of what is learned. "Boeing 737" is not taken for number 737 of a series without your rule |
-| Unusual marks: `*`, [TBD], (TBI), Copy of, draft | `name marker` | yes | signs and tags yes, words by hand | learned, or a rule | No mark is wrong by itself. It is reported if few of your files have it |
+| Unusual marks: `*`, [TBD], (TBI), Copy of, draft | `name marker` | yes | signs and tags such as [TBD] yes. Words, and tags that can belong to a title such as (USA), by hand | learned, or a rule | No mark is wrong by itself. It is reported if few of your files have it |
 | Extra spaces, Office extensions | `name spacing`, `name extension` | yes | yes | learned, rule | |
 | Place and duplicates | `location`, `duplicate name` | yes | place yes, duplicates by hand | rule, learned | |
 
