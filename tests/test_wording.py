@@ -145,7 +145,7 @@ def test_the_summary_lists_the_first_ten_and_counts_the_rest():
         "x", [status_of(f) for f in files], Baseline(Rules(), files), None, max_rows=5
     )
     shared = sum(map(len, audit.common.values()))
-    said = report.summary(audit)
+    said = report.summary(audit).split("too common to report:")[1]
     if shared > report.SHOWN:
         assert f"… and {shared - report.SHOWN:,} more" in said
     assert said.count("Google Docs: ") == min(shared, report.SHOWN) > 0
@@ -260,7 +260,7 @@ def test_a_file_that_is_not_in_the_drive_has_no_folder_to_compare_with():
     away = make(99, **{"name style": "Title"})
     assert why(away, []) == ["name style: too few comparable files"]
     away.in_drive = False
-    assert why(away, []) == []
+    assert why(away, []) == ["name style: its folder is not in your Drive"]
 
 
 def test_an_office_file_needs_a_clear_majority_of_google_files():

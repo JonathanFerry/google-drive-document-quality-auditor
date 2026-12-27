@@ -11,7 +11,7 @@ from pathlib import Path
 
 from drivenorm.audit import LIMITS, STATUSES, Audit
 from drivenorm.baseline import Baseline
-from drivenorm.compare import KIND_NAMES, Finding, percent
+from drivenorm.compare import KIND_NAMES, NOTE, Finding, percent
 from drivenorm.features import FEATURES, FOLDER, PRESENCE
 from drivenorm.files import write_private
 from drivenorm.store import PARTIAL, STALE, UNREADABLE, BaselineInfo
@@ -50,6 +50,9 @@ def summary(audit: Audit) -> str:
         lines.append(f"{audit.unsupported:,} of other types, such as PDFs, are not checked")
     if audit.baseline and audit.baseline.not_read:
         lines.append(f"The baseline misses {audit.baseline.not_read:,} files that were not read")
+    if audit.unjudged:
+        lines.append("Not judged (too few files, or no clear habit):")
+        lines += [f"  {KIND_NAMES[k]}: {', '.join(v)}" for k, v in audit.unjudged.items()]
     shared = sum(map(len, audit.common.values()))
     if shared:
         lines.append(f"{shared:,} habits differ from the norm but are too common to report:")
@@ -99,17 +102,17 @@ def to_csv(audit: Audit, path: Path) -> None:
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(COLUMNS + RUN_COLUMNS)
-    writer.writerows([_plain(v) for v in row(f) + run] for f in audit.findings)
+    notes = [
+        Finding("(all files)", "", "info", what, ", ".join(found), "", "", NOTE)
+        for what, by_kind in (
+            ("not judged", audit.unjudged),
+            ("too common to report", audit.common),
+        )
+        for found in by_kind.values()
+        if len(audit.files) > 1
+    ]
+    writer.writerows([_plain(v) for v in row(f) + run] for f in [*audit.findings, *notes])
     write_private(path, "\ufeff" + out.getvalue())  # the mark tells Excel that it is UTF-8
-
-
-def replaceable(path: Path) -> bool:
-    """Is there nothing at this place yet, or an earlier report? Any other file is kept."""
-    if not path.is_file() or not path.stat().st_size:
-        return True
-    with path.open("rb") as old:
-        start = old.read(200)
-    return start.startswith((("\ufeff" + ",".join(COLUMNS)).encode(), b'{\n "report_id"'))
 
 
 def to_json(audit: Audit, path: Path) -> None:

@@ -45,7 +45,7 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
     done = [f for f in found if f["properties"].get(STATE_KEY) == "complete"]
     for report in done:
         # Someone may have changed it since. Then it is theirs: leave it, and make a new one.
-        if _same(drive, report["id"], "Findings", tabs["Findings"]):
+        if all(_same(drive, report["id"], title, rows) for title, rows in tabs.items()):
             return str(report["webViewLink"]), False
     unfinished = [f for f in found if f not in done]
     report = (
@@ -79,6 +79,7 @@ def _same(drive: Drive, fid: str, title: str, rows: Rows) -> bool:
     store them in another way."""
 
     def plain(rows: Rows) -> Rows:
+        rows = [["Created"] if r[:1] == ["Created"] else r for r in rows]  # it is another run
         cells = [["".join(c for c in v if c.isprintable() and c != " ") for v in r] for r in rows]
         return [r[: max((n + 1 for n, v in enumerate(r) if v), default=0)] for r in cells]
 

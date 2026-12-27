@@ -72,6 +72,13 @@ from tests.test_statistics import flagged, make
         "Remove quotes",
         "Replace spaces with non-breaking spaces",
         "Fix links",
+        "Remove em dashes in bullets",
+        "Remove curly quotes in comments",
+        "Use Georgia bullets",
+        "Use Georgia in empty rows",
+        "Use Georgia for numbers",
+        "Remove em dashes and smart quotes",
+        "Replace em dashes and curly quotes with -",
     ],
 )
 def test_what_is_not_fully_understood_is_not_used(line):
@@ -92,6 +99,8 @@ def test_what_is_not_fully_understood_is_not_used(line):
         ("Replace Arial with Georgia in Docs", "font in Docs: never Arial"),
         ("Replace all fonts with Georgia in Docs", "font in Docs: only Georgia"),
         ("Change #ff0000 links to #1155cc", "link color: never #ff0000"),
+        ("Replace #ff0000 and #ee0000 with #1155cc", "text color: never #ff0000 or #ee0000"),
+        ("Use Arial instead of Georgia", "font: only Arial"),
         ("Remove #ff0000 links", "link color: never #ff0000"),
         ("Change links to #1155cc", "link color: only #1155cc"),
         ("Replace [TBD] with [TBI]", "placeholder: never [TBD]"),
@@ -108,7 +117,8 @@ def test_one_unknown_word_is_enough_to_refuse_a_line():
     """However a limit is phrased, its words are not in the list of known ones."""
     known = ["Replace em dash with -", "Use Georgia in Docs", "Remove smart quotes from Sheets"]
     rng = random.Random(3)
-    odd = "barring lest save sans mostly rarely sometimes until Tuesday mine theirs hardly".split()
+    odd = ["barring", "lest", "save", "sans", "mostly", "rarely", "sometimes", "until"]
+    odd += ["Tuesday", "mine", "theirs", "hardly"]
     for line, word in itertools.product(known, odd):
         words = line.split()
         words.insert(rng.randrange(1, len(words) + 1), word)

@@ -57,6 +57,7 @@ def test_a_changed_file_that_cannot_be_read_is_not_reported_from_the_old_copy(
 
     google.change(ODD)
     google.fail["doc", ODD] = error
+    out = tmp_path / "second.csv"
     code, said = run(capsys, "check", "--all", "--csv", out)
     assert code == 1
     assert not [r for r in rows(out) if r["What"] == "dash"]
@@ -65,6 +66,7 @@ def test_a_changed_file_that_cannot_be_read_is_not_reported_from_the_old_copy(
     assert "stale" in said
 
     google.fail.clear()
+    out = tmp_path / "third.csv"
     code, _ = run(capsys, "check", "--all", "--csv", out)
     assert code == 0
     assert [r["Found"] for r in rows(out) if r["What"] == "dash"] == ["em dash (once)"]
@@ -333,7 +335,7 @@ def test_a_new_list_keeps_settings_and_exemptions(home, google, capsys, tmp_path
     run(capsys, "rules", new, "--save")
     rules = load_rules(home / "rules.toml")
     assert rules.settings == Settings(min_files=7)
-    assert rules.exemptions == [Exemption("Handouts/*")]
+    assert rules.exemptions == [Exemption("Handouts")]
 
 
 # 11. The tool's own reports

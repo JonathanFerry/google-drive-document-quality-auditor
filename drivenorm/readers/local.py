@@ -36,8 +36,10 @@ def _check_zip(data: bytes) -> None:
                 xml = sum(p.file_size for p in parts if _may_be_xml(archive, p))
     except zipfile.BadZipFile as error:
         raise Unreadable("damaged, protected by a password, or not an Office file") from error
-    if len(parts) > MAX_PARTS or sum(p.file_size for p in parts) > MAX_UNPACKED or xml > MAX_XML:
+    if len(parts) > MAX_PARTS or sum(p.file_size for p in parts) > MAX_UNPACKED:
         raise Unreadable("unpacks to far more than a normal document")
+    if xml > MAX_XML:
+        raise Unreadable(f"holds more than {MAX_XML / 10**6:g} MB of XML, too much for the memory")
 
 
 def _may_be_xml(archive: zipfile.ZipFile, part: zipfile.ZipInfo) -> bool:

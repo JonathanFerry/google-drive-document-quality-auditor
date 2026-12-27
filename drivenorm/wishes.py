@@ -6,8 +6,10 @@
     Files named "Invoice: *" belong in "Records/Invoices"
 
 This is pattern matching on this computer, not an AI model: nothing is sent
-anywhere. A line is used only if it starts with a word that says what to do and holds
-no word that limits it. Every other line is reported, never guessed at.
+anywhere. A line is used only if it starts with a word that says what to do, gives one
+instruction, and has no word that is not in the list below. Limits can be phrased in
+endless ways ("except", "save", "leaving ... alone"), so they are not looked for: any
+unknown word is enough. Every such line is reported, never guessed at.
 """
 
 from __future__ import annotations
@@ -38,21 +40,39 @@ DASHES = {
 # "Never use X" and "avoid X" mean "remove X". "Use Y, not X" means "replace X with Y".
 AVOID = re.compile(r"(?:(?:never|do not|don't) use|avoid|no|stop using)(?: using)? (.+)")
 INSTEAD = re.compile(r"(?:use|prefer) (.+?),? (?:(?:and )?not|instead of|rather than) (.+)")
-# A line with one of these says when to leave something alone, which no rule here can.
-LIMITS = re.compile(
-    r"\b(never|not|don't|except|unless|but|if|when|outside|out of|apart from|aside from|other than|"
-    r"besides|ignore|skip|fine|ok|okay|allowed|acceptable|optional|where)\b"
-)
 # What a line can open with. These name what is right ...
-WANTED = ("use", "prefer", "keep")
-# ... and these name what is wrong, or what has to be the same everywhere.
-UNWANTED = frozenset({
-    "address", "change", "clean", "clear", "convert", "correct", "delete", "demote", "ensure",
-    "find", "fix", "make", "normalise", "normalize", "organise", "organize", "remove", "rename",
-    "repair", "replace", "resolve", "set", "standardise", "standardize", "standardized", "swap",
-    "switch", "trim", "turn", "unresolved",
-})  # fmt: skip
-
+WANTED = {"use", "prefer", "keep"}
+# ... these name what is wrong, and the others want one value everywhere, or name it after "to".
+_UNWANTED = """change clean clear convert delete demote fix remove rename replace swap switch
+trim"""
+_ALIKE = """address ensure find make normalise normalize organise organize resolve set standardise
+standardize standardized turn unresolved"""
+_OTHER = """
+a all an and any every everything everywhere file files from g google in incl including into of
+or our my symbol symbols the to with cell cells deck decks doc docs document documents drive
+excel gdoc gdocs gdrive gsheet gsheets gslide gslides powerpoint presentation presentations
+sheet sheets slide slides spreadsheet spreadsheets word arrow arrows curly dash dashes em en
+hyphen hyphens mark marks minus plain quotation quote quotes regular sign smart straight typed
+black blue color colors colour colours custom cyan gray green grey highlight highlights magenta
+orange purple red white yellow blank bullet bullets default font fonts normal odd size sizes
+spacing square standard text unusual box boxes breaking character characters hidden invisible
+non space spaces width zero placeholder placeholders tag tags tbd tbi tbu conditional error
+errors formatting height row rows column columns empty extra unused checkbox checkboxes comment
+comments filler import imported note notes asterisk duplicate duplicates extension extensions
+filename filenames follow heading headings indicator indicators long name names number numbers
+outline outlines tab tabs title titles up hyperlink hyperlinks link links consistent same true
+false
+"""
+UNWANTED, ALIKE = set(_UNWANTED.split()), set(_ALIKE.split())
+KNOWN = WANTED | UNWANTED | ALIKE | set(_OTHER.split())
+# What can follow "in". "In bullets" or "in headings" is a limit that no rule here can have.
+_PLACES = """a all and any every everything everywhere file files g google my of or our the
+doc docs document documents drive excel gdoc gdocs gdrive gsheet gsheets gslide gslides powerpoint
+presentation presentations sheet sheets slide slides spreadsheet spreadsheets word cell cells
+name names filename filenames title titles tab tabs"""
+PLACES = set(_PLACES.split())
+_FONT_LINE = "blank font fonts from in invisible to with"
+FONT_LINE = PLACES | WANTED | UNWANTED | ALIKE | set(_FONT_LINE.split())
 
 SPLIT = re.compile(r"\b(?:with|to|into)\b")
 
@@ -64,11 +84,18 @@ class Line:
     raw: str
     text: str
     kinds: tuple[str, ...]
-    limited: bool = False
+    clear: bool = True  # one instruction, in known words only
+
+    @property
+    def verb(self) -> str:
+        return re.split(r"[\s:,]", self.text, maxsplit=1)[0]
 
     @property
     def about_names(self) -> bool:
-        return bool(re.search(r"\b(file ?names?|titles?|named)\b", self.text))
+        return self.says(r"(file)?names?|titles?")
+
+    def says(self, words: str) -> bool:
+        return bool(re.search(rf"\b({words})\b", self.text))
 
     @property
     def target(self) -> str:
@@ -94,20 +121,45 @@ def tidy(raw: str) -> Line:
     text = text.replace("“", '"').replace("”", '"').replace("’", "'").replace("‘", "'").lower()
     text = re.sub(r"\bw/\s*", "with ", text)
     # Google leaves a heading out of the outline when it is too long to be one.
-    text = re.sub(r"\bheadings not in (the )?outline\b", "long headings", text)
+    text = re.sub(
+        r"\bheadings (not in (the )?outline|(that are )?too long)\b", "long headings", text
+    )
+    text = re.sub(r"^use (#[0-9a-f]{6}) (?:for|in) (all )?links\b", r"use \1 links", text)
     sheet = re.search(r"\b(g?sheets?|spreadsheets?|excel|cells?)\b", text)
     doc = re.search(r"\b(g?docs?|documents?|word)\b(?! titles?| names?)", text)
     slides = re.search(r"\b(g?slides?|presentations?|powerpoint|decks?)\b", text)
-    text = re.sub(r"^always (?!be\b)", "", text)
+    text = re.sub(r"^(please )?(always )?", "", text).rstrip(". ")
+    text = re.sub(r"^only use\b", "use", text)
+    text = re.sub(r"^(\w+) should (?:only |always )?use (.+)$", r"use \2 in \1", text)
+    text = re.sub(r"^ensure no\b", "remove", text)
+    text = re.sub(r"\b(em|en)(?: and | or | & |/)(em|en)[- ]dash", r"\1 dash and \2 dash", text)
     avoid, instead = AVOID.fullmatch(text), INSTEAD.fullmatch(text)
     if avoid:
         text = f"remove {avoid[1]}"
     elif instead:
         text = f"replace {instead[2]} with {instead[1]}"
-    limited = bool(LIMITS.search(text))
+        if FONT.search(instead[1]):  # "use Arial, not Georgia" wants Arial everywhere
+            text = f"use {instead[1]} {FONT.sub('', instead[2]).strip(', ')}".strip()
+    clear = _clear(text)
     text = text.replace("!=", "not")
     kinds = tuple(k for k, hit in (("doc", doc), ("sheet", sheet), ("slide", slides)) if hit)
-    return Line(raw.strip(), text, kinds or KINDS, limited)
+    return Line(raw.strip(), text, kinds or KINDS, clear)
+
+
+def _clear(text: str) -> bool:
+    if re.search(r"\b(in|from|of|under) \"", text):
+        return False  # a part of the Drive. Only a rules file can say that
+    text = FONT.sub(" ", re.sub(r"\"[^\"]*\"|'[^']*'|#[0-9a-f]{6}", " ", text))
+    words = re.findall(r"[^\W\d_]+", text)
+    where = re.search(r"\b(?:in|from)\b(.*)", re.split(r"\bincl", SPLIT.split(text)[0])[0])
+    return (
+        set(words) <= KNOWN
+        and (not where or set(re.findall(r"[^\W\d_]+", where[1])) <= PLACES)
+        and not set(words[1:]) & (WANTED | UNWANTED | ALIKE)
+        and len(SPLIT.findall(text)) <= 1
+        and len(re.findall(r"\b(in|from)\b", text)) <= 1
+        and not re.search(r"\bminus (?!sign)", text)
+    )
 
 
 def font_name(text: str) -> str:
@@ -120,16 +172,23 @@ def _fonts(text: str) -> tuple[str, ...]:
 
 
 def _font(line: Line) -> list[Rule] | None:
-    if not re.search(r"\bfonts?\b", line.text) and not FONT.search(line.text):
+    if not set(re.findall(r"[^\W\d_]+", FONT.sub(" ", line.text))) - {"not"} <= FONT_LINE:
+        return None  # it is about bullets, or numbers, or something else in the file
+    named, wanted = _fonts(line.source), _fonts(line.target)
+    if line.verb in WANTED or (not wanted and line.source.find("not ") >= 0):
+        named, wanted = (), named
+    elif wanted and not (named or re.search(r"fonts?\b|everything", line.source)):
         return None
-    wanted = _fonts(line.target)
-    if not wanted and re.search(r"\b(use|only|everything in)\b", line.text):
-        wanted = _fonts(line.text)
+    if line.verb in ALIKE and not wanted:
+        return None
+    if named and "not " not in line.source:
+        advice = f"Use {' or '.join(wanted)}" if wanted else "Use your usual font"
+        rules = [Rule("font", line.kinds, "review", advice, forbidden=named)]
+        if wanted and "sheet" in line.kinds:
+            rules.append(Rule("font of empty cells", ("sheet",), "fix", advice, forbidden=named))
+        return rules
     if not wanted:
-        unwanted = _fonts(line.text) if re.match(r"(change|remove|replace)\b", line.text) else ()
-        if not unwanted:
-            return None
-        return [Rule("font", line.kinds, "review", "Use your usual font", forbidden=unwanted)]
+        return None
     said = " or ".join(wanted)
     advice = f"Use {said}, unless the file should keep its own font"
     rules = [Rule("font", line.kinds, "review", advice, wanted)]
@@ -150,14 +209,22 @@ def _dash(line: Line) -> list[Rule] | None:
 
 
 def _quotes(line: Line) -> list[Rule] | None:
-    if "quote" not in line.source:
+    if "quote" not in line.source and "quotation" not in line.source:
         return None
-    curly = bool(re.search(r"\b(smart|curly)\b", line.source))
-    straight = bool(re.search(r"\b(regular|straight|plain)\b", line.source))
+
+    def named(text: str) -> tuple[bool, bool]:
+        curly = re.search(r"\b(smart|curly)\b", text)
+        return bool(curly), bool(re.search(r"\b(regular|straight|plain)\b", text))
+
+    curly, straight = named(line.source)
+    if curly == straight == False:  # noqa: E712  (neither: "convert quotes to straight")
+        straight, curly = named(line.target)
+    elif line.verb in ALIKE:
+        return None  # "make curly quotes ..." can mean either
+    elif line.verb in WANTED:
+        curly, straight = straight, curly
     if curly == straight:
         return None
-    if line.text.startswith(WANTED):
-        curly = not curly
     bad, good = ("curly", "straight") if curly else ("straight", "curly")
     return [Rule("quotes", line.kinds, "fix", f"Use {good} quotes", forbidden=(bad,))]
 
@@ -170,7 +237,7 @@ def _arrows(line: Line) -> list[Rule] | None:
 
 def _tags(line: Line) -> list[Rule] | None:
     found = tuple(
-        f"[{t.upper()}]" for t in ("tbd", "tbi", "tbu") if re.search(rf"\b{t}\b", line.text)
+        f"[{t.upper()}]" for t in ("tbd", "tbi", "tbu") if re.search(rf"\b{t}\b", line.source)
     )
     advice = "Fill in the missing text, or delete the tag"
     return [Rule("placeholder", line.kinds, "review", advice, forbidden=found)] if found else None
@@ -204,25 +271,32 @@ def _color_places(line: Line) -> list[tuple[str, tuple[str, ...]]]:
 
 
 def _hex_swap(line: Line) -> list[Rule] | None:
-    old, new = HEX.search(line.source), HEX.search(line.target)
-    if not old or not new:
+    old, new = HEX.findall(line.source), HEX.findall(line.target)
+    if not old or len(new) != 1:
         return None
     return [
-        Rule(feature, kinds, "fix", f"Use {new[0]}", forbidden=(old[0],))
+        Rule(feature, kinds, "fix", f"Use {new[0]}", forbidden=tuple(old))
         for feature, kinds in _color_places(line)
     ]  # fmt: skip
 
 
 def _link(line: Line) -> list[Rule] | None:
-    color = HEX.search(line.text)
-    if not re.search(r"\b(hyper)?links?\b", line.text) or not color:
-        return None
-    return [Rule("link color", line.kinds, "fix", f"Use {color[0]}", (color[0],))]
+    old, new = HEX.findall(line.source), HEX.findall(line.target)
+    if line.verb not in UNWANTED:
+        old, new = [], old + new
+    if old:
+        advice = f"Use {' or '.join(new)}" if new else "Use your usual link color"
+        return [Rule("link color", line.kinds, "fix", advice, forbidden=tuple(old))]
+    if new:
+        return [Rule("link color", line.kinds, "fix", f"Use {' or '.join(new)}", tuple(new))]
+    return None
 
 
 def _conditional(line: Line) -> list[Rule] | None:
-    if "conditional" not in line.text:
+    if "conditional" not in line.text or line.target:
         return None
+    if line.verb in UNWANTED and not line.says("not|custom"):
+        return None  # it could mean: no conditional formatting at all
     allowed = (PALETTE_WORD, *sorted(CONDITIONAL_DEFAULTS))
     advice = "Keep the formatting rule and use one of Google's colors"
     return [Rule("conditional formatting color", ("sheet",), "review", advice, allowed)]
@@ -230,7 +304,8 @@ def _conditional(line: Line) -> list[Rule] | None:
 
 def _palette(line: Line) -> list[Rule] | None:
     highlight = "highlight" in line.text
-    if not highlight and not ("color" in line.text and "custom" in line.text):
+    custom = line.says("custom") and (highlight or "color" in line.text)
+    if (not custom and not (highlight and line.verb in ALIKE)) or HEX.search(line.text):
         return None
     advice = "Use the nearest color in Google's picker"
     return [
@@ -256,7 +331,7 @@ def _never(feature: str, pattern: str, level: str, advice: str,
 
     def match(line: Line) -> list[Rule] | None:
         wanted = tuple(k for k in kinds if k in line.kinds)
-        if not wanted or not re.search(pattern, line.text):
+        if not wanted or not re.search(pattern, line.source):
             return None
         return [Rule(feature, wanted, level, advice, ())]
 
@@ -264,8 +339,13 @@ def _never(feature: str, pattern: str, level: str, advice: str,
 
 
 def _bullets(line: Line) -> list[Rule] | None:
-    if "bullet" not in line.text or "color" in line.text:
+    said = {"wanted": "standard|normal|default", "unwanted": "square|custom|unusual|odd"}
+    if "bullet" not in line.text or "color" in line.text or line.target:
         return None
+    if line.verb not in ALIKE and not line.says(
+        said["wanted" if line.verb in WANTED else "unwanted"]
+    ):
+        return None  # "use round bullets" is not what is checked
     kinds = tuple(k for k in TEXT_KINDS if k in line.kinds)
     if not kinds:
         return None
@@ -273,38 +353,60 @@ def _bullets(line: Line) -> list[Rule] | None:
     return [Rule("bullet", kinds, "fix", advice, STANDARD_BULLETS)]
 
 
+def _checkboxes(line: Line) -> list[Rule] | None:
+    if "checkbox" not in line.target or "sheet" not in line.kinds:
+        return None
+    return [Rule("yes/no text", ("sheet",), "review", "Turn the column into checkboxes", ())]
+
+
+_extension = _never(
+    "name extension", r"\bextensions?\b", "fix", "Remove the extension from the name"
+)
+_marker = _never("name marker", r"follow-?up indicator|\* .*(names?|titles?)|asterisk", "fix",
+                 "Remove the * from the name")  # fmt: skip
+_heading = _never("long heading", r"\blong headings?\b", "review",
+                  "Make it normal text if it is not a heading", ("doc",))  # fmt: skip
+_grid = _never("unused grid", r"\b(rows?|columns?)\b", "fix",
+               "Delete the empty rows and columns", ("sheet",))  # fmt: skip
+Matcher = Callable[[Line], list[Rule] | None]
+# A line about one of these is about nothing else, so "use Georgia in titles" is no rule
+# for the text. The first topic that fits counts.
+TOPICS: tuple[tuple[str, tuple[Matcher, ...]], ...] = (
+    ("tabs?", (_tab,)),
+    ("(file)?names?|titles?", (_numbering, _separator, _dash, _extension, _marker)),
+    ("headings?", (_heading,)),
+    ("(hyper)?links?", (_link,)),
+    ("rows?|columns?", (_grid,)),
+)
 # The first one that recognizes a line wins, so the narrow ones come first.
-MATCHERS: tuple[Callable[[Line], list[Rule] | None], ...] = (
+MATCHERS: tuple[Matcher, ...] = (
     _hex_swap,
-    _link,
     _conditional,
     _palette,
-    _numbering,
-    _separator,
     _dash,
     _quotes,
     _arrows,
     _tags,
-    _tab,
     _never("hidden character", r"\b(hidden|invisible|zero-width|non-?breaking)\b.*\b(char|space)",
            "fix", "Replace it with a normal space, or delete it"),
     _never("box symbol", r"[□❏]", "review", "Delete it, or use a normal bullet or checkbox"),
+    _checkboxes,
     _never("error cell", r"\berrors?\b", "review", "Repair the formula, or clear the cell",
            ("sheet",)),
-    _never("name extension", r"\bextensions?\b", "fix", "Remove the extension from the name"),
-    _never("name marker", r"follow-?up indicator|\* .*(names?|titles?)|asterisk", "fix",
-           "Remove the * from the name"),
-    _never("long heading", r"\b(demote|long)\b.*\bheadings?\b", "review",
-           "Make it normal text if it is not a heading", ("doc",)),
-    _never("yes/no text", r"\bcheckbox", "review", "Turn the column into checkboxes", ("sheet",)),
+    _extension,
+    _marker,
     _never("import note", r"\b(comment filler|import(ed)? (note|comment)s?)\b", "fix",
            "Delete the note", ("sheet",)),
-    _never("unused grid", r"\b(remove|delete|trim|unused|empty)\b.*\b(rows?|columns?)\b", "fix",
-           "Delete the empty rows and columns", ("sheet",)),
     _font,
     _bullets,
 )  # fmt: skip
-PLACE = re.compile(r"files? named [\"“]([^\"”]+)[\"”].*\bin(?:to)? [\"“]([^\"”]+)[\"”]", re.I)
+FOR_WANTED = {_link, _quotes, _font, _bullets}
+FOR_ALIKE = {_link, _conditional, _palette, _quotes, _font, _bullets}
+PLACE = re.compile(
+    r'files? named "([^"]+)" (?:(?:should|must) )?(?:belongs?|go|be|live) in(?:to)? '
+    r'(?:the folder )?"([^"]+)"(?: folder)?\.?',
+    re.I,
+)
 CONSISTENT = re.compile(r"\b(standardi[sz]e|normali[sz]e|consistent|same)\b")
 DUPLICATE = re.compile(r"\bduplicates?\b.*\bnames?\b|\bnames?\b.*\bduplicates?\b")
 
@@ -320,15 +422,26 @@ def describe(rule: Rule) -> str:
     return f"{rule.feature}{where}: only {shown}"
 
 
-def matchers(line: Line) -> tuple[Callable[[Line], list[Rule] | None], ...]:
-    """Most lines name what is wrong. One that starts with "use" or "keep" names what is
-    right, so what would forbid the thing it names must not see it."""
-    first = re.split(r"[\s:,]", line.text, maxsplit=1)[0]
-    if line.limited or first not in (*WANTED, *UNWANTED):
+def matchers(line: Line) -> tuple[Matcher, ...]:
+    """Those that may see this line. What would forbid the thing a line names must not see
+    a line that asks for it."""
+    pool = next((ms for words, ms in TOPICS if line.says(words)), MATCHERS)
+    if not line.clear:
         return ()
-    if first in WANTED:
-        return (_quotes,) if first == "keep" else (_link, _quotes, _font, _bullets)
-    return MATCHERS
+    if line.verb in UNWANTED:
+        return pool
+    if line.verb in ALIKE:
+        return tuple(m for m in pool if m in FOR_ALIKE)
+    if line.verb in WANTED and not line.target:  # not "prefer this to that"
+        return tuple(m for m in pool if m in FOR_WANTED)
+    return ()
+
+
+def names_a_value(line: Line) -> bool:
+    """Then "your baseline decides" would not be true."""
+    dashes = any(re.search(p, line.text) for p in DASHES.values())
+    look = FONT.search(line.text) or HEX.search(line.text) or line.target
+    return bool(dashes or look or line.says("smart|curly|regular|straight|plain"))
 
 
 def understand(text: str) -> Understood:
@@ -337,20 +450,24 @@ def understand(text: str) -> Understood:
         line = tidy(raw)
         if not line.text or line.text.startswith("#"):
             continue
-        place = PLACE.search(line.raw)
+        plain = re.sub(r"^\s*(?:[-*•●○]\s+|\d+[.)]\s+)?", "", line.raw)
+        place = PLACE.fullmatch(re.sub("[“”]", '"', plain))
         if place:
             result.rules.places.append(Place(place[1], place[2].strip("/")))
             result.lines.append((line.raw, f"location: {place[1]} in {place[2]}"))
             continue
         # Sizes and spacing in slides are not checked, so do not say that they are.
         unread = line.kinds == ("slide",) and re.search(r"\b(size|spacing)\b", line.text)
-        rules = next((r for m in matchers(line) if (r := m(line))), None)
+        found = [r for m in matchers(line) if (r := m(line))]
+        rules = found[0] if len(found) == 1 else None  # two topics in one line are unclear
         if rules:
             result.rules.rules += [r for r in rules if r not in result.rules.rules]
             result.lines.append((line.raw, "; ".join(describe(r) for r in rules)))
+        elif not line.clear or line.verb not in KNOWN:
+            result.unknown.append(line.raw)
         elif DUPLICATE.search(line.text):
             result.covered.append((line.raw, "always checked"))
-        elif CONSISTENT.search(line.text) and not unread:
+        elif CONSISTENT.search(line.text) and not unread and not names_a_value(line):
             result.covered.append((line.raw, "no exact value given, so your baseline decides"))
         else:
             result.unknown.append(line.raw)

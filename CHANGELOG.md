@@ -20,11 +20,11 @@ An audit of version 0.1 found results that could be out of date, wrongly counted
 - A file that changed and could not be read again is "not checked". Its old result is no longer shown.
 - A scan with unread files does not become the baseline, unless you add `--allow-incomplete`.
 - A list of rules with lines that were not understood does not replace your rules, unless you add `--accept-partial`.
-- Lines with a limit, such as "except in Sheets", are not used. Some were turned into the opposite before.
+- A plain-words line is used only if it gives one instruction and every word in it is known. Lines with a limit, such as "except in Sheets", are listed as not understood. Some were turned into the opposite before.
 - A link to someone else's file needs `--shared`.
 - An exemption without features covers every check. Paths can be written as `Handouts`, `Handouts/` or `Handouts/*`, and only `*` is a wildcard.
 - For one file, "only these values" for a smaller part of the Drive replaces the rule for a larger part.
-- `--csv` and `--json` do not replace a file that is not an earlier report.
+- `--csv` and `--json` do not replace an existing file.
 
 ### Added
 - `--json`, `--version`, and documented exit codes.

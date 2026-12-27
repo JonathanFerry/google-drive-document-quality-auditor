@@ -21,7 +21,7 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
-To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught MUTATION. Some of the remaining changes make no difference to any result.
+To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 104 of 120. Some of the remaining changes make no difference to any result.
 
 CI adds the oldest supported versions of the dependencies, known vulnerabilities, the built package in a clean environment, the tests from the source distribution, and a search for private data in every version of every file.
 
@@ -67,7 +67,7 @@ Each was reproduced first: 42 of the 52 cases in `test_audit_regressions` failed
 
 ## Defects found by an independent review
 
-Before release, a separate reviewer (AI, working only from the code and the requirements) tried to break the new version. It reproduced 22 defects. In `test_review`, 71 of the 85 cases failed on the code it saw, and the rest are controls. The most serious:
+Before release, a separate reviewer (AI, working only from the code and the requirements) tried to break the new version. It listed 19 points, some with several defects. In `test_review`, 71 of the 85 cases failed on the code it saw, and the rest are controls. The most serious:
 
 | Defect | Tests |
 |---|---|
@@ -83,4 +83,16 @@ Before release, a separate reviewer (AI, working only from the code and the requ
 | A spreadsheet of 2 MB could have taken several GB of memory. It is now capped at about 1.4 GB | `test_much_xml_is_refused_before_it_fills_the_memory` |
 | The benchmark counted a miss as disclosed if any file of that kind had a gap | it now looks at the file itself |
 
-SECOND_REVIEW
+## Defects found by a second review
+
+A second reviewer then tried to break the repairs, and listed 17 more points. In `test_second_review`, 80 of the 92 cases failed on the code it saw. The most serious:
+
+| Defect | Tests |
+|---|---|
+| "Files named X do not belong in Y" became "belong in Y", and "Prefer Georgia to Arial" became "only Arial". A search for words that limit a line can never be complete, so now every word has to be known | `test_what_is_not_fully_understood_is_not_used`, `test_one_unknown_word_is_enough_to_refuse_a_line`, `test_ordinary_lines_are_understood` |
+| A check of many files did not say what was not judged, except in `--json` and the Sheet | `test_a_check_of_many_files_says_what_was_not_judged`, `test_names_that_could_not_be_compared_leave_a_gap` |
+| All folders of other people were taken for one folder | `test_folders_outside_the_drive_are_not_taken_for_one_folder` |
+| Some overlapping rules were wrongly refused, and others left no font that could pass | `test_only_the_closest_larger_part_can_contradict`, `test_of_two_equal_parts_the_last_rule_counts` |
+| Equations, exact line spacing and some charts were passed over without a note | `test_word_charts_and_equations_are_noted`, `test_exact_line_spacing_is_a_value_of_its_own`, `test_excel_charts_are_noted_wherever_they_are` |
+| An earlier CSV report was replaced, with any notes in it | `test_no_existing_file_is_replaced_not_even_a_report` |
+| A gap about another part of a name counted as disclosing a miss in the benchmark | scoring now looks at the check |

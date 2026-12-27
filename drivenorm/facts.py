@@ -7,6 +7,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 SNIPPET_LENGTH = 80
+# Your files can be in a folder that someone shared with you. That is not the top of yours,
+# and two such files need not be in the same folder.
+OUTSIDE = "(outside My Drive)"
 
 
 def clip(text: str, length: int = SNIPPET_LENGTH) -> str:
@@ -47,6 +50,11 @@ class FileFacts:
     def folder(self) -> str:
         # A Drive name may contain a slash, so the name is cut off, not split off.
         return self.path.removesuffix(self.name).rstrip("/")
+
+    @property
+    def placed(self) -> bool:
+        """Is it in a folder that can be compared with others?"""
+        return self.in_drive and not (self.path + "/").startswith(f"{OUTSIDE}/")
 
     @property
     def category(self) -> str:

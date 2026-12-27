@@ -25,6 +25,8 @@ FEW = "too few comparable files"
 MIXED = "no clear habit"
 COMMON = "too common to be unusual"
 AGAINST = "your rule forbids the usual value"
+MISPLACED = "the file belongs in another folder"
+ELSEWHERE = "its folder is not in your Drive"
 TOP = "the top of the Drive"
 
 
@@ -137,7 +139,9 @@ class _File:
             if any(r.allowed is not None for r in rules):
                 continue
             if feature in FOLDER:
-                if not place:  # the names of a folder it is not at home in say nothing
+                if place:  # the names of a folder it is not at home in say nothing
+                    self.gaps.append(Gap(feature, MISPLACED))
+                else:
                     yield from self.name_style()
                 continue
             for track, part in tracks(feature, values).items():
@@ -237,7 +241,8 @@ class _File:
         return norm
 
     def name_style(self) -> Iterator[Finding]:
-        if not self.facts.in_drive:
+        if not self.facts.placed:
+            self.gaps.append(Gap("name style", ELSEWHERE))
             return
         folder = self.facts.folder
         norm = self.clear("name style", self.baseline.folder_norm(folder),
@@ -260,6 +265,9 @@ class _File:
             if not (f.in_drive and any(matches(f.folder, folder) for folder in wanted)):
                 yield self.finding("fix", "location", here, "Your rule",
                                    f"Put it in {' or '.join(wanted)}", RULE)  # fmt: skip
+            return
+        if f.in_drive and not f.placed:
+            self.gaps.append(Gap("location", ELSEWHERE))
             return
         home = None
         if f.category:
@@ -324,7 +332,7 @@ def duplicate_names(targets: Iterable[FileFacts], rules: Rules) -> list[Finding]
     groups: defaultdict[tuple[str, str], list[FileFacts]] = defaultdict(list)
     for f in targets:
         exempt = rules.exempt(f.path) or rules.exempt(f.path, "duplicate name")
-        if f.in_drive and not exempt:
+        if f.placed and not exempt:
             groups[f.path.casefold(), f.kind].append(f)
     return [
         Finding(f.name, f.folder, "review", "duplicate name", f"{len(group)} files",

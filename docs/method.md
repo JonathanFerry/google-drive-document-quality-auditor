@@ -13,7 +13,7 @@ A common practice is never presented as a requirement. That is why the baseline 
 **Which one wins:** a rule outranks the baseline for the same feature.
 
 - "Only these values" (`allowed`) settles a feature. The baseline stays silent.
-- "Only these values" for a smaller part of the Drive replaces the rules for a larger part. For `Reports/*`, a rule with that path counts, not the general one.
+- "Only these values" for a smaller part of the Drive replaces the rules for a larger part. For `Reports/*`, a rule with that path counts, not the general one. If two parts of equal size overlap, the rule written last counts.
 - "Never these values" (`forbidden`) leaves the other values to the baseline, unless the most common value is itself forbidden. Then it is no measure for the rest.
 
 ## What is counted
@@ -46,7 +46,7 @@ These are conventions, chosen to be cautious. They are not significance tests, a
 
 ## What it stays silent about, and how it tells you
 
-- **Too few files, or no clear habit:** listed as "not judged", for all files together and for each file in `--json`.
+- **Too few files, or no clear habit:** listed as "not judged", for all files together in every kind of report, and for each file in `--json`.
 - **Different, but too common to be unusual:** a mistake in 15% of your files is a habit by this method. It is in no finding, so these are listed as "too common to report". To make it count, write a rule.
 - **Your rule forbids what most files do:** then the baseline is no measure for the other values, and they are "not judged".
 - **Not read, or read in part:** listed per file, and the report is marked INCOMPLETE if a file was not read at all.
@@ -92,4 +92,4 @@ features = ["font", "location"]           # only these are off
 - An Excel file keeps the last calculated values. A formula that was never calculated has none, so an error in it is not seen. The report counts such formulas.
 - Office colors that come from a theme are skipped.
 - Office files over 50 MB, or that unpack to more than 300 MB, 40 MB of XML or 20,000 parts, are refused, and reported as unreadable.
-- Only files that you own are scanned. Your files in a folder of someone else are listed under "(outside My Drive)".
+- Only files that you own are scanned. Your files in a folder of someone else are listed under "(outside My Drive)". Their location and name style are not judged, because that is not one folder.

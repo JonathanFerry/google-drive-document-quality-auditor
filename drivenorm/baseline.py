@@ -75,11 +75,11 @@ class Baseline:
 
         if not exempt("file format"):
             self.formats[facts.format] += sign
-        if not exempt("location"):
+        if facts.placed and not exempt("location"):
             self.folders[facts.folder] += sign
         if not facts.is_google:
             return
-        if facts.category and not exempt("location"):
+        if facts.placed and facts.category and not exempt("location"):
             self.category_folders[facts.category][facts.folder] += sign
         for feature in PRESENCE:
             # Not finding something in half a file does not show that it is not there.
@@ -89,7 +89,7 @@ class Baseline:
             if exempt(feature):
                 continue
             if feature in FOLDER:
-                for style in raw:
+                for style in raw if facts.placed else ():
                     self.folder_styles[facts.folder][style] += sign
                 continue
             if feature in PRESENCE and feature not in NAME_PRESENCE and facts.partial:

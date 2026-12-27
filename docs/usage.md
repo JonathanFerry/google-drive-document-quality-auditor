@@ -24,7 +24,7 @@
 | `check --all` | Checks all files you own. |
 | `demo` | Shows a report on made-up files. Needs no account. |
 
-`--csv` and `--json` never replace a file that is not an earlier report.
+`--csv` and `--json` never replace an existing file, so your notes in an earlier report are safe.
 
 Options of `check`:
 
@@ -58,7 +58,7 @@ Replace em dash with -
 Files named "Invoice: *" belong in "Records/Invoices"
 ```
 
-This is pattern matching on your own computer, not an AI model. A line has to start with a word such as Use, Replace, Remove or Change. Always run it without `--save` first and read what each line became. Lines with a limit ("unless", "except", "outside") and lines it does not know are listed as not understood and are never used.
+This is pattern matching on your own computer, not an AI model. A line has to start with a word such as Use, Replace, Remove or Change, give one instruction, and hold only words the program knows. Anything else, such as a limit ("unless", "except", "in headings"), is listed as not understood and never used. Always run it without `--save` first and read what each line became.
 
 For settings, exemptions and rules for one folder, write the [rules file](../examples/rules.toml) yourself. `drivenorm rules FILE.toml` checks it.
 

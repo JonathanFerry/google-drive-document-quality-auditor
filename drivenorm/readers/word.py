@@ -53,10 +53,7 @@ HIGHLIGHTS = {
 }
 # Text boxes are stored twice: once for new versions of Word, once here for old ones.
 FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
-NOT_READ = {
-    "{http://schemas.openxmlformats.org/drawingml/2006/chart}chart": "charts",
-    "{http://schemas.openxmlformats.org/drawingml/2006/diagram}relIds": "SmartArt drawings",
-}
+MATH = "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath"
 LIST_STYLE = re.compile(r"List Bullet ([2-5])$")
 NOT_BODY = ("Heading", "Title", "Subtitle")
 
@@ -71,6 +68,7 @@ class _Word:
     def __init__(self, document: Document, facts: FileFacts) -> None:
         self.document = document
         self.facts = facts
+        self.not_read: set[str] = set()
         self.theme = theme_fonts(document.part)
         defaults = document.styles.element.find(qn("w:docDefaults"))
         self.run_defaults = self.paragraph_defaults = None
@@ -81,9 +79,6 @@ class _Word:
 
     def read(self) -> None:
         self._part(self.document.element.body, self.document, "paragraph {}")
-        for tag, what in NOT_READ.items():
-            if next(self.document.element.body.iter(tag), None) is not None:
-                self.facts.notes.append(f"The text of {what} was not read")
         even = self.document.settings.odd_and_even_pages_header_footer
         for section in self.document.sections:
             first = section.different_first_page_header_footer
@@ -98,12 +93,21 @@ class _Word:
             ):
                 if used and not part.is_linked_to_previous:
                     self._part(part._element, part, label)
+        names = [str(p.partname) for p in self.document.part.package.iter_parts()]
+        for folder, what in (("charts", "charts"), ("diagrams", "SmartArt drawings")):
+            if any(name.startswith(f"/word/{folder}/") for name in names):
+                self.not_read.add(what)
         for rel in self.document.part.rels.values():
             label = rel.reltype.rpartition("/")[2].removesuffix("s")
             if label in ("footnote", "endnote") and not rel.is_external:
                 self._part(parse_xml(rel.target_part.blob), self.document, label)
 
+        for what in sorted(self.not_read):
+            self.facts.notes.append(f"The text of {what} was not read")
+
     def _part(self, root: Any, parent: Any, label: str) -> None:
+        if next(root.iter(MATH), None) is not None:
+            self.not_read.add("equations")
         number = 0
         for p in root.iter(qn("w:p")):
             if next(p.iterancestors(FALLBACK), None) is None:
@@ -201,13 +205,14 @@ class _Word:
         return None if value in (None, "auto") else f"#{value.lower()}"
 
     def _spacing(self, paragraph: Paragraph) -> str | None:
-        """As a multiple of a line. None for an exact height in points."""
+        """As a multiple of a line, or an exact height in points."""
         for ppr in self._paragraph_settings(paragraph):
             spacing = ppr.find(qn("w:spacing"))
             if spacing is not None and spacing.get(qn("w:line")):
-                if spacing.get(qn("w:lineRule"), "auto") != "auto":
-                    return None
-                return f"{round(int(spacing.get(qn('w:line'))) / 240, 2):g}"
+                line, rule = int(spacing.get(qn("w:line"))), spacing.get(qn("w:lineRule"), "auto")
+                if rule == "auto":
+                    return f"{round(line / 240, 2):g}"
+                return f"{'exactly' if rule == 'exact' else 'at least'} {line / 20:g} pt"
         return "1"
 
     def _bullet_glyphs(self) -> dict[tuple[str, str], str]:

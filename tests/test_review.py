@@ -173,7 +173,7 @@ def test_a_pattern_that_fits_no_file_is_pointed_out(google, capsys, tmp_path):
         "utf-8",
     )
     said = run(capsys, "check", "--all")[1]
-    assert "3 of your rules fit no file: Hand-outs/*, Rep/*, Bill: *" in said
+    assert "3 of your rules fit no file: Hand-outs, Rep, Bill: *" in said
     assert "fit no file" not in run(capsys, "check", "document-number-001")[1]
 
 
@@ -291,10 +291,7 @@ def test_a_report_never_replaces_another_file(tmp_path, monkeypatch, capsys, opt
     docx.Document().save(path)
     before = path.read_bytes()
     code, said = run(capsys, "check", path, option, path)
-    assert code == 2 and "is not a report" in said and path.read_bytes() == before
-    out = tmp_path / "out.txt"
-    assert run(capsys, "check", path, option, out)[0] == 0
-    assert run(capsys, "check", path, option, out)[0] == 0  # an earlier report may be replaced
+    assert code == 2 and "already exists" in said and path.read_bytes() == before
 
 
 def test_two_reports_cannot_share_a_file(tmp_path, monkeypatch, capsys):
@@ -438,7 +435,7 @@ def test_much_xml_is_refused_before_it_fills_the_memory(monkeypatch):
     local.read_office(big.getvalue(), facts, 100)
     with zipfile.ZipFile(big, "a", zipfile.ZIP_DEFLATED) as new:
         new.writestr("xl/worksheets/other.bin", b" " * 100 + b"<x/>" * 60_000)
-    with pytest.raises(local.Unreadable, match="far more"):
+    with pytest.raises(local.Unreadable, match="MB of XML"):
         local.read_office(big.getvalue(), facts, 100)
 
 

@@ -17,6 +17,11 @@ WINGDINGS = {"§": "▪", "Ø": "➢", "ü": "✓", "q": "❑", "v": "❖", "l":
 SMART_ART = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
 # python-pptx leaves out what is stored in two versions, for new and for old programs.
 NEWER = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
+HOLDS = {  # text, equations and the newer kinds of charts
+    qn("a:t"),
+    "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath",
+    "{http://schemas.microsoft.com/office/drawing/2014/chartex}chart",
+}
 TITLES = {"title", "ctrTitle"}
 
 
@@ -50,7 +55,7 @@ class _Deck:
                     )
                 elif getattr(shape, "has_chart", False):
                     self.facts.notes.append(f"Slide {number}: the text of a chart was not read")
-            if any(text.text for new in slide._element.iter(NEWER) for text in new.iter(qn("a:t"))):
+            if any(e.tag in HOLDS for new in slide._element.iter(NEWER) for e in new.iter()):
                 self.facts.notes.append(
                     f"Slide {number}: the text of an equation or another newer object was not read"
                 )

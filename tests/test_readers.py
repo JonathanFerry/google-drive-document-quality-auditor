@@ -276,7 +276,7 @@ def test_word_long_headings_exact_spacing_and_plain_defaults():
     d.add_paragraph("tight").paragraph_format.line_spacing = Pt(14)
     found = counts(office(d))
     assert found["long heading"] == {"over 200 characters": 1}
-    assert "line spacing" not in found
+    assert found["line spacing"] == {"exactly 14 pt": 1}
 
     d = docx.Document()
     d.styles.element.remove(d.styles.element.find(qn("w:docDefaults")))

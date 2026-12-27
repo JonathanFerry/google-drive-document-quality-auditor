@@ -240,9 +240,10 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
     for target in remote:
         file_id(target)
     for path in (args.csv, args.json):
-        if path and not report.replaceable(path):
-            raise DriveError(f"{path} is not a report by drivenorm, so it is not replaced")
-    if args.csv and args.json and args.csv.resolve() == args.json.resolve():
+        if path and path.exists():
+            raise DriveError(f"{path} already exists and is not replaced. Choose another name")
+    one, other = (str(p.resolve()).casefold() if p else "" for p in (args.csv, args.json))
+    if one and one == other:
         raise DriveError("--csv and --json need two different files")
     load_rules(rules_file())
     files = [read_target(p, args.max_rows) for p in local]
@@ -265,6 +266,8 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
     if not len(baseline):
         said = "only your rules apply" if baseline.rules.rules else "nothing can be compared"
         todo = "drivenorm learn" if session.signed_in else "drivenorm login, then drivenorm learn"
+        if missed:
+            todo += " --allow-incomplete, if those files can be left out"
         print(f"No baseline yet, so {said}. Run: {todo}\n")
 
     scope = "single files"

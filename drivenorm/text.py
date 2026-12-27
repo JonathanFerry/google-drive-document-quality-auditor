@@ -17,6 +17,7 @@ HIDDEN = {
 }
 
 # Every pattern is matched against one paragraph or one cell at a time.
+_VALUE = r"\d+(?:[.:,]\d+)*"
 PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
     "dash": [
         ("em dash", re.compile("\u2014")),
@@ -24,7 +25,7 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
         ("minus sign", re.compile("\u2212")),
         ("non-breaking hyphen", re.compile("\u2011")),
         # Only a hyphen that does a dash's work: between spaces, or in a range. See _used.
-        ("hyphen", re.compile(r"(?<=\S )-(?= )|(?<![\w.:/-])\d+(?:[.:]\d+)?-\d+(?![\w/-])")),
+        ("hyphen", re.compile(rf"(?<=\S )-(?= )|(?<![\w.:,/-]){_VALUE}-{_VALUE}(?![\w/-]|[.,]\d)")),
     ],
     "quotes": [
         ("curly", re.compile("[\u2018\u2019\u201c\u201d]")),
@@ -50,9 +51,15 @@ def _used(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
         first, hyphen, last = match[0].partition("-")
         if not (first and hyphen):
             return True
-        phone = len(first) == 3 and len(last) == 4
-        rises = ":" in first or float(first) < int(last)
-        return rises and not phone and not (last.startswith("0") and len(last) > 1)
+        if ":" in first:  # hours, and 9:30-5:00 is a range too
+            return True
+        first, last = first.replace(",", ""), last.replace(",", "")
+        if max(first.count("."), last.count(".")) > 1 or re.match(r"0\d", last):
+            return False
+        if len(first) == 4 and len(last) == 2:  # 1990-95, but 2010-12 may be a month
+            return int(last) > max(12, int(first[2:]))
+        phone = len(first) == 3 and len(last) == 4 and not first.endswith("0")
+        return float(first) < float(last) and not phone
 
     return [m for m in pattern.finditer(text) if counts(m)]
 

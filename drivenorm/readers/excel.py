@@ -22,6 +22,9 @@ def read(source: IO[bytes], facts: FileFacts, max_rows: int) -> FileFacts:
     book = openpyxl.load_workbook(source, data_only=True)
     for tab in book.worksheets:
         _tab(facts, tab, max_rows)
+    with zipfile.ZipFile(source) as archive:
+        if any(name.startswith("xl/charts/") for name in archive.namelist()):
+            facts.notes.append("The text of charts was not read")
     if empty := _without_result(source):
         facts.notes.append(
             f"Formulas without a saved result: {empty:,}. If they show an error, it was not seen"
@@ -54,8 +57,6 @@ def _tab(facts: FileFacts, tab: Worksheet, max_rows: int) -> None:
         facts.notes.append(
             f"Tab '{tab.title}': only the first {max_rows:,} of {tab.max_row:,} rows were read"
         )
-    if tab._charts:
-        facts.notes.append(f"Tab '{tab.title}': the text of charts was not read")
     default_height = tab.sheet_format.defaultRowHeight or DEFAULT_ROW_POINTS
     for row in sorted({c.row for c in cells}):
         height = tab.row_dimensions[row].height or default_height

@@ -49,6 +49,7 @@ CHECKS = {
 PROPERTY = {check: name for name, checks in CHECKS.items() for check in checks}
 # "You have no other Word files" is true of every Office file here, so it proves nothing.
 NOT_SCORED = {"file format"}
+NAME_GAPS_NOT_COUNTED = CHECKS["name"] - {"name style", "name numbering"}
 
 
 @dataclass(frozen=True)
@@ -124,9 +125,11 @@ def score(d: Drive, report: dict[str, Any]) -> tuple[list[Unit], Counter[str]]:
             rest["flags outside the key"] += 1  # nothing of the kind is in the file
     # What the report says about this one file: "dash: em dash: too common to be unusual".
     gaps = {
-        (f["file_id"], PROPERTY.get(text.split(":")[0].split(",")[0], ""))
+        (f["file_id"], PROPERTY.get(check, ""))
         for f in report["files"]
         for text in f["not_judged"]
+        # The mistakes planted in names are about their numbering, so other gaps do not count.
+        if (check := text.split(":")[0].split(",")[0]) not in NAME_GAPS_NOT_COUNTED
     }
     statuses = {f["file_id"]: f["status"] for f in report["files"]}
     units = []
@@ -145,7 +148,7 @@ def score(d: Drive, report: dict[str, Any]) -> tuple[list[Unit], Counter[str]]:
             units.append(
                 Unit(d.spec.name, d.spec.files, f.format, name, name in f.planted,
                      (f.id, name) in said, basis, said.get((f.id, name), ""), note,
-                     (f.id, name) in gaps or too_long)
+                     (f.id, name) in gaps or (too_long and name not in ("name", "location")))
             )  # fmt: skip
     return units, rest
 

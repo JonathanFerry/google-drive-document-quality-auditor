@@ -54,6 +54,8 @@ Packing List: Trip Fjord.docx
   [review] location: not in your Drive yet
       why: 8 of your 9 other 'Packing List: …' files are in Trips/Packing
       do: Consider putting it in Trips/Packing
+  [info] not judged: name style
+      why: The file belongs in another folder
   [info] not judged: bullet, level 1, name separator
       why: Too few comparable files
 
@@ -84,7 +86,9 @@ Notes/Packing List: Trip Weald
       do: Consider putting it in Trips/Packing
 
 40 files checked, 3 with differences: 0 to fix, 5 to review
-Report 077293dcbdc6ca42 · baseline made-up · rules e3b0c44298fc
+Not judged (too few files, or no clear habit):
+  Google Docs: name separator, name style
+Report 53a2d5cd0a3bf92a · baseline made-up · rules e3b0c44298fc
 
 
 4. Rules in the person's own words, which outrank the baseline
@@ -131,5 +135,7 @@ Packing List: Trip Fjord.docx
       why: Your rule; 0 of 40 comparable Google Docs (0%) also have this
       where: paragraph 3  “Meet at noon. [TBD]”
       do: Fill in the missing text, or delete the tag
+  [info] not judged: name style
+      why: The file belongs in another folder
   [info] not judged: bullet, level 1, name separator
       why: Too few comparable files

@@ -110,8 +110,16 @@ class Rules:
         """The rules for one feature of one file. "Only these values" for a part of the
         Drive replaces what is said about a larger part."""
         found = [r for r in self.rules if r.feature == feature and r.applies(kind, path)]
-        closest = max((r.narrowness for r in found if r.allowed is not None), default=0)
-        return [r for r in found if r.narrowness >= closest]
+        settled = [r for r in found if r.allowed is not None]
+        if not settled:
+            return found
+        # Of two parts of the same size that overlap, the one written last counts.
+        closest = max(reversed(settled), key=lambda r: r.narrowness)
+        return [
+            r for r in found
+            if r.path == closest.path
+            or (r.allowed is None and r.narrowness >= closest.narrowness)
+        ]  # fmt: skip
 
     def exempt(self, path: str, check: str = "") -> bool:
         """Is this check off for this path? Without a check: are all of them off?"""
@@ -140,7 +148,7 @@ VALUES = {
     "dash in name": _LABEL["dash"],
     "body text size": r"\d+(\.\d+)? pt",
     "text size": r"\d+(\.\d+)? pt",
-    "line spacing": r"\d+(\.\d+)?",
+    "line spacing": r"\d+(\.\d+)?|(exactly|at least) \d+(\.\d+)? pt",
     "row height": r"\d+ px",
     "bullet": r"level [1-9]: \S+",
     "link color": f"{_HEX}|no color set|{PALETTE_WORD}",
@@ -184,7 +192,9 @@ def _check(name: str, known: dict[str, str]) -> str:
 
 
 def _path(raw: Any, what: str) -> str:
-    return _text(_text(raw, what).strip().strip("/"), what)
+    """``Reports``, ``/Reports/`` and ``Reports/*`` are the same folder."""
+    path = _text(raw, what).strip().strip("/")
+    return _text(path.removesuffix("/*").rstrip("/"), what)
 
 
 def _same(feature: str, value: str) -> str:
@@ -215,6 +225,8 @@ def _rule(raw: Any) -> Rule:
     forbidden = _texts(raw.get("forbidden", []), f"{what}: forbidden")
     if allowed is None and not forbidden:
         raise RulesError(f"{what}: forbidden is empty, so the rule would do nothing")
+    if PALETTE_WORD in forbidden:
+        raise RulesError(f"{what}: {PALETTE_WORD!r} can only be allowed, not forbidden")
     allowed = None if allowed is None else tuple(_same(feature, v) for v in allowed)
     forbidden = tuple(_same(feature, v) for v in forbidden)
     for value in (*(allowed or ()), *forbidden):
@@ -257,16 +269,17 @@ def _contradictions(rules: list[Rule]) -> None:
         for kind in rule.kinds:
             groups.setdefault((rule.feature, kind, rule.path), []).append(rule)
     for (feature, kind, path), group in groups.items():
-        allowed = [_expand(r.allowed) for r in group if r.allowed is not None]
+        allowed = [_expand(feature, r.allowed) for r in group if r.allowed is not None]
         # What a larger part of the Drive allows can be forbidden in this one, but not all of it.
         wider = [
             r for (f, k, p), rs in groups.items()
             if (f, k) == (feature, kind) and p != path and inside(path, p)
             for r in rs if r.allowed
         ]  # fmt: skip
-        none_left = not allowed and any(
-            all(any(r.breaks(v) for r in group) for v in _expand(w.allowed)) for w in wider
-        )
+        closest = max(wider, key=lambda r: r.narrowness, default=None)
+        none_left = not allowed and closest and all(
+            any(r.breaks(v) for r in group) for v in _expand(feature, closest.allowed)
+        )  # fmt: skip
         named = {v for r in group for v in r.allowed or ()}
         clash = any(r.breaks(v) for r in group if r.allowed is None for v in named)
         nothing_left = len(allowed) > 1 and any(allowed) and not set.intersection(*allowed)
@@ -275,8 +288,8 @@ def _contradictions(rules: list[Rule]) -> None:
             raise RulesError(f"the rules for '{feature}' of a {kind}{place} contradict each other")
 
 
-def _expand(values: tuple[str, ...] | None) -> set[str]:
-    values = values or ()
+def _expand(feature: str, values: tuple[str, ...] | None) -> set[str]:
+    values = tuple(v.casefold() if feature in FONTS else v for v in values or ())
     return set(values) | (set(GOOGLE_PALETTE) if PALETTE_WORD in values else set())
 
 

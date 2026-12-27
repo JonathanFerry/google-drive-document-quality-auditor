@@ -29,7 +29,7 @@ from googleapiclient.errors import HttpError
 from httplib2.decode import DecodeLimitError, DecodeRatioError
 from oauthlib.oauth2 import OAuth2Error
 
-from drivenorm.facts import FileFacts
+from drivenorm.facts import OUTSIDE, FileFacts
 from drivenorm.files import write_private
 from drivenorm.readers import gdoc, gsheet, gslides
 from drivenorm.readers.local import MAX_BYTES, Unreadable, read_office
@@ -52,8 +52,6 @@ FORMATS = {
     OFFICE + "presentationml.presentation": ("slide", "PowerPoint"),
 }
 FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size,ownedByMe,trashed,properties"
-# Your files can be in a folder that someone shared with you. That is not the top of yours.
-OUTSIDE = "(outside My Drive)"
 REPORT_KEY = "drivenormReport"  # a property on every report this tool makes
 APIS = (("drive", "v3"), ("docs", "v1"), ("sheets", "v4"), ("slides", "v1"))
 ACCOUNT_KEY = "drivenorm_account"
