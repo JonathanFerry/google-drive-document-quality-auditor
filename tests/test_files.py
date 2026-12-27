@@ -650,3 +650,57 @@ def test_rejecting_a_conversion_keeps_the_file_and_is_remembered(world, home, ca
     assert run(capsys, "review", "--all")[0] == 0
     assert convert_row(world.rows())
     assert not re.search("Traceback", run(capsys, "history")[1])
+
+
+# --- more that can stand in the way ------------------------------------------
+
+
+def test_the_notes_of_an_excel_import_go_and_own_words_stay(world, home, capsys):
+    left = "Imported from Microsoft Excel"
+    cells = {(6, 0): Cell("a", note=left), (7, 0): Cell("b", note=f"{left}\nAsk Ada first")}
+    world.add("spreadsheet-to-change", "Log #1", book(cells=cells), "folder-Notes", SHEET)
+    rule = '[[rule]]\nfeature = "import note"\nallowed = []'
+    rows = [r for r in review(world, home, capsys, rule) if r["Check"] == "import note"]
+    assert [(r["Where"], r["Proposed"]) for r in rows] == [("Log!A7", "(no note)"), ("Log!A8", "")]
+    code, _ = approve_all(world, capsys)
+    assert code == 1  # the second one still waits for the person
+    tab = world.content["spreadsheet-to-change"].tabs["Log"]
+    assert not tab[6, 0].note and tab[7, 0].note.endswith("Ask Ada first")
+
+
+def test_an_unusual_name_can_be_put_right(world, home, capsys):
+    world.add("document-to-rename", "Day - 77", SimDoc(Para.of(("x", BODY))), "folder-Notes")
+    rows = review(world, home, capsys, "", "--all")
+    (row,) = [r for r in rows if r["Operation"] == "rename the file"]
+    assert row["Proposed"] == "Day #77"
+    code, said = approve_all(world, capsys)
+    assert code == 0, said
+    assert world.metas["document-to-rename"]["name"] == "Day #77"
+
+
+@pytest.mark.parametrize("rules, name", [(NAMES, "Plan - 2026"), (PLACE, "Invoice 7")])
+def test_google_refuses_a_new_name_or_folder(world, home, capsys, rules, name):
+    world.add("document-refused", name, SimDoc(Para.of(("x", BODY))), "folder-Notes")
+    review(world, home, capsys, rules)
+    world.fail["update", "document-refused"] = [http_error(403)]
+    code, _ = approve_all(world, capsys)
+    assert code == 1 and "Google answered 403" in outcomes(world)[0]
+    assert world.metas["document-refused"]["name"] == name
+
+
+def outside(d):
+    d.part.relate_to("https://example.test/x.png", "http://schemas.openxmlformats.org/"
+                     "officeDocument/2006/relationships/image", is_external=True)  # fmt: skip
+
+
+def test_content_from_outside_the_file_is_not_converted(world, home, capsys):
+    add_office(world, data=word(more=outside))
+    row = convert_row(review(world, home, capsys, GOOGLE))
+    assert "content from outside the file" in row["Please note"]
+
+
+def test_an_incomplete_download_is_not_converted(world, home, capsys):
+    add_office(world)
+    world.metas[OLD]["md5Checksum"] = "0" * 32
+    row = convert_row(review(world, home, capsys, GOOGLE))
+    assert "not the whole file" in row["Please note"]

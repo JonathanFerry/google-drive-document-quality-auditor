@@ -750,3 +750,22 @@ def test_a_damaged_ledger_changes_nothing(reviewed, home, capsys):
     db.close()
     status, said = run(capsys, "apply", "--confirm", code)
     assert status == 2 and "damaged" in said and touched(reviewed) == []
+
+
+@pytest.mark.parametrize("damage, why", [
+    (lambda path: path.write_bytes(b"no database" * 99), "do not delete it"),
+    (lambda path: sql(path, "PRAGMA user_version = 99"), "another version"),
+    (lambda path: sql(path, "UPDATE info SET value = 'x' WHERE key = 'account'"), "another Google"),
+])  # fmt: skip
+def test_decisions_that_cannot_be_trusted_are_not_used(reviewed, home, capsys, damage, why):
+    reviewed.decide("Approved")
+    damage(ledger_of(home))
+    status, said = run(capsys, "preview")
+    assert status == 2 and why in said and touched(reviewed) == []
+
+
+def sql(path, statement):
+    db = sqlite3.connect(path)
+    db.execute(statement)
+    db.commit()
+    db.close()
