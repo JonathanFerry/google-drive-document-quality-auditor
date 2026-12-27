@@ -36,7 +36,7 @@ from drivenorm.report import ABOUT, VISIBLE, WIDTHS, linked, links, tables, with
 Rows = list[list[str]]
 
 UNFINISHED = "INCOMPLETE - "
-FIELDS = "id,name,webViewLink,properties,createdTime"
+FIELDS = "id,name,webViewLink,properties,createdTime,parents,ownedByMe,trashed,driveId"
 BATCH = 2000  # rows in one request
 CREATE_ATTEMPTS = 3
 RECHECKS = 3  # a new file can take a moment to show up in a search
@@ -46,7 +46,9 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
             ) -> tuple[str, bool]:  # fmt: skip
     """Returns the link, and whether the report is new. ``remember`` is told the file's ID
     as soon as there is one."""
-    found, tabs = find(drive, audit.report_id), tables(audit)
+    tabs, all_of_them = tables(audit), find(drive, audit.report_id)
+    # One that is not in the person's own My Drive any more is left as it is.
+    found = [f for f in all_of_them if not drive.why_outside(f)]
     done = [f for f in found if f["properties"].get(STATE_KEY) == "complete"]
     for report in done:
         # Someone may have changed it since. Then it is theirs: leave it, and make a new one.
@@ -56,14 +58,15 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
     report = (
         unfinished[0]
         if unfinished
-        else create(drive, audit.report_id, UNFINISHED + title, {f["id"] for f in found})
+        else create(drive, audit.report_id, UNFINISHED + title, {f["id"] for f in all_of_them})
     )
     remember(report["id"])
     try:
         fill(drive, report["id"], tabs, font)
         _present(drive, report["id"], links(audit))
         body = {"name": title, "properties": {STATE_KEY: "complete"}}
-        drive.execute(drive.drive.files().update(fileId=report["id"], body=body, fields="id"))
+        rename = drive.drive.files().update(fileId=report["id"], body=body, fields="id")
+        drive.change_own(report["id"], rename)
     except HttpError as error:
         raise DriveError(
             f"The report was not finished (Google answered {error.resp.status}). It is called "
@@ -99,7 +102,7 @@ def _present(drive: Drive, fid: str, opens: dict[str, list[str]]) -> None:
                 "fields": "userEnteredFormat.textFormat.link"}})  # fmt: skip
     links = [r for r in requests if "updateCells" in r]  # tens of thousands are many MB
     for some in ([r for r in requests if r not in links], *([r] for r in links)):
-        drive.execute(api.batchUpdate(spreadsheetId=fid, body={"requests": some}))
+        drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body={"requests": some}))
 
 
 def find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
@@ -183,7 +186,7 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
         return {s["properties"]["title"]: s["properties"]["sheetId"] for s in book["sheets"]}
 
     def change(requests: list[dict[str, Any]]) -> None:
-        drive.execute(api.batchUpdate(spreadsheetId=fid, body={"requests": requests}))
+        drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body={"requests": requests}))
 
     for attempt in range(1, CREATE_ATTEMPTS + 1):  # a tab cannot be added twice, so look first
         sheet_ids = ids()
@@ -193,7 +196,7 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
             break
         try:
             body = {"requests": [*new, *old]}
-            drive.execute(api.batchUpdate(spreadsheetId=fid, body=body), once=True)
+            drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body=body), once=True)
         except (ConnectionLost, HttpError):
             if attempt == CREATE_ATTEMPTS:
                 raise
@@ -201,15 +204,16 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
     change([_grid(sheet_ids[t], rows) for t, rows in tabs.items()])
     for title, rows in tabs.items():
         values = api.values()
-        drive.execute(values.clear(spreadsheetId=fid, range=f"'{title}'", body={}))
+        drive.change_own(fid, values.clear(spreadsheetId=fid, range=f"'{title}'", body={}))
         for start in range(0, len(rows), BATCH):
-            drive.execute(
+            drive.change_own(
+                fid,
                 values.update(
                     spreadsheetId=fid,
                     range=f"'{title}'!A{start + 1}",
                     valueInputOption="RAW",  # text from a file is never run as a formula
                     body={"values": rows[start : start + BATCH]},
-                )
+                ),
             )
         if trimmed(stored(drive, fid, title) or []) != trimmed([[*map(str, r)] for r in rows]):
             raise DriveError(

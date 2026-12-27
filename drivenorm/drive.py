@@ -102,6 +102,10 @@ class StorageFull(DriveError):
     """Google refused to store another file. Changes in files that exist still work."""
 
 
+class OutOfScope(DriveError):
+    """A file that is not, or not any more, in the person's own My Drive."""
+
+
 class ConnectionLost(DriveError):
     """No answer came. What was asked may or may not have been done."""
 
@@ -296,7 +300,9 @@ class Drive:
         self._local = threading.local()
         self._sheets_pace = Pace(0)
         self.outside: set[str] = set()  # files of the person that the last listing left out
-        self.known: dict[str, Json] = {}  # folders seen so far
+        # Folders seen since the last listing, for names and paths. Whether a file may be read or
+        # changed is never decided with these: see why_outside.
+        self.known: dict[str, Json] = {}
         self._root: str | None = None  # the ID of the top folder
 
     @classmethod
@@ -363,12 +369,12 @@ class Drive:
             token = answer.get("nextPageToken")
             if not token:
                 break
-        self.known |= {i: f for i, f in found.items() if f["mimeType"] == FOLDER}
+        self.known = {i: f for i, f in found.items() if f["mimeType"] == FOLDER}
         mine, self.outside = [], set[str]()
         for i, f in found.items():
             if i in not_these or f["mimeType"] == FOLDER or is_report(f) or is_staged(f):
                 continue
-            if self.why_outside(f):
+            if self.why_outside(f, self.known):  # they were listed a moment ago
                 self.outside.add(i)
             else:
                 mine.append(f)
@@ -379,19 +385,50 @@ class Drive:
             f["path"], f["folder_ids"] = self.place(f)
         return files
 
-    def why_outside(self, meta: Json) -> str:
+    def why_outside(self, meta: Json, around: dict[str, Json] | None = None) -> str:
         """Why a file is none of this tool's business, or "". Everything that reads, compares
         or changes a file asks here: it has to belong to the person who signed in, and the
-        folders around it have to lead to the top of that person's own My Drive."""
+        folders around it have to lead to the top of that person's own My Drive. Each folder is
+        looked up anew, because it can have moved. ``around`` takes them, and what it holds
+        already is not looked up."""
         if meta.get("trashed"):
             return "it is in the trash"
         if not meta.get("ownedByMe"):
             return "it belongs to someone else"
         if meta.get("driveId"):
             return "it is in a shared drive"
-        if self.place(meta)[1][-1:] != [self.root]:
+        if self.place(meta, {} if around is None else around)[1][-1:] != [self.root]:
             return "it is not in a folder of your own My Drive"
         return ""
+
+    def still_mine(self, fid: str) -> Json:
+        """What Drive says about a file now, with its path. ``OutOfScope`` if it left the
+        person's own My Drive. Any other error means that this is not known, and then the
+        file must not be read either."""
+        try:
+            meta: Json = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
+        except HttpError as error:
+            if _no_longer_open(error):
+                raise OutOfScope("a file was deleted, or is not open to you any more") from error
+            raise
+        around: dict[str, Json] = {}
+        why = self.why_outside(meta, around)
+        if why:
+            raise OutOfScope(f"{meta['name']}: {why}")
+        meta["path"], meta["folder_ids"] = self.place(meta, around)
+        return meta
+
+    def change_own(self, fid: str, request: Any, once: bool = False) -> Any:
+        """A request that changes a Sheet this tool made. The person can have moved it or given
+        it away, so that is looked up before each attempt, and then it is left as it is."""
+
+        def look() -> None:
+            meta = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
+            why = self.why_outside(meta | {"trashed": False})
+            if why:
+                raise OutOfScope(f"The Sheet '{meta['name']}' was left as it is: {why}")
+
+        return self.execute(request, once=once, before=look)
 
     def lost(self, fid: str) -> bool:
         """Is it certain that a file is not in the person's own My Drive any more? Google's
@@ -400,8 +437,8 @@ class Drive:
         try:
             meta: Json = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
         except HttpError as error:
-            if error.resp.status == 404 or (error.resp.status == 403 and NO_ACCESS in str(error)):
-                return True  # deleted, or not open to this account any more
+            if _no_longer_open(error):
+                return True
             raise DriveError(
                 "Google did not say whether a file of your baseline is still in your My Drive "
                 f"(it answered {error.resp.status}), so nothing was compared. Try again later"
@@ -426,10 +463,11 @@ class Drive:
             raise DriveError(f"{name} is a report made by drivenorm, so it is not checked")
         if is_staged(meta):
             raise DriveError(f"{name} is a conversion that is not finished")
-        why = self.why_outside(meta)
+        around: dict[str, Json] = {}
+        why = self.why_outside(meta, around)
         if why:
             raise DriveError(f"{name} is not checked: {why}")
-        meta["path"], meta["folder_ids"] = self.place(meta)
+        meta["path"], meta["folder_ids"] = self.place(meta, around)
         return meta
 
     def _meta(self, fid: str) -> Json:
@@ -448,8 +486,11 @@ class Drive:
             self._root = str(self._meta("root")["id"])
         return self._root
 
-    def place(self, meta: Json) -> tuple[str, list[str]]:
-        """The path of a file, and the IDs of the folders around it, the nearest first."""
+    def place(self, meta: Json, around: dict[str, Json] | None = None) -> tuple[str, list[str]]:
+        """The path of a file, and the IDs of the folders around it, the nearest first.
+        ``around`` holds the folders that need not be looked up: by default those of the last
+        listing."""
+        around = self.known if around is None else around
         if meta["id"] == self.root:
             return "", [self.root]
         names, ids = [meta["name"]], list[str]()
@@ -457,7 +498,7 @@ class Drive:
         while (parent := next(iter(meta.get("parents", [])), None)) != self.root:
             if parent and parent not in seen:
                 ids.append(parent)
-            if parent is None or parent in seen or not (above := self._folder(parent)):
+            if parent is None or parent in seen or not (above := self._folder(parent, around)):
                 names.append(OUTSIDE)
                 break
             seen.add(parent)
@@ -467,27 +508,40 @@ class Drive:
             ids.append(self.root)
         return "/".join(reversed(names)), ids
 
-    def _folder(self, fid: str) -> Json | None:
+    def _folder(self, fid: str, around: dict[str, Json]) -> Json | None:
         """None for a folder of someone else that this account cannot open."""
-        if fid not in self.known:
+        if fid not in around:
             try:
-                self.known[fid] = self._meta(fid)
+                around[fid] = self._meta(fid)
             except DriveError as error:
                 if isinstance(error.__cause__, HttpError) and "No file" in str(error):
                     return None
                 raise
-        return self.known[fid]
+        return around[fid]
 
     def read(self, meta: Json) -> FileFacts:
+        """The contents of a file. It can have waited in a queue since it was listed. So its
+        owner and the folders around it are looked up right before each request, also before
+        each new attempt, and ``OutOfScope`` ends the reading."""
         kind, fmt = FORMATS[meta["mimeType"]]
-        facts = FileFacts(
-            meta["id"], meta["name"], kind, fmt, path=meta["path"],
-            url=meta.get("webViewLink", ""), modified=meta.get("modifiedTime", ""),
-            folder_ids=meta.get("folder_ids", []),
-        )  # fmt: skip
+        first: list[Json] = []
+
+        def look() -> None:
+            first.append(self.still_mine(meta["id"]))
+
+        def facts() -> FileFacts:
+            # As it was before the first request. If it changes later, the next scan sees that.
+            now = first[0]
+            made = FileFacts(
+                now["id"], now["name"], kind, fmt, path=now["path"],
+                url=now.get("webViewLink", ""), modified=now.get("modifiedTime", ""),
+                folder_ids=now["folder_ids"],
+            )  # fmt: skip
+            if made.is_google:
+                scan_name(made)
+            return made
+
         try:
-            if facts.is_google:
-                scan_name(facts)
             if fmt == "Google Doc":
                 request = self.docs.documents().get(
                     documentId=meta["id"],
@@ -495,17 +549,17 @@ class Drive:
                     # The text as it stands. By default, suggested deletions count as text.
                     suggestionsViewMode="PREVIEW_WITHOUT_SUGGESTIONS",
                 )
-                return gdoc.read(self.execute(request), facts)
+                return gdoc.read(self.execute(request, before=look), facts())
             if fmt == "Google Sheet":
-                return self._read_sheet(meta["id"], facts)
+                return self._read_sheet(meta["id"], facts, look)
             if fmt == "Google Slides":
                 decks = self.slides.presentations()
                 request = decks.get(presentationId=meta["id"], fields=gslides.FIELDS)
-                return gslides.read(self.execute(request), facts)
+                return gslides.read(self.execute(request, before=look), facts())
             if int(meta.get("size", 0)) > MAX_BYTES:
                 raise Unreadable(f"{meta['name']}: larger than {MAX_BYTES // 10**6} MB")
-            data = self.execute(self.drive.files().get_media(fileId=meta["id"]))
-            return read_office(data, facts, self.max_rows)
+            data = self.execute(self.drive.files().get_media(fileId=meta["id"]), before=look)
+            return read_office(data, facts(), self.max_rows)
         except (DecodeLimitError, DecodeRatioError) as error:
             raise Unreadable(f"{meta['name']}: Google's answer is too large") from error
         except HttpError as error:
@@ -517,20 +571,21 @@ class Drive:
             why = f"the program failed on this file ({type(error).__name__})"
             raise Unreadable(f"{meta['name']}: {why}") from error
 
-    def _read_sheet(self, fid: str, facts: FileFacts) -> FileFacts:
-        book, tabs = self.book(fid, gsheet.TAB_FIELDS, gsheet.CELL_FIELDS)
-        facts = gsheet.read(book, tabs, facts, self.max_rows)
+    def _read_sheet(self, fid: str, about: Callable[[], FileFacts],
+                    look: Callable[[], None]) -> FileFacts:  # fmt: skip
+        book, tabs = self.book(fid, gsheet.TAB_FIELDS, gsheet.CELL_FIELDS, look)
+        facts = gsheet.read(book, tabs, about(), self.max_rows)
         try:
-            left = self.import_comments(fid)
+            left = self.import_comments(fid, look)
         except HttpError as error:  # the cells are worth more than the comments
             left = []
             facts.notes.append(f"Its comments could not be read ({error.resp.status})")
-        for about in left:
+        for said in left:
             facts.add("import comment", "comment from the Excel import", where="comment",
-                      snippet=about)  # fmt: skip
+                      snippet=said)  # fmt: skip
         return facts
 
-    def import_comments(self, fid: str) -> list[str]:
+    def import_comments(self, fid: str, before: Callable[[], None] | None = None) -> list[str]:
         """What Excel's import left behind as real comments, which are not in the cells."""
         found: list[str] = []
         token = None
@@ -538,7 +593,8 @@ class Drive:
             answer = self.execute(self.drive.comments().list(
                 fileId=fid, pageSize=100, pageToken=token,
                 fields="nextPageToken,"
-                       "comments(content,resolved,quotedFileContent/value)"))  # fmt: skip
+                       "comments(content,resolved,quotedFileContent/value)"),
+                before=before)  # fmt: skip
             for c in answer.get("comments", []):
                 if IMPORT_NOTE in c.get("content", "").lower() and not c.get("resolved"):
                     cell = c.get("quotedFileContent", {}).get("value", "")
@@ -547,15 +603,19 @@ class Drive:
             if not token:
                 return found
 
-    def book(self, fid: str, tab_fields: str, cell_fields: str) -> tuple[Json, dict[str, Json]]:
+    def book(self, fid: str, tab_fields: str, cell_fields: str,
+             before: Callable[[], None] | None = None
+             ) -> tuple[Json, dict[str, Json]]:  # fmt: skip
         """A spreadsheet and the cells of each of its tabs, up to the row limit."""
         api = self.sheets.spreadsheets()
         self._sheets_pace.wait()
-        book = self.execute(api.get(spreadsheetId=fid, fields=tab_fields))
+        book = self.execute(api.get(spreadsheetId=fid, fields=tab_fields), before=before)
         batches, tabs = plan_reads(book, self.max_rows)
         for ranges in batches:
             self._sheets_pace.wait()
-            answer = self.execute(api.get(spreadsheetId=fid, ranges=ranges, fields=cell_fields))
+            answer = self.execute(
+                api.get(spreadsheetId=fid, ranges=ranges, fields=cell_fields), before=before
+            )
             for sheet in answer["sheets"]:
                 for part in sheet.get("data", []):
                     tab = tabs[sheet["properties"]["title"]]
@@ -565,6 +625,11 @@ class Drive:
                     tab["rowMetadata"] += part.get("rowMetadata", [])
                     tab["columnMetadata"] = part.get("columnMetadata", [])  # each part has all
         return book, tabs
+
+
+def _no_longer_open(error: HttpError) -> bool:
+    """Deleted, or not open to this account any more."""
+    return error.resp.status == 404 or (error.resp.status == 403 and NO_ACCESS in str(error))
 
 
 def is_staged(meta: Json) -> bool:

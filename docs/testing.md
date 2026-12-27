@@ -23,6 +23,8 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | The way from review to apply | Every step cut off, lost replies, files changed at the worst moment, edited Sheets, two runs at once, wrong permissions | `test_normalize`, `test_files` |
 | Every defect found | A test that failed before the repair | `test_scope_review`, `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review`, `test_fifth_audit`, `test_sixth_review`, `test_sixth_writes` |
 | Which files count | Every way of leaving My Drive, unclear answers, and every request that changes a file | `test_scope` |
+| Waiting files, and this tool's own Sheets | A file leaves between the listing and its turn, in every way, for every kind of file and before each part of a spreadsheet. The Sheets leave before, during and at the end of a run | `test_queue_scope` |
+| Releases | Each required job missing, running, failed, skipped or cancelled, runs of other commits, no answer | `test_release` |
 | Privacy | What the guard finds and lets through, and where the program does not save | `test_privacy` |
 | Each kind of requirement | Kept to, broken, approved, rejected, and the exceptions. [What is covered](requirements.md) | `test_requirements` |
 | Replacing characters | What becomes what, and what is left alone because it may mean something else | `test_words` |
@@ -42,6 +44,19 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by the last audit of 0.5.0
+
+Of the 52 tests in `test_queue_scope`, 50 fail with the code of 0.5.0.
+
+| Defect | Tests |
+|---|---|
+| A file that left My Drive while it waited to be read was read, with the folders from the listing as proof | `test_a_file_that_leaves_while_it_waits_is_not_read`, `test_the_folders_of_the_listing_let_nothing_in`, `test_it_is_looked_up_before_every_new_attempt` |
+| A review used the same old folders before it read a file | `test_a_review_reads_nothing_that_left_since_the_scan` |
+| The review Sheet was read, written to and moved to the trash also outside My Drive, and an unfinished report was finished there | `test_a_review_sheet_outside_is_not_read_and_not_changed`, `test_giving_up_leaves_it_too_and_says_so`, `test_an_unfinished_report_outside_is_left_and_a_new_one_made` |
+| A release could be published before CI had finished | `test_release` |
+
+One older test asked for the opposite of the third repair, that the review Sheet is cleaned up wherever it is. It was taken out for that reason. No other test was removed or made weaker.
 
 ## Defects found by the audit of 0.5.0
 

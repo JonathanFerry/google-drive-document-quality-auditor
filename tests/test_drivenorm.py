@@ -308,9 +308,10 @@ def test_a_powerpoint_file_is_compared_with_google_slides():
 def test_a_switched_off_api_is_named_and_not_skipped():
     off = http_error(403, "Google Slides API has not been used in project 1 before")
     decks = SimpleNamespace(get=lambda **_: Request(off))
-    api = drive.Drive(None, None, None, SimpleNamespace(presentations=lambda: decks))
-    meta = {"id": "s", "name": "Talk", "path": "Talk"}
-    meta["mimeType"] = "application/vnd.google-apps.presentation"
+    google = FakeGoogle()
+    google.add("s", "Talk", None, mime="application/vnd.google-apps.presentation")
+    api = drive.Drive(google, None, None, SimpleNamespace(presentations=lambda: decks))
+    (meta,) = api.list_files()
     with pytest.raises(drive.DriveError, match="Slides API"):
         api.read(meta)
 
@@ -727,10 +728,11 @@ def test_small_tabs_share_a_request_and_big_ones_do_not():
         return Request({"sheets": [{"properties": {"title": n}, "data": [d]} for n, d in pairs]})
 
     sheets = SimpleNamespace(spreadsheets=lambda: SimpleNamespace(get=get))
-    said = SimpleNamespace(list=lambda **_: Request({"comments": []}))
-    api = drive.Drive(SimpleNamespace(comments=lambda: said), None, sheets, None)
-    mime = "application/vnd.google-apps.spreadsheet"
-    facts = api.read({"id": "s", "name": "S", "path": "S", "mimeType": mime})
+    google = FakeGoogle()
+    google.add("s", "S", None, mime="application/vnd.google-apps.spreadsheet")
+    api = drive.Drive(google, None, sheets, None)
+    (meta,) = api.list_files()
+    facts = api.read(meta)
     assert asked == [["'A'!1:100", "'B''s'!1:100"], ["'Big'!1:3846"], ["'Big'!3847:5000"]]
     assert facts.counts["font"].total() == 4
 

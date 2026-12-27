@@ -68,7 +68,7 @@ flowchart TD
 - **Takes your rules in plain words**, such as `Replace em dash with -`. They outrank the baseline. Lines it does not understand are listed and never guessed at.
 - **Shows its evidence.** Every finding has the counts, the place in the file, a stable ID and whether it rests on your rule or on the baseline.
 - **Admits what it didn't check.** For every file and every check, the report says whether it complies, differs, could not be judged or was not read. An incomplete report says INCOMPLETE.
-- **Stays with your own files.** A file has to belong to you and be in your My Drive. That is looked up again right before a change, and no option turns it off. A file that leaves your My Drive also stops counting for what is normal.
+- **Stays with your own files.** A file has to belong to you and be in your My Drive. That is looked up again right before a file is read or changed, and no option turns it off. A file that leaves your My Drive also stops counting for what is normal.
 - **Asks about each instance.** Two dashes in one sentence are two decisions. You can also approve or reject what remains of a whole file.
 - **Verifies what it changed.** The whole file is compared with what the approved change had to give, formula results included. If they differ, it says so and does not call it done. [The whole way](docs/normalization.md)
 - **Keeps a record.** A report has the baseline's ID, a hash of the rules, versions and settings, and the same input gives the same report ID. What was changed stays listed after the Sheet is gone.
@@ -125,7 +125,7 @@ A cell in the Sheet never changes a file by itself, "Pending" is never an approv
 
 ## Tests
 
-1,873 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+2,018 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 

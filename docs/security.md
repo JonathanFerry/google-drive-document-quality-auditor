@@ -17,7 +17,7 @@ Neither lets the program change, move, share or delete any other file. Google en
 
 Google has no smaller permission that can edit a file this tool did not make. So the limits are in the program: this sign-in is kept in a file of its own, only `apply` opens it, and only once an approved change has to be made. It must belong to the same account. All requests that change your files are in one module, `google.py`, and none of them deletes: files go to the trash at most. Tests check each of these. `drivenorm logout-write` removes it.
 
-The permission would also reach files that others share with you. The program leaves those alone: a file has to belong to you and be in your own My Drive, and that is looked up again right before a change.
+The permission would also reach files that others share with you. The program leaves those alone: a file has to belong to you and be in your own My Drive, and that is looked up again right before a file is read, and before each change.
 
 "Seeing all your files" is a lot. `drive.file` alone would not do, because it hides every file that this tool did not make.
 

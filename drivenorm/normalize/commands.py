@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from drivenorm.audit import run_audit
 from drivenorm.compare import RULE, Finding, judge
-from drivenorm.drive import ConnectionLost, DriveError, Json, file_id
+from drivenorm.drive import ConnectionLost, DriveError, Json, OutOfScope, file_id
 from drivenorm.normalize import google, review
 from drivenorm.normalize.apply import UNSUPPORTED, Applier, Choice, choose
 from drivenorm.normalize.ledger import CLOSING, DROPPED, MAKING, OPEN, Ledger, Review
@@ -42,6 +42,10 @@ if TYPE_CHECKING:
 
 SHOWN = 20
 ONLY_RULES = ", only by your rules"
+BACK = (
+    "Move it back into a folder of your own My Drive, or give the review up with drivenorm "
+    "review --give-up"
+)
 NONE_OPEN = "There is no open review. Start one with: drivenorm review --all"
 SAID_DECISION = {
     "approved": "approved",
@@ -171,6 +175,7 @@ def renew(session: Session) -> int:
     ledger = session.ledger
     with ledger.working():
         current = _open(ledger)
+        _in_reach(session, current)
         refresh_scope(session.drive, session.store)
         _same_policy(session, current)
         items = ledger.items(current.id)
@@ -236,6 +241,13 @@ def _open(ledger: Ledger) -> Review:
     if current.state == MAKING:
         raise DriveError("The review Sheet is not finished. Run drivenorm review again")
     return current
+
+
+def _in_reach(session: Session, current: Review) -> None:
+    """Outside the person's own My Drive, others may be able to decide in the Sheet."""
+    why = review.outside(session.drive, current)
+    if why:
+        raise DriveError(f"The review Sheet was not read or changed: {why}. {BACK}: {current.link}")
 
 
 def _same_policy(session: Session, current: Review) -> None:
@@ -304,6 +316,7 @@ def run_preview(session: Session) -> int:
     if current.state == CLOSING:
         _say("Everything is decided and done. Run drivenorm apply to remove the Sheet")
         return 0
+    _in_reach(session, current)
     refresh_scope(session.drive, session.store)
     choice = _to_do(session, ledger, current)
     counts = Counter(SAID_DECISION[i.decision] for i in choice.items if not i.resolved)
@@ -345,6 +358,7 @@ def run_apply(session: Session, code: str | None) -> int:
         current = _open(ledger)
         if current.state == CLOSING:
             return _close(session, ledger, current, [])
+        _in_reach(session, current)
         refresh_scope(session.drive, session.store)
         choice = _to_do(session, ledger, current)
         if code != choice.code:
@@ -366,9 +380,16 @@ def run_apply(session: Session, code: str | None) -> int:
         finally:
             _rescan(session, applier)
         items = ledger.items(current.id)
-        review.show_outcomes(session.drive, current, items)
+        moved = ""
+        try:
+            review.show_outcomes(session.drive, current, items)
+        except OutOfScope as error:  # meanwhile. What was done is saved, and said here
+            moved = str(error)
         _outcomes(items, before)
         _left(session, applier, items)
+        if moved:
+            _say(f"{moved}. {BACK}")
+            return 1
         if all(i.resolved for i in items):
             made = {c.item: c.made for c in ledger.conversions()}
             for i in items:  # there can be a second one that Google was late to list

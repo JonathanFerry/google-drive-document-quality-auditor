@@ -160,9 +160,11 @@ It is moved to the trash when all of this is true:
 - Every row is applied and verified, rejected, done manually and checked, or replaced by a newer row.
 - All of that is saved on your computer.
 - The decisions, read once more, are still the same.
-- The file with that ID is yours, carries this review's mark and has the tabs it was made with.
+- The file with that ID is yours, is in your own My Drive, carries this review's mark and has the tabs it was made with.
 
 If one row is undecided, put off, failed or out of date, the Sheet stays. If you added a tab, it stays too.
+
+If you moved the Sheet out of your own My Drive, or gave it to someone else, it is not read and not touched. Others may be able to decide in it there. `preview` and `apply` stop and say so. Move it back to go on, or give the review up: then the Sheet stays where it is.
 
 The baseline is not learned again by any of this. A file that you left as it is does not become normal.
 
@@ -184,5 +186,6 @@ While a review is open, the old and new values are in the Sheet and on your comp
 - If a file that a conversion made has left your My Drive, the program leaves it where it is and tells you. The same goes for an Office file in the trash that is no longer yours: restore it yourself.
 - Google Sheets has no way to refuse an edit because the file changed a moment ago. The cells that get another text are read once more right before. If someone types into such a cell in the split second after that, what they typed is lost, and only the version history has it. If they type in any other cell, it is kept, and the change is called not verified. Putting a text back has the same gap of a split second. A formula in a tab that was not read to its end can't be compared, so texts in such a file are by hand until you raise `--max-rows`. Don't work in a spreadsheet while `apply` runs.
 - The whole file is compared, but not everything in it is visible to a program: page layout and the look of line ends are not.
+- If an interrupted change still has to be checked and the review Sheet has left your My Drive, the review can neither go on nor be given up until the Sheet is back.
 - The trash is Google's. If you empty it, or after 30 days, an Office file is gone.
 - It is a personal tool. It has not been validated for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).
