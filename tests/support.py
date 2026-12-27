@@ -245,7 +245,7 @@ class FakeGoogle:
 
         def answer():
             # Like Google, without the empty cells at the end of a row.
-            width = 1 if range.endswith(":A") else 26
+            width = 1 if range.endswith(":A") else 26 if "!" in range else None
             rows = [r[:width] for r in self.grids[spreadsheetId][tab]]
             return {"values": [r[: max((n + 1 for n, v in enumerate(r) if v), default=0)]
                                for r in rows]}  # fmt: skip

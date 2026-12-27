@@ -174,10 +174,9 @@ def test_the_record_is_complete_and_can_be_read_by_a_program():
     rules = Rules(exemptions=[Exemption("Old/*")])
     record = audit([*files, exempt], [gone], rules)
     data = json.loads(record.to_json())
-    assert data["complete"] is False
-    assert data["coverage"] == {
-        "complete": 11, "partial": 1, "stale": 1, "exempt": 1, "unsupported type": 0,
-    }  # fmt: skip
+    assert data["every_file_checked"] is False
+    assert data["coverage"]["statuses"] == {"complete": 11, "partial": 1, "stale": 1, "exempt": 1}
+    assert data["coverage"]["unsupported"] == {} and len(data["coverage"]["files"]) == 14
     assert data["ruleset"]["id"] == rules.fingerprint
     assert data["not_judged"] == {}
     (missed,) = [f for f in data["findings"] if f["feature"] == "not checked"]

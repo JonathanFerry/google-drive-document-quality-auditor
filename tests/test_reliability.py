@@ -301,7 +301,7 @@ def test_a_hiccup_in_any_step_still_gives_one_whole_report(google, capsys, call,
     assert code == 0 and "Saved https://" in said
     made = one_report(google)
     assert "INCOMPLETE" not in made["name"]
-    assert set(google.grids[made["id"]]) == {"Findings", "Files", "About"}
+    assert set(google.grids[made["id"]]) == {"Findings", "Files", "Coverage", "About"}
     assert len(google.grids[made["id"]]["Files"]) == 15
 
 

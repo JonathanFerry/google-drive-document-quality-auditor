@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -17,14 +17,22 @@ import drivenorm
 from drivenorm.baseline import Baseline
 from drivenorm.compare import (
     COMMON,
+    COMPLIES,
+    DIFFERS,
+    EXEMPT,
+    IN_PART,
+    NOT_CHECKED,
     NOTE,
+    SPLIT,
+    THIN,
     Finding,
     Gap,
     duplicate_names,
     judge,
     not_judged,
 )
-from drivenorm.features import PRESENCE
+from drivenorm.features import CHECKS, PRESENCE
+from drivenorm.rules import ID, Rules
 from drivenorm.store import (
     COMPLETE,
     FACTS_VERSION,
@@ -36,7 +44,6 @@ from drivenorm.store import (
     now,
 )
 
-EXEMPT = "exempt"
 STATUSES = {
     COMPLETE: "read in full and checked",
     PARTIAL: "read in part and checked; what was not read is listed",
@@ -44,13 +51,40 @@ STATUSES = {
     UNREADABLE: "could not be read, so not checked",
     EXEMPT: "left out by your rules",
 }
-REPORT_SCHEMA = "drivenorm-report/1"
+REPORT_SCHEMA = "drivenorm-report/2"
 LIMITS = (
     "'to fix' breaks a rule you gave. 'to review' is unusual in your files, which does not "
     "make it wrong.",
     "A file without findings has nothing unusual among the checked features. That does not "
     "show that it is free of errors.",
 )
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """How far one file was checked: in a word, and check by check."""
+
+    file_id: str
+    name: str
+    folder: str
+    status: str
+    checks: dict[str, str]
+    url: str = ""
+
+
+def _how_far(status: str, checks: Mapping[str, str]) -> str:
+    if status == EXEMPT:
+        return EXEMPT
+    if status in (STALE, UNREADABLE):
+        return f"{NOT_CHECKED}: {status}"
+    if status == PARTIAL:
+        return IN_PART
+    results = set(checks.values())
+    if DIFFERS in results:
+        return "fully checked, with differences"
+    if results & {THIN, SPLIT}:
+        return "read in full, some checks could not be judged"
+    return "fully checked, no differences"
 
 
 @dataclass
@@ -67,7 +101,9 @@ class Audit:
     common: dict[str, list[str]] = field(default_factory=dict)
     gaps: dict[str, list[Gap]] = field(default_factory=dict)  # by file ID
     idle: list[str] = field(default_factory=list)  # paths and names in rules that fit no file
-    unsupported: int = 0
+    unsupported: dict[str, int] = field(default_factory=dict)  # other types of file
+    coverage: list[Coverage] = field(default_factory=list)
+    ambiguous: list[str] = field(default_factory=list)  # rules that fit folders of one name
     created: str = field(default_factory=now)
 
     @property
@@ -86,7 +122,24 @@ class Audit:
 
     @property
     def complete(self) -> bool:
+        """Was every file checked, at least in part? A run can finish without that."""
         return not self.missed
+
+    @property
+    def read_in_full(self) -> bool:
+        return not self.missed and PARTIAL not in self.statuses
+
+    @property
+    def result(self) -> str:
+        """The outcome in one line, which never calls "not checked" clean."""
+        n = self.checked
+        if not n:
+            return "no file could be checked" if self.missed else "no file was checked"
+        flagged = len({f.file_id for f in self.findings if f.level != "info"})
+        files = f"{n:,} file{'' if n == 1 else 's'} checked"
+        said = f"differences in {flagged:,} of {files}" if flagged else (
+            f"no differences found in {files}")  # fmt: skip
+        return said + (f"; {self.missed:,} could not be checked" if self.missed else "")
 
     @property
     def report_id(self) -> str:
@@ -102,12 +155,19 @@ class Audit:
             "drivenorm_version": drivenorm.__version__,
             "extraction_version": FACTS_VERSION,
             "scope": self.scope,
-            "complete": self.complete,
+            "run_finished": True,  # a run that stops early writes no report
+            "result": self.result,
+            "every_file_checked": self.complete,
+            "all_files_read_in_full": self.read_in_full,
             "baseline": self.baseline.__dict__ if self.baseline else None,
             "ruleset": {"id": self.rules, "rules": self.rule_count, "settings": self.settings,
-                        "fit_no_file": self.idle},
+                        "fit_no_file": self.idle, "fit_more_folders": self.ambiguous},
             "max_rows": self.max_rows,
-            "coverage": {**self.statuses, "unsupported type": self.unsupported},
+            "coverage": {
+                "statuses": self.statuses,
+                "unsupported": self.unsupported,
+                "files": [c.__dict__ for c in self.coverage],
+            },
             "not_judged": self.unjudged,
             "too_common_to_report": self.common,
             "limits": list(LIMITS),
@@ -131,13 +191,13 @@ def run_audit(
     info: BaselineInfo | None,
     *,
     max_rows: int,
-    unsupported: int = 0,
+    unsupported: Mapping[str, int] | None = None,
     duplicates: bool = False,
     whole: bool = False,
 ) -> Audit:
     rules = baseline.rules
     files = [
-        replace(f, status=EXEMPT, detail="", facts=None) if rules.exempt(f.path) else f
+        replace(f, status=EXEMPT, detail="", facts=None) if rules.exempt(f.path, ids=f.ids) else f
         for f in files
     ]
     files.sort(key=lambda f: (f.path, f.file_id))
@@ -146,10 +206,11 @@ def run_audit(
     unjudged: defaultdict[str, set[str]] = defaultdict(set)
     common: defaultdict[str, set[str]] = defaultdict(set)
     gaps: dict[str, list[Gap]] = {}
+    checks: dict[str, dict[str, str]] = {}
     for facts in readable:
         verdict = judge(facts, baseline)
         findings += verdict.findings
-        gaps[facts.file_id] = verdict.gaps
+        gaps[facts.file_id], checks[facts.file_id] = verdict.gaps, verdict.checks
         if len(files) == 1:  # otherwise it is said once for all files
             findings += not_judged(facts, verdict.gaps)
         for gap in verdict.gaps:
@@ -158,7 +219,13 @@ def run_audit(
             else:
                 unjudged[facts.kind].add(gap.track)
     if duplicates:
-        findings += duplicate_names(readable, rules)
+        twins = duplicate_names(readable, rules)
+        findings += twins
+        ids = {f.file_id for f in twins}
+        for facts in readable:
+            mine = checks[facts.file_id]
+            if mine["duplicate name"] == NOT_CHECKED:
+                mine["duplicate name"] = DIFFERS if facts.file_id in ids else COMPLIES
     for f in files:
         if f.status in (STALE, UNREADABLE):
             folder = f.path.removesuffix(f.name).rstrip("/")
@@ -168,6 +235,14 @@ def run_audit(
                         NOTE, url=f.url, file_id=f.file_id, modified=f.modified,
                         value=f.status)
             )  # fmt: skip
+    coverage = []
+    for f in files:
+        none = EXEMPT if f.status == EXEMPT else NOT_CHECKED
+        done = checks.get(f.file_id) or dict.fromkeys(CHECKS, none)
+        folder = f.path.removesuffix(f.name).rstrip("/")
+        coverage.append(
+            Coverage(f.file_id, f.name, folder, _how_far(f.status, done), done, f.url)
+        )
     order = {f.file_id: n for n, f in enumerate(files)}
     findings.sort(key=lambda f: order[f.file_id])  # keeps the order within a file
     return Audit(
@@ -176,13 +251,31 @@ def run_audit(
         dict(rules.settings.__dict__), max_rows,
         {k: sorted(v) for k, v in sorted(unjudged.items())},
         {k: sorted(v) for k, v in sorted(common.items())}, gaps,
-        rules.without_files([(f.path, f.name) for f in files]) if whole else [], unsupported,
+        rules.without_files([(f.path, f.name, f.ids) for f in files]) if whole else [],
+        dict(unsupported or {}), coverage, _same_name(rules, files),
     )  # fmt: skip
+
+
+def _same_name(rules: Rules, files: Sequence[FileStatus]) -> list[str]:
+    """Rules with a path that is more than one folder. They hold for all of them, which may
+    not be what the person meant."""
+    folders: defaultdict[str, set[str]] = defaultdict(set)
+    for f in files:
+        names = f.path.removesuffix(f.name).rstrip("/").split("/")
+        # The last ID is the top of the Drive. With a "/" in a name the parts cannot be told.
+        if names != [""] and len(names) == len(f.folder_ids) - 1:
+            for n, fid in enumerate(reversed(f.folder_ids[:-1]), 1):
+                folders["/".join(names[:n])].add(fid)
+    return [
+        f"'{p}' is {len(folders[p])} folders of one name, and the rule holds for all of them. To "
+        f"mean one, use its ID as the path: {' or '.join(ID + i for i in sorted(folders[p]))}"
+        for p in rules.paths if len(folders.get(p, ())) > 1
+    ]  # fmt: skip
 
 
 def _with_numbers(gap: Gap, kind: str, baseline: Baseline) -> str:
     if gap.track == "location":
-        n, total = baseline.folders[""], baseline.folders.total()
+        n, total = baseline.loose, baseline.folders.total()
     else:
         total = baseline.total(kind, gap.track)
         having = baseline.files_with[kind, gap.track]

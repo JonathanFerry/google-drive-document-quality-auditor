@@ -159,7 +159,7 @@ def test_the_summary_counts_files_not_findings():
     odd = [make(50, dash="em dash", font="Arial"), make(51, dash="em dash")]
     audit = run_audit(
         "x", [status_of(f) for f in files + odd], Baseline(Rules(), files), None, max_rows=5,
-        unsupported=3,
+        unsupported={"application/pdf": 2, "image/png": 1},
     )  # fmt: skip
     first, second, last = report.summary(audit).splitlines()
     assert first == "22 files checked, 2 with differences: 0 to fix, 3 to review"

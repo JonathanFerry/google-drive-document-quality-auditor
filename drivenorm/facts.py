@@ -37,6 +37,9 @@ class FileFacts:
     examples: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
     in_drive: bool = True
     notes: list[str] = field(default_factory=list)  # what could not be read
+    # The folders around it, the nearest first. Two folders can have the same name, so
+    # these say which one it is in, and the path is only for showing.
+    folder_ids: list[str] = field(default_factory=list)
 
     def add(
         self, feature: str, value: str, n: int = 1, *, where: str = "", snippet: str = ""
@@ -50,6 +53,16 @@ class FileFacts:
     def folder(self) -> str:
         # A Drive name may contain a slash, so the name is cut off, not split off.
         return self.path.removesuffix(self.name).rstrip("/")
+
+    @property
+    def home(self) -> str:
+        """What tells its folder from every other one."""
+        return self.folder_ids[0] if self.folder_ids else self.folder
+
+    @property
+    def ids(self) -> list[str]:
+        """What a rule for "id:..." is compared with."""
+        return [self.file_id, *self.folder_ids]
 
     @property
     def placed(self) -> bool:

@@ -14,6 +14,7 @@ import random
 import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Set
 from pathlib import Path
 from typing import Any
@@ -240,7 +241,7 @@ class Drive:
         self.max_rows = max_rows
         self.credentials: Credentials | None = None
         self.account = ""
-        self.unsupported = 0  # files of other types in the last listing
+        self.unsupported: dict[str, int] = {}  # files of other types in the last listing
         self._local = threading.local()
         self._sheets_pace = Pace(0)
         self.known: dict[str, Json] = {}  # folders seen so far
@@ -305,9 +306,10 @@ class Drive:
         self.known |= {i: f for i, f in found.items() if f["mimeType"] == FOLDER}
         mine = [f for i, f in found.items() if i not in not_these and not is_report(f)]
         files = [f for f in mine if f["mimeType"] in FORMATS]
-        self.unsupported = len([f for f in mine if f["mimeType"] not in {*FORMATS, FOLDER}])
+        others = Counter(f["mimeType"] for f in mine if f["mimeType"] not in {*FORMATS, FOLDER})
+        self.unsupported = dict(sorted(others.items()))
         for f in files:
-            f["path"] = self.path(f)
+            f["path"], f["folder_ids"] = self.place(f)
         return files
 
     def get_file(self, target: str, shared: bool = False) -> Json:
@@ -330,7 +332,7 @@ class Drive:
             raise DriveError(
                 f"{name} belongs to someone else. To check it all the same, add --shared"
             )
-        meta["path"] = self.path(meta) if meta["mine"] else name
+        meta["path"], meta["folder_ids"] = self.place(meta) if meta["mine"] else (name, [])
         return meta
 
     def _meta(self, fid: str) -> Json:
@@ -342,19 +344,24 @@ class Drive:
                 raise DriveError(f"No file with the ID {fid} that you can open") from error
             raise
 
-    def path(self, meta: Json) -> str:
-        names = [meta["name"]]
+    def place(self, meta: Json) -> tuple[str, list[str]]:
+        """The path of a file, and the IDs of the folders around it, the nearest first."""
+        names, ids = [meta["name"]], list[str]()
         if self._root is None:
             self._root = self._meta("root")["id"]
         seen: set[str] = set()
         while (parent := next(iter(meta.get("parents", [])), None)) != self._root:
+            if parent and parent not in seen:
+                ids.append(parent)
             if parent is None or parent in seen or not (above := self._folder(parent)):
                 names.append(OUTSIDE)
                 break
             seen.add(parent)
             meta = above
             names.append(meta["name"])
-        return "/".join(reversed(names))
+        else:
+            ids.append(self._root)
+        return "/".join(reversed(names)), ids
 
     def _folder(self, fid: str) -> Json | None:
         """None for a folder of someone else that this account cannot open."""
@@ -372,7 +379,7 @@ class Drive:
         facts = FileFacts(
             meta["id"], meta["name"], kind, fmt, path=meta["path"],
             url=meta.get("webViewLink", ""), modified=meta.get("modifiedTime", ""),
-            in_drive=meta.get("mine", True),
+            in_drive=meta.get("mine", True), folder_ids=meta.get("folder_ids", []),
         )  # fmt: skip
         try:
             if facts.is_google:

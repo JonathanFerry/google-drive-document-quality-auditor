@@ -10,18 +10,24 @@ import json
 import math
 import re
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from drivenorm.colors import GOOGLE_PALETTE
+from drivenorm.conflicts import TooTangled, find_path
 from drivenorm.features import CHECKS, COLOR, FEATURES, KINDS_WITH
 from drivenorm.text import PATTERNS
 
 KINDS = ("doc", "sheet", "slide")
 PALETTE_WORD = "google palette"
 FONTS = frozenset({"font", "font of empty cells"})
+ID = "id:"  # a path "id:1AbC..." is one folder or file, whatever it is called
+# Every file with content has one of these, so "none allowed" could never be met.
+ALWAYS = frozenset({"font", "body text size", "text size", "line spacing", "row height",
+                    "name style"})  # fmt: skip
 
 
 class RulesError(ValueError):
@@ -38,8 +44,11 @@ def matches(text: str, pattern: str) -> bool:
     return _pattern(pattern).fullmatch(text) is not None
 
 
-def inside(path: str, pattern: str) -> bool:
-    """Is this file at ``pattern``, or in a folder that fits it?"""
+def inside(path: str, pattern: str, ids: Sequence[str] = ()) -> bool:
+    """Is this file at ``pattern``, or in a folder that fits it? ``ids`` are those of the
+    file and of the folders around it, the nearest first."""
+    if pattern.startswith(ID):
+        return pattern.removeprefix(ID) in ids
     return matches(path, pattern) or matches(path, f"{pattern}/*")
 
 
@@ -53,12 +62,15 @@ class Rule:
     forbidden: tuple[str, ...] = ()  # or: only these fail
     path: str = "*"
 
-    def applies(self, kind: str, path: str) -> bool:
-        return kind in self.kinds and inside(path, self.path)
+    def applies(self, kind: str, path: str, ids: Sequence[str] = ()) -> bool:
+        return kind in self.kinds and inside(path, self.path, ids)
 
-    @property
-    def narrowness(self) -> int:
-        """A longer path stands for a smaller part of the Drive."""
+    def narrowness(self, ids: Sequence[str] = ()) -> int:
+        """A longer path stands for a smaller part of the Drive. An ID was chosen for one
+        folder, so it comes before every path, and the ID of a nearer folder comes first."""
+        if self.path.startswith(ID):
+            wanted = self.path.removeprefix(ID)
+            return 1_000_000 - (list(ids).index(wanted) if wanted in ids else 0)
         return len(self.path.replace("*", ""))
 
     def breaks(self, value: str) -> bool:
@@ -86,8 +98,8 @@ class Exemption:
     path: str
     features: tuple[str, ...] = ()  # empty: every check, and the file leaves the baseline
 
-    def covers(self, path: str, check: str) -> bool:
-        return inside(path, self.path) and (not self.features or check in self.features)
+    def covers(self, path: str, check: str, ids: Sequence[str] = ()) -> bool:
+        return inside(path, self.path, ids) and (not self.features or check in self.features)
 
 
 @dataclass(frozen=True)
@@ -106,32 +118,35 @@ class Rules:
     exemptions: list[Exemption] = field(default_factory=list)
     settings: Settings = field(default_factory=Settings)
 
-    def find(self, kind: str, path: str, feature: str) -> list[Rule]:
-        """The rules for one feature of one file. "Only these values" for a part of the
-        Drive replaces what is said about a larger part."""
-        found = [r for r in self.rules if r.feature == feature and r.applies(kind, path)]
-        settled = [r for r in found if r.allowed is not None]
-        if not settled:
-            return found
-        # Of two parts of the same size that overlap, the one written last counts.
-        closest = max(reversed(settled), key=lambda r: r.narrowness)
-        return [
-            r for r in found
-            if r.path == closest.path
-            or (r.allowed is None and r.narrowness >= closest.narrowness)
-        ]  # fmt: skip
+    def find(self, kind: str, path: str, feature: str, ids: Sequence[str] = ()) -> list[Rule]:
+        """The rules in force for one feature of one file."""
+        applying = [r for r in self.rules if r.feature == feature and r.applies(kind, path, ids)]
+        return in_force(applying, ids)
 
-    def exempt(self, path: str, check: str = "") -> bool:
+    def exempt(self, path: str, check: str = "", ids: Sequence[str] = ()) -> bool:
         """Is this check off for this path? Without a check: are all of them off?"""
-        return any(e.covers(path, check) for e in self.exemptions)
+        return any(e.covers(path, check, ids) for e in self.exemptions)
 
-    def without_files(self, files: list[tuple[str, str]]) -> list[str]:
-        """Paths and names in the rules that fit none of these (path, name) pairs. Often
+    def refuse_if_stuck(self, kind: str, path: str, ids: Sequence[str]) -> None:
+        """Rules by path were compared when they were read. Where the folder of an ID lies
+        is only known now, so a file that no value can satisfy may turn up here."""
+        if any(r.path.startswith(ID) for r in self.rules):
+            for feature in {r.feature for r in self.rules}:
+                rules = self.find(kind, path, feature, ids)
+                if not self.exempt(path, feature, ids) and nothing_left(rules):
+                    raise RulesError(_no_value(feature, kind, path, rules))
+
+    def without_files(self, files: list[tuple[str, str, Sequence[str]]]) -> list[str]:
+        """Paths and names in the rules that fit none of these (path, name, IDs). Often
         that is a typing mistake, and the rule would do nothing without a word."""
-        paths = [e.path for e in self.exemptions] + [r.path for r in self.rules]
-        idle = [p for p in dict.fromkeys(paths) if not any(inside(path, p) for path, _ in files)]
+        idle = [p for p in self.paths if not any(inside(path, p, ids) for path, _, ids in files)]
         names = dict.fromkeys(p.name for p in self.places)
-        return idle + [n for n in names if not any(matches(name, n) for _, name in files)]
+        return idle + [n for n in names if not any(matches(name, n) for _, name, _ in files)]
+
+    @property
+    def paths(self) -> list[str]:
+        paths = [e.path for e in self.exemptions] + [r.path for r in self.rules]
+        return list(dict.fromkeys(paths))
 
     @property
     def fingerprint(self) -> str:
@@ -225,6 +240,11 @@ def _rule(raw: Any) -> Rule:
     forbidden = _texts(raw.get("forbidden", []), f"{what}: forbidden")
     if allowed is None and not forbidden:
         raise RulesError(f"{what}: forbidden is empty, so the rule would do nothing")
+    if raw.get("allowed") == [] and feature in ALWAYS:
+        raise RulesError(
+            f"{what}: there always is one, so a rule that allows none could never be met. "
+            "List what is allowed"
+        )
     if PALETTE_WORD in forbidden:
         raise RulesError(f"{what}: {PALETTE_WORD!r} can only be allowed, not forbidden")
     allowed = None if allowed is None else tuple(_same(feature, v) for v in allowed)
@@ -262,35 +282,106 @@ def _settings(raw: Any) -> Settings:
     return settings
 
 
-def _contradictions(rules: list[Rule]) -> None:
-    """Two rules for the same files that no value can satisfy, or that disagree on one."""
-    groups: dict[tuple[str, str, str], list[Rule]] = {}
-    for rule in rules:
-        for kind in rule.kinds:
-            groups.setdefault((rule.feature, kind, rule.path), []).append(rule)
-    for (feature, kind, path), group in groups.items():
-        allowed = [_expand(feature, r.allowed) for r in group if r.allowed is not None]
-        # What a larger part of the Drive allows can be forbidden in this one, but not all of it.
-        wider = [
-            r for (f, k, p), rs in groups.items()
-            if (f, k) == (feature, kind) and p != path and inside(path, p)
-            for r in rs if r.allowed
-        ]  # fmt: skip
-        closest = max(wider, key=lambda r: r.narrowness, default=None)
-        none_left = not allowed and closest and all(
-            any(r.breaks(v) for r in group) for v in _expand(feature, closest.allowed)
-        )  # fmt: skip
+def in_force(applying: list[Rule], ids: Sequence[str] = ()) -> list[Rule]:
+    """Of the rules that apply to a file, those that count. "Only these values" for a part
+    of the Drive replaces what is said about a larger part."""
+    settled = [r for r in applying if r.allowed is not None]
+    if not settled:
+        return applying
+    # Of two parts of the same size that overlap, the one written last counts.
+    closest = max(reversed(settled), key=lambda r: r.narrowness(ids))
+    return [
+        r for r in applying
+        if r.path == closest.path
+        or (r.allowed is None and r.narrowness(ids) >= closest.narrowness(ids))
+    ]  # fmt: skip
+
+
+def nothing_left(rules: list[Rule]) -> bool:
+    """Do these rules, all in force for one file, forbid everything that they allow?
+    An empty list of allowed values is a choice: there should be none."""
+    lists = [_expand(r.feature, r.allowed) for r in rules if r.allowed is not None]
+    if not any(lists):
+        return False
+    return all(any(r.breaks(v) for r in rules) for v in set[str].union(*lists))
+
+
+def _no_value(feature: str, kind: str, path: str, rules: list[Rule]) -> str:
+    said = [
+        f"path '{r.path}' "
+        + (f"allows only {_some(r.allowed)}" if r.allowed is not None
+           else f"forbids {_some(r.forbidden)}")
+        for r in rules
+    ]  # fmt: skip
+    return (
+        f"the rules for '{feature}' of a {kind} contradict each other: they leave no value for "
+        f"a file such as '{path}', because {'; '.join(said)}. Change one of them, or "
+        "settle it with a rule or an exemption for the part where they meet (* can be used)"
+    )
+
+
+def _some(values: tuple[str, ...]) -> str:
+    more = f" and {len(values) - 5} more" if len(values) > 5 else ""
+    return (", ".join(values[:5]) or "nothing") + more
+
+
+def _contradictions(rules: list[Rule], exemptions: list[Exemption]) -> None:
+    """Refuse rules that disagree on a value for one path, or that leave no value somewhere."""
+    for feature in dict.fromkeys(r.feature for r in rules):
+        looked_at = []
+        for kind in KINDS:
+            mine = [r for r in rules if r.feature == feature and kind in r.kinds]
+            if mine and mine not in looked_at:
+                looked_at.append(mine)
+                _one_feature(feature, kind, mine, exemptions)
+
+
+def _one_feature(feature: str, kind: str, rules: list[Rule], exemptions: list[Exemption]) -> None:
+    for path in dict.fromkeys(r.path for r in rules):
+        group = [r for r in rules if r.path == path]
         named = {v for r in group for v in r.allowed or ()}
+        lists = [r.allowed for r in group if r.allowed is not None]
         clash = any(r.breaks(v) for r in group if r.allowed is None for v in named)
-        nothing_left = len(allowed) > 1 and any(allowed) and not set.intersection(*allowed)
-        if clash or nothing_left or none_left:
+        if clash or (any(lists) and not all(lists)):
             place = "" if path == "*" else f" in {path}"
             raise RulesError(f"the rules for '{feature}' of a {kind}{place} contradict each other")
+        # Where a folder given by its ID lies is not known here. What holds everywhere is.
+        everywhere = in_force([r for r in rules if r.path in ("*", path)], [path.removeprefix(ID)])
+        if path.startswith(ID) and nothing_left(everywhere):
+            raise RulesError(_no_value(feature, kind, path, everywhere))
+
+    allowed = {v for r in rules for v in _expand(feature, r.allowed)}
+    matter = [
+        r for r in rules
+        if not r.path.startswith(ID)
+        and (r.allowed is not None or any(r.breaks(v) for v in allowed))
+    ]  # fmt: skip
+    free = [e.path for e in exemptions if e.covers(e.path, feature) and not e.path.startswith(ID)]
+    patterns = list(dict.fromkeys([r.path for r in matter] + free))
+
+    def applying(fitting: frozenset[int]) -> list[Rule]:
+        here = {patterns[n] for n in fitting}
+        return [] if here & set(free) else in_force([r for r in matter if r.path in here])
+
+    if not any(r.allowed for r in matter):
+        return
+    try:
+        where = find_path(patterns, lambda fitting: nothing_left(applying(fitting)))
+    except TooTangled as error:
+        raise RulesError(
+            f"the rules for '{feature}' have too many paths with * that overlap to make sure "
+            "that they leave a value everywhere. Use fewer, or plain folder paths"
+        ) from error
+    if where is not None:
+        here = [n for n, p in enumerate(patterns) if inside(where, p)]
+        raise RulesError(_no_value(feature, kind, where, applying(frozenset(here))))
 
 
 def _expand(feature: str, values: tuple[str, ...] | None) -> set[str]:
     values = tuple(v.casefold() if feature in FONTS else v for v in values or ())
-    return set(values) | (set(GOOGLE_PALETTE) if PALETTE_WORD in values else set())
+    if PALETTE_WORD in values:
+        return (set(values) - {PALETTE_WORD}) | GOOGLE_PALETTE
+    return set(values)
 
 
 def parse_rules(text: str) -> Rules:
@@ -301,7 +392,6 @@ def parse_rules(text: str) -> Rules:
     _table(data, {"settings", "rule", "place", "exempt"}, "rules file")
     settings = _settings(data.get("settings", {}))
     rules = [_rule(r) for r in _tables(data.get("rule", []), "rule")]
-    _contradictions(rules)
     places, exemptions = [], []
     for raw in _tables(data.get("place", []), "place"):
         raw = _table(raw, {"name", "folder"}, "place")
@@ -314,6 +404,7 @@ def parse_rules(text: str) -> Rules:
             raise RulesError("exempt: features is empty. Leave it out to exempt a file from all")
         path = _path(raw.get("path"), "exempt: path")
         exemptions.append(Exemption(path, tuple(_check(n, CHECKS) for n in names)))
+    _contradictions(rules, exemptions)
     return Rules(rules, places, exemptions, settings)
 
 

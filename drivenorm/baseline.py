@@ -12,7 +12,7 @@ not be read and, for things a file may simply not have, files read only in part.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import NamedTuple
 
@@ -41,46 +41,50 @@ def top(counter: Counter[str]) -> tuple[str, int] | None:
 
 
 class Baseline:
-    """``paths`` says where files are now, if they moved since the baseline was recorded:
+    """``places`` says where files are now, if they moved since the baseline was recorded:
     a file that was put in an exempt folder no longer counts."""
 
     def __init__(self, rules: Rules, files: Iterable[FileFacts] = (),
-                 paths: Mapping[str, str] | None = None) -> None:  # fmt: skip
+                 places: Mapping[str, tuple[str, Sequence[str]]] | None = None
+                 ) -> None:  # fmt: skip
         self.rules = rules
-        self.paths = paths or {}
+        self.places = places or {}
         self.files: dict[str, FileFacts] = {}
         self.formats: Counter[str] = Counter()
         self.files_with: Counter[Key] = Counter()
         self.could_have: Counter[Key] = Counter()
         self.files_using: defaultdict[Key, Counter[str]] = defaultdict(Counter)
         self.main_value: defaultdict[Key, Counter[str]] = defaultdict(Counter)
-        # Structure
+        # Structure. Folders are told apart by their IDs, not by their names.
+        self.names: dict[str, str] = {}
         self.folders: Counter[str] = Counter()
         self.folder_styles: defaultdict[str, Counter[str]] = defaultdict(Counter)
         self.category_folders: defaultdict[str, Counter[str]] = defaultdict(Counter)
         for facts in files:
-            if facts.file_id not in self.files and not rules.exempt(self._path(facts)):
+            if facts.file_id not in self.files and not self._exempt(facts):
                 self.files[facts.file_id] = facts
+                self.names[facts.home] = facts.folder
                 self._count(facts, 1)
 
-    def _path(self, facts: FileFacts) -> str:
-        return self.paths.get(facts.file_id, facts.path)
+    def _exempt(self, facts: FileFacts, check: str = "") -> bool:
+        path, ids = self.places.get(facts.file_id, (facts.path, facts.folder_ids))
+        return self.rules.exempt(path, check, [facts.file_id, *ids])
 
     def __len__(self) -> int:
         return len(self.files)
 
     def _count(self, facts: FileFacts, sign: int) -> None:
         def exempt(check: str) -> bool:
-            return self.rules.exempt(self._path(facts), check)
+            return self._exempt(facts, check)
 
         if not exempt("file format"):
             self.formats[facts.format] += sign
         if facts.placed and not exempt("location"):
-            self.folders[facts.folder] += sign
+            self.folders[facts.home] += sign
         if not facts.is_google:
             return
         if facts.placed and facts.category and not exempt("location"):
-            self.category_folders[facts.category][facts.folder] += sign
+            self.category_folders[facts.category][facts.home] += sign
         for feature in PRESENCE:
             # Not finding something in half a file does not show that it is not there.
             if not exempt(feature) and (feature in NAME_PRESENCE or not facts.partial):
@@ -90,7 +94,7 @@ class Baseline:
                 continue
             if feature in FOLDER:
                 for style in raw if facts.placed else ():
-                    self.folder_styles[facts.folder][style] += sign
+                    self.folder_styles[facts.home][style] += sign
                 continue
             if feature in PRESENCE and feature not in NAME_PRESENCE and facts.partial:
                 continue
@@ -148,12 +152,23 @@ class Baseline:
         return Norm(*best, total)
 
     def folder_norm(self, folder: str) -> Norm | None:
-        """The name style of a folder, when it has a clear one."""
+        """The name style of a folder (by ID), when it has a clear one."""
         return self._clear(self.folder_styles[folder])
 
     def home_of(self, category: str) -> Norm | None:
         """The folder of a category such as 'Invoice', when it has a clear home."""
         return self._clear(self.category_folders[category])
+
+    def folder_name(self, folder: str) -> str:
+        """Its path, and its ID as well when another folder has the same path."""
+        path = self.names.get(folder, folder)
+        same = [i for i, name in self.names.items() if name == path]
+        return f"{path} (folder ID {folder})" if len(same) > 1 and folder != path else path
+
+    @property
+    def loose(self) -> int:
+        """Files at the top of the Drive."""
+        return sum(n for folder, n in self.folders.items() if not self.names.get(folder))
 
     def tracks(self, kind: str) -> list[str]:
         """What files of this kind have shown, in a fixed order."""
