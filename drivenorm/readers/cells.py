@@ -112,12 +112,19 @@ class CellScan:
     def __init__(self, facts: FileFacts, tab: str) -> None:
         self.facts = facts
         self.tab = tab
+        self.link = facts.here  # opens the tab, if it is one of Google
         self.columns: defaultdict[int, list[tuple[int, str]]] = defaultdict(list)
         self.last_row = -1
         self.last_column = -1
 
     def where(self, row: int, column: int) -> str:
         return f"{self.tab}!{column_letter(column)}{row + 1}"
+
+    def at(self, row: int, column: int) -> str:
+        """The same, and what is added next is in this cell."""
+        cell = f"&range={column_letter(column)}{row + 1}"
+        self.facts.here = self.link + cell if self.link else ""
+        return self.where(row, column)
 
     def cell(
         self,
@@ -137,7 +144,7 @@ class CellScan:
         used: bool = False,
     ) -> None:
         """``used``: there is something in it even if it shows nothing."""
-        add, where = self.facts.add, self.where(row, column)
+        add, where = self.facts.add, self.at(row, column)
         if note and IMPORT_NOTE in note.lower():
             add("import note", "note from the Excel import", where=where, snippet=note)
         if fill and fill != "#ffffff":
@@ -173,6 +180,7 @@ class CellScan:
             self._yes_no(column, cells)
         if grid_rows is None or grid_columns is None or self.last_row < 0:
             return
+        self.facts.here = self.link
         spare = (grid_rows - self.last_row - 1, grid_columns - self.last_column - 1)
         for n, what in zip(spare, ("empty rows", "empty columns"), strict=True):
             self.facts.add(
@@ -182,6 +190,6 @@ class CellScan:
     def _yes_no(self, column: int, cells: list[tuple[int, str]]) -> None:
         found = answers(cells)
         if found:
-            where = self.where(found[0][0], column)
+            where = self.at(found[0][0], column)
             self.facts.add("yes/no text", said(found), len(found), where=where,
                            snippet=found[0][1])  # fmt: skip

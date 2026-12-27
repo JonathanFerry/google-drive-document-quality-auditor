@@ -68,6 +68,7 @@ class _Deck:
     def read(self) -> None:
         for number, slide in enumerate(self.deck.get("slides", []), 1):
             where = f"slide {number}"
+            self.facts.here = f"#slide=id.{slide['objectId']}" if "objectId" in slide else ""
             master = slide.get("slideProperties", {}).get("masterObjectId")
             self.scheme = self.schemes.get(master, {})
             for element in _elements(slide.get("pageElements", [])):

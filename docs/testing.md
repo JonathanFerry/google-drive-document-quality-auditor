@@ -24,6 +24,8 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | Every defect found | A test that failed before the repair | `test_scope_review`, `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review`, `test_fifth_audit`, `test_sixth_review`, `test_sixth_writes` |
 | Which files count | Every way of leaving My Drive, unclear answers, and every request that changes a file | `test_scope` |
 | Waiting files, and this tool's own Sheets | A file leaves between the listing and its turn, in every way, for every kind of file and before each part of a spreadsheet. The Sheets leave before, during and at the end of a run | `test_queue_scope` |
+| Requests for this tool's own Sheets | Each one, to read or to write, comes right after a look at owner and folders. The Sheet leaves after the first, second and later requests | `test_own_sheets` |
+| Links in a report | What Google holds as the link of each cell after all requests: tab, heading, cell, slide, or the file | `test_own_sheets` |
 | Releases | Each required job missing, running, failed, skipped or cancelled, runs of other commits, no answer | `test_release` |
 | Privacy | What the guard finds and lets through, and where the program does not save | `test_privacy` |
 | Each kind of requirement | Kept to, broken, approved, rejected, and the exceptions. [What is covered](requirements.md) | `test_requirements` |
@@ -44,6 +46,15 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by the audit of 0.5.1
+
+Of the 84 tests in `test_own_sheets`, 67 fail with the code of 0.5.1.
+
+| Defect | Tests |
+|---|---|
+| The review Sheet and reports were read without a new look at owner and folders, also in a new attempt | `test_every_request_for_a_report_comes_right_after_a_look`, `test_every_request_for_a_review_comes_right_after_a_look`, `test_a_new_attempt_to_read_looks_again`, `test_decisions_are_not_read_from_a_sheet_that_left_a_moment_ago` |
+| In a report only the name of the file was a link | `test_the_location_opens_a_heading_or_tab_of_a_document`, `test_the_location_opens_the_cell_or_the_tab_of_a_spreadsheet`, `test_the_location_opens_the_slide` |
 
 ## Defects found by the last audit of 0.5.0
 

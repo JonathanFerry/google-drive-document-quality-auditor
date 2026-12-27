@@ -134,21 +134,21 @@ class TypedBullets:
 
     def __init__(self, facts: FileFacts) -> None:
         self.facts = facts
-        self.run: list[tuple[str, str, str]] = []
+        self.run: list[tuple[str, str, str, str]] = []
 
     def paragraph(self, text: str, where: str, in_list: bool = False) -> None:
         sure = None if in_list else _SURE_BULLET.match(text)
         maybe = None if in_list else _MAYBE_BULLET.match(text)
         if maybe:
-            self.run.append((maybe[1] or maybe[2], where, text))
+            self.run.append((maybe[1] or maybe[2], where, text, self.facts.here))
             return
         self.end()
         if sure:
             self.facts.add("typed bullet", sure[1], where=where, snippet=text)
 
     def end(self) -> None:
-        for symbol, where, text in self.run if len(self.run) > 1 else ():
-            self.facts.add("typed bullet", symbol, where=where, snippet=text)
+        for symbol, where, text, anchor in self.run if len(self.run) > 1 else ():
+            self.facts.add("typed bullet", symbol, where=where, snippet=text, anchor=anchor)
         self.run = []
 
 

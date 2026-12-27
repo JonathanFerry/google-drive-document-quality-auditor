@@ -40,14 +40,22 @@ class FileFacts:
     # The folders around it, the nearest first. Two folders can have the same name, so
     # these say which one it is in, and the path is only for showing.
     folder_ids: list[str] = field(default_factory=list)
+    # For each example the end of a link that opens it, if Google has one for that place.
+    anchors: dict[str, dict[str, str]] = field(default_factory=dict)
+    here: str = ""  # the one of the place that a reader is at
 
     def add(
-        self, feature: str, value: str, n: int = 1, *, where: str = "", snippet: str = ""
-    ) -> None:
+        self, feature: str, value: str, n: int = 1, *, where: str = "", snippet: str = "",
+        anchor: str | None = None,
+    ) -> None:  # fmt: skip
         if n <= 0:
             return
         self.counts.setdefault(feature, Counter())[value] += n
-        self.examples.setdefault(feature, {}).setdefault(value, (where, clip(snippet)))
+        examples = self.examples.setdefault(feature, {})
+        if value not in examples:
+            examples[value] = (where, clip(snippet))
+            if at := self.here if anchor is None else anchor:
+                self.anchors.setdefault(feature, {})[value] = at
 
     def saw(self, where: str, text: str) -> None:
         """Every reader says here what it read. Only a conversion keeps it, to compare."""
@@ -91,7 +99,8 @@ class FileFacts:
         return self.format.startswith("Google")
 
     def to_json(self) -> str:
-        return json.dumps(self.__dict__, ensure_ascii=False)
+        kept = {k: v for k, v in self.__dict__.items() if k != "here"}
+        return json.dumps(kept, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, raw: str) -> FileFacts:

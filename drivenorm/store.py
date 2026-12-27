@@ -25,6 +25,9 @@ from drivenorm.files import private_folder
 # Raise this when a reader starts to collect something else: every file is read
 # again, and a baseline from another version is refused.
 FACTS_VERSION = 7
+# Raise this when the facts stay the same and only more is known of where they are: every file
+# is read again, and what was learned stays good.
+PLACES_VERSION = 1
 SCHEMA_VERSION = 3
 
 FILES_TABLE = (
@@ -100,6 +103,12 @@ def _facts(raw: str) -> FileFacts:
         raise StoreError(DAMAGED) from error
 
 
+def _without_links(raw: str) -> str:
+    """Links say nothing about what is normal, so they are no part of a baseline or its ID."""
+    facts = {k: v for k, v in _loaded(raw).items() if k != "anchors"}
+    return json.dumps(facts, ensure_ascii=False)
+
+
 def _digest(raws: Iterable[str]) -> str:
     """The ID of a baseline: a hash of the facts of exactly the files that are in it."""
     digest = hashlib.sha256(f"{FACTS_VERSION}\n".encode())
@@ -114,7 +123,8 @@ def now() -> str:
 
 def settings_key(kind: str, max_rows: int) -> str:
     """The settings a file was read with. Only spreadsheets have a row limit."""
-    return f"{FACTS_VERSION}/{max_rows}" if kind == "sheet" else str(FACTS_VERSION)
+    version = f"{FACTS_VERSION}.{PLACES_VERSION}"
+    return f"{version}/{max_rows}" if kind == "sheet" else version
 
 
 def status_of(facts: FileFacts) -> FileStatus:
@@ -305,10 +315,10 @@ class Store:
         with self.db:
             missing = self.not_read()
             self.db.execute("DELETE FROM baseline")
-            self.db.execute(
-                "INSERT INTO baseline SELECT id, path, facts FROM files WHERE facts IS NOT NULL"
-            )
-            raws = [row[0] for row in self.db.execute("SELECT facts FROM baseline")]
+            read = self.db.execute("SELECT id, path, facts FROM files WHERE facts IS NOT NULL")
+            rows = [(fid, path, _without_links(raw)) for fid, path, raw in read]
+            self.db.executemany("INSERT INTO baseline VALUES (?, ?, ?)", rows)
+            raws = [raw for _, _, raw in rows]
             info = BaselineInfo(_digest(raws), now(), len(raws), missing, FACTS_VERSION, max_rows)
             self._set("baseline", json.dumps(info.__dict__))
         return info

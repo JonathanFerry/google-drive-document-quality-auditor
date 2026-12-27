@@ -19,6 +19,8 @@ def read(doc: Json, facts: FileFacts) -> FileFacts:
     tabs = list(_tabs(doc.get("tabs", [])))
     for tab in tabs:
         title = tab.get("tabProperties", {}).get("title", "")
+        tab_id = tab.get("tabProperties", {}).get("tabId", "")
+        facts.here = f"?tab={tab_id}" if tab_id else ""
         label = title if len(tabs) == 1 else "one of several"
         facts.add("tab name", label, where="tab name", snippet=title)
         if len(tabs) > 1 and title:
@@ -87,18 +89,23 @@ class _DocTab:
         }
 
     def read(self) -> None:
+        start = self.facts.here
         self._content(self.tab.get("body", {}).get("content", []), "paragraph")
+        self.facts.here = start  # what follows is not below the last heading
         for part in ("headers", "footers", "footnotes"):
             for section in self.tab.get(part, {}).values():
-                self._content(section.get("content", []), part[:-1] + " paragraph")
+                self._content(section.get("content", []), part[:-1] + " paragraph", False)
 
-    def _content(self, content: list[Json], label: str) -> None:
+    def _content(self, content: list[Json], label: str, body: bool = True) -> None:
         number = 0
         typed = TypedBullets(self.facts)
         for element in content:
             if "paragraph" in element:
                 number += 1
                 where = f"{self.prefix}{label} {number}"
+                heading = element["paragraph"].get("paragraphStyle", {}).get("headingId")
+                if heading and body:  # Google has links to headings, but not to paragraphs
+                    self.facts.here = f"{self.facts.here.partition('#')[0]}#heading={heading}"
                 self._paragraph(element["paragraph"], where, typed)
             else:
                 typed.end()
@@ -107,7 +114,7 @@ class _DocTab:
                 self.facts.add("separator", "empty table", where=where)
             for row in element.get("table", {}).get("tableRows", []):
                 for cell in row.get("tableCells", []):
-                    self._content(cell.get("content", []), "table paragraph")
+                    self._content(cell.get("content", []), "table paragraph", body)
         typed.end()
 
     def _style(self, kind: str, own: Json, key: str) -> Any:

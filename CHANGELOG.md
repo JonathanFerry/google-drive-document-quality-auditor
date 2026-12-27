@@ -2,6 +2,17 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## 0.5.2 - 2026-12-27
+
+Closes the two findings of the independent audit of 0.5.1.
+
+### Fixed
+- **Review and report Sheets are looked up before each request that reads them too**, and before each new attempt. Until now that was only done right before a change. If such a Sheet leaves your own My Drive while the program works with it, nothing more is read from it or written to it.
+- **The location in a report of `check --sheet` opens the place itself:** the document tab or heading, the cell or tab of a spreadsheet, or the slide. Where Google has no such link, it opens the file. Office files always open as a whole.
+
+### Good to know
+- The first `check` after the update reads every file once more, to learn where things are. Your baseline stays as it is.
+
 ## 0.5.1 - 2026-12-27
 
 Closes what the independent audit of 0.5.0 left open. There are no new functions.

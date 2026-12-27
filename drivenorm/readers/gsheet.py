@@ -36,6 +36,7 @@ def read(book: Json, tabs: dict[str, Json], facts: FileFacts, max_rows: int) -> 
     for sheet in book.get("sheets", []):
         props = sheet.get("properties", {})
         title = props.get("title", "")
+        facts.here = f"#gid={props['sheetId']}" if "sheetId" in props else ""
         for rule in sheet.get("conditionalFormats", []):
             _conditional(facts, rule, title)
         if title in tabs:
@@ -88,7 +89,7 @@ def _tab(
     table = [dict(enumerate(row.get("values", []))) for row in data.get("rowData", [])]
     merged = merged_cells(sheet.get("merges", []))
     for r, c, text, width, needs in narrow_columns(table, column_widths(data), merged):
-        facts.add("narrow column", "narrower than its heading", where=scan.where(r, c),
+        facts.add("narrow column", "narrower than its heading", where=scan.at(r, c),
                   snippet=f"{text} ({width} px, needs about {needs} px)")  # fmt: skip
     rows, columns = grid.get("rowCount", 0), grid.get("columnCount", 0)
     read = data.get("rowsRead", min(rows, max_rows))
@@ -97,6 +98,7 @@ def _tab(
         scan.finish()
     else:
         scan.finish(rows, columns)
+    facts.here = scan.link
     heights = Counter(m["pixelSize"] for m in data.get("rowMetadata", []) if "pixelSize" in m)
     for pixels, n in heights.items():
         facts.add("row height", f"{pixels} px", n, where=title)

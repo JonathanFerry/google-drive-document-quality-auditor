@@ -1,4 +1,4 @@
-# Acceptance report for 0.5.1
+# Acceptance report for 0.5.2
 
 What was checked before this version, how to repeat it, and what is still open. It covers scope, safety and release checks. It is not a validation for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).
 
@@ -32,7 +32,8 @@ pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 | **The review Sheet** shows two tabs with six and four columns. The report Sheet shows two tabs and has nothing to decide | `test_normalize`, `test_fifth_audit`, `test_report_sheet` | passed, simulated Google |
 | **No change without approval.** Checking has no permission to change files. An approval is for one exact change | `test_normalize`, `test_drivenorm`, `test_fifth_audit` | passed, simulated Google. Google enforces the first part |
 | A file is looked up again right before it is read, with all its folders | `test_queue_scope` | passed, simulated Google |
-| The Sheets of this tool are left alone outside My Drive | `test_queue_scope` | passed, simulated Google |
+| The Sheets of this tool are left alone outside My Drive. That is looked up before every request, also to read | `test_queue_scope`, `test_own_sheets` | passed, simulated Google |
+| **Links in a report** open the tab, heading, cell or slide, or else the file | `test_own_sheets` | passed, simulated Google. In a report on a real Drive, all 643 such links in 217 files drawn at random led to a tab, heading, cell or slide that exists, and for cells to the words in the report |
 | **Releases** need every required CI job on the exact commit | `test_release` | passed |
 | Owner, folder and destination are looked up right before every attempt | `test_scope`, `test_scope_review`, `test_sixth_writes` | passed, simulated Google. [A moment remains](normalization.md#limits) that Google gives no means to close |
 | **Recovery.** After an interruption at any step nothing is changed twice, and no file is lost | `test_normalize`, `test_reliability`, `test_sixth_writes`, `test_scope_review` | passed, simulated Google |
@@ -40,11 +41,11 @@ pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 | **Privacy** | [below](#the-search-for-private-data) | passed, with one remark |
 | **CI** on Linux (Python 3.11 to 3.14), macOS and Windows, package, oldest dependencies, known vulnerabilities | [the runs](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml) | see there |
 
-**Tests:** 2,018, all passed, on macOS with Python 3.12 and 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package (two of them need a checkout and are skipped there). They cover 95.9% of the code, branches included. CI asks for 95%.
+**Tests:** 2,102, all passed, on macOS with Python 3.12 and 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package (two of them need a checkout and are skipped there). They cover 95.9% of the code, branches included. CI asks for 95%.
 
-**Interruptions:** a conversion with other changes was cut off at every single request (87 for Word, 97 for Excel): before and after Google acted, and with server errors and refusals. After that the decisions were kept, or changed. In 1,917 such runs every review could be finished, no file was lost, nothing was changed twice, nothing that had been rejected was in a finished file, and the baseline was whole. That was a check by hand and is not part of the test suite. PowerPoint was not in it.
+**Interruptions:** a conversion with other changes was cut off at every single request (97 for Word, 107 for Excel): before and after Google acted, and with a server error or a refusal that stays. After that the decisions were kept, or changed. In 2,448 such runs with this version every review could be finished, no file was lost, nothing was changed twice, nothing that had been rejected was in a finished file, and the baseline was whole. That was a check by hand and is not part of the test suite. PowerPoint was not in it.
 
-**Reviews:** three reviewers (AI agents that did not write the code) looked at the changes since the last audit, and one of them at the repairs. That was for 0.5.0. [What they found](testing.md#defects-found-by-the-audit-of-050)
+**Reviews:** three reviewers (AI agents that did not write the code) looked at the changes since the last audit, and one of them at the repairs. That was for 0.5.0, and not repeated since. [What they found](testing.md#defects-found-by-the-audit-of-050)
 
 ## The early release of 0.5.0
 
@@ -89,7 +90,7 @@ This was done with a list of the real file and folder names, which is not in the
 ## Open
 
 - **No real Google file has been changed with this program yet.** Its writing side was tested against a simulated Google only. The [test in a separate account](live-test.md) is planned and prepared, and has not been carried out.
-- Reading was tried on a real Drive of about 1,100 files. The report Sheet was made there with this version and read back: two visible tabs with five and three columns, four hidden ones, a link to the right file in every row, no choices and no formulas. In 40 findings about dashes and quotation marks, drawn at random, the number of characters was counted again in Google's own data, and was the same in all 40. No other file in that Drive had changed afterwards.
+- Reading was tried on a real Drive of about 1,100 files. The report Sheet was made there with this version and read back: two visible tabs with five and three columns, four hidden ones, and in every row a link to the right file and one for the location. With 0.5.1, in 40 findings about dashes and quotation marks, drawn at random, the number of characters was counted again in Google's own data, and was the same in all 40. No other file in that Drive had changed afterwards.
 - If a file leaves in the moment between the look and the reading, it is still read once. The next command takes out what was learned from it.
 - Google offers no way to tie a change to the owner or folder of a file. The check comes right before, not in the same step.
 - The benchmarks are synthetic, and come from the same author as the program.

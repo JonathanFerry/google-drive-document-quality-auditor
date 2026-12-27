@@ -418,12 +418,19 @@ class Drive:
         meta["path"], meta["folder_ids"] = self.place(meta, around)
         return meta
 
-    def change_own(self, fid: str, request: Any, once: bool = False) -> Any:
-        """A request that changes a Sheet this tool made. The person can have moved it or given
-        it away, so that is looked up before each attempt, and then it is left as it is."""
+    def own_sheet(self, fid: str, request: Any, once: bool = False) -> Any:
+        """A request that reads or changes a Sheet this tool made. The person can have moved it
+        or given it away, so that is looked up right before each attempt, and then it is neither
+        read nor changed."""
 
         def look() -> None:
-            meta = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
+            try:
+                meta = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
+            except HttpError as error:
+                if _no_longer_open(error):
+                    said = "The Sheet was deleted, or is not open to you any more"
+                    raise OutOfScope(said) from error
+                raise
             why = self.why_outside(meta | {"trashed": False})
             if why:
                 raise OutOfScope(f"The Sheet '{meta['name']}' was left as it is: {why}")
