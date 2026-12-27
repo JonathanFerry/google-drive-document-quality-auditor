@@ -1,0 +1,176 @@
+# Validation
+
+How often is the tool right, and what does it miss? A real Drive can't answer that, because nobody knows all the mistakes in it. So this benchmark makes up Drives whose mistakes are known.
+
+```bash
+python -m benchmark.run                 # development set
+python -m benchmark.run --set holdout   # held-out set
+```
+
+Both run offline, in about 3 seconds each. CI runs them on every change and fails if any number differs from the published ones.
+
+## Result
+
+| | Development | Held-out |
+|---|---|---|
+| Drives, files | 15, 656 | 16, 773 |
+| Judgements (one property of one file) | 5,629 | 6,721 |
+| Planted mistakes | 383 | 485 |
+| Precision: flags that were right | 91.5% (83.1% to 95.3%) | **87.0%** (80.8% to 92.3%) |
+| Recall: mistakes that were flagged | 53.5% (32.7% to 71.6%) | **44.3%** (19.7% to 67.7%) |
+| F1 | 67.5% | 58.7% |
+| False positive rate: correct properties that were flagged | 0.36% | 0.51% |
+| False negative rate: mistakes that were missed | 46.5% | 55.7% |
+| Missed mistakes listed as "not judged" for that very file | 168 of 178 | 265 of 270 |
+| Correct properties listed as "not judged", for comparison | 1,496 of 5,246 (29%) | 2,185 of 6,236 (35%) |
+| Basis (rule or baseline) stated correctly | 205 of 205 | 215 of 215 |
+| Same findings with the files in another order | 5 of 5 Drives | 6 of 6 Drives |
+| Unread files that the report disclosed | 4 of 4 | 8 of 8 |
+
+In brackets: 95% intervals, by drawing whole Drives with replacement. The files of one Drive are judged against each other, so they are not independent.
+
+The held-out set scored lower than the development set, as sets that nobody looked at tend to. It has more small Drives (5 of 16 have fewer than 30 files, against 3 of 15), and slightly more mistakes and deliberate exceptions per file. Those are likely reasons, not proven ones. Of its 32 wrong flags, 29 are deliberate exceptions, which nobody can tell from mistakes without asking the owner. Three are wrong for another reason.
+
+So: when the tool flags something, it is right about seven times in eight. More than half of the mistakes are missed. For nearly all of those the report says that it could not judge them, but it also says so for about a third of the correct ones, so that note is a gap in coverage and not a warning.
+
+Three of the 34 long spreadsheets in the held-out set are not marked as read in part. Their owner had exempted them, and the report says "exempt" instead.
+
+## Held-out set in detail
+
+"Units" are judgements, "tp" mistakes that were flagged, "fp" flags that were wrong, "fn" mistakes that were missed.
+
+### By property
+
+| Property | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| bullets | 322 | 4 | 0 | 10 | 100.0% | 28.6% | 44.4% |
+| color | 326 | 7 | 0 | 14 | 100.0% | 33.3% | 50.0% |
+| dash | 627 | 18 | 0 | 29 | 100.0% | 38.3% | 55.4% |
+| error | 243 | 6 | 0 | 4 | 100.0% | 60.0% | 75.0% |
+| font | 765 | 22 | 15 | 19 | 59.5% | 53.7% | 56.4% |
+| hidden | 765 | 16 | 0 | 41 | 100.0% | 28.1% | 43.8% |
+| location | 269 | 8 | 0 | 21 | 100.0% | 27.6% | 43.2% |
+| name | 765 | 19 | 3 | 19 | 86.4% | 50.0% | 63.3% |
+| placeholder | 765 | 20 | 8 | 46 | 71.4% | 30.3% | 42.5% |
+| quotes | 612 | 70 | 6 | 30 | 92.1% | 70.0% | 79.5% |
+| size | 631 | 11 | 0 | 18 | 100.0% | 37.9% | 55.0% |
+| spacing | 631 | 14 | 0 | 19 | 100.0% | 42.4% | 59.6% |
+
+### By format
+
+| Format | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| Excel | 345 | 11 | 3 | 12 | 78.6% | 47.8% | 59.5% |
+| Google Doc | 2,918 | 111 | 18 | 97 | 86.1% | 53.4% | 65.9% |
+| Google Sheet | 1,914 | 56 | 6 | 79 | 90.3% | 41.5% | 56.9% |
+| Google Slides | 812 | 19 | 2 | 52 | 90.5% | 26.8% | 41.3% |
+| PowerPoint | 139 | 3 | 1 | 11 | 75.0% | 21.4% | 33.3% |
+| Word | 593 | 15 | 2 | 19 | 88.2% | 44.1% | 58.8% |
+
+Office files are judged against the Google files of the same Drive. Google Slides are scarce in most Drives here, and a sheet has fewer kinds of content.
+
+### By size of the Drive and by basis
+
+| Files in the Drive | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| 1. under 12 | 151 | 0 | 0 | 15 | - | 0.0% | 0.0% |
+| 2. 12 to 29 | 488 | 11 | 0 | 33 | 100.0% | 25.0% | 40.0% |
+| 3. 30 or more | 6,082 | 204 | 32 | 222 | 86.4% | 47.9% | 61.6% |
+
+| Judged by | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| baseline | 6,618 | 152 | 32 | 270 | 82.6% | 36.0% | 50.2% |
+| your rule | 103 | 63 | 0 | 0 | 100.0% | 100.0% | 100.0% |
+
+### Mistakes, by how they look
+
+| The mistake | Flagged | Cases |
+|---|---|---|
+| against a rule | 63 | 63 |
+| all through the file | 95 | 275 |
+| another numbering | 19 | 38 |
+| beyond the row limit | 0 | 14 |
+| in another folder | 8 | 29 |
+| in one paragraph | 18 | 44 |
+| one among several right ones | 12 | 22 |
+
+### Correct on purpose, but unusual
+
+These can't be told from mistakes by looking at the files. A person decides, and can exempt them.
+
+| Why it is on purpose | Flagged | Cases |
+|---|---|---|
+| a folder with its own font | 4 | 9 |
+| a letter in its own font | 11 | 17 |
+| a template that is meant to have it | 8 | 17 |
+| exempted by the owner | 0 | 7 |
+| straight quotes in code | 6 | 15 |
+
+## Development set in detail
+
+| Property | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| bullets | 277 | 11 | 0 | 5 | 100.0% | 68.8% | 81.5% |
+| color | 234 | 7 | 0 | 10 | 100.0% | 41.2% | 58.3% |
+| dash | 523 | 18 | 0 | 10 | 100.0% | 64.3% | 78.3% |
+| error | 180 | 1 | 0 | 5 | 100.0% | 16.7% | 28.6% |
+| font | 652 | 28 | 7 | 12 | 80.0% | 70.0% | 74.7% |
+| hidden | 652 | 12 | 0 | 38 | 100.0% | 24.0% | 38.7% |
+| location | 213 | 9 | 0 | 5 | 100.0% | 64.3% | 78.3% |
+| name | 652 | 26 | 1 | 12 | 96.3% | 68.4% | 80.0% |
+| placeholder | 652 | 16 | 9 | 29 | 64.0% | 35.6% | 45.7% |
+| quotes | 522 | 41 | 2 | 22 | 95.3% | 65.1% | 77.4% |
+| size | 536 | 21 | 0 | 9 | 100.0% | 70.0% | 82.3% |
+| spacing | 536 | 15 | 0 | 21 | 100.0% | 41.7% | 58.8% |
+
+| Format | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| Excel | 237 | 0 | 0 | 7 | - | 0.0% | 0.0% |
+| Google Doc | 2,715 | 133 | 9 | 61 | 93.7% | 68.6% | 79.2% |
+| Google Sheet | 1,449 | 30 | 5 | 72 | 85.7% | 29.4% | 43.8% |
+| Google Slides | 635 | 17 | 2 | 25 | 89.5% | 40.5% | 55.7% |
+| PowerPoint | 139 | 4 | 1 | 2 | 80.0% | 66.7% | 72.7% |
+| Word | 454 | 21 | 2 | 11 | 91.3% | 65.6% | 76.4% |
+
+| Files in the Drive | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| 1. under 12 | 67 | 0 | 0 | 1 | - | 0.0% | 0.0% |
+| 2. 12 to 29 | 241 | 0 | 0 | 16 | - | 0.0% | 0.0% |
+| 3. 30 or more | 5,321 | 205 | 19 | 161 | 91.5% | 56.0% | 69.5% |
+
+| Judged by | Units | tp | fp | fn | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|
+| baseline | 5,568 | 175 | 19 | 178 | 90.2% | 49.6% | 64.0% |
+| your rule | 61 | 30 | 0 | 0 | 100.0% | 100.0% | 100.0% |
+
+## How it was made
+
+- **The answer key is independent of the tool.** [corpus.py](../benchmark/corpus.py) decides which files get a mistake, writes that down, and knows none of the tool's limits. It does not import the tool, and a test enforces that. [render.py](../benchmark/render.py) then makes real Office files and answers in Google's format.
+- **The tool runs as a user would run it:** its command line, against an in-memory Google Drive, and its JSON report is compared with the key.
+- **A mistake is a departure from the owner's house style,** however small the Drive is and however many files share it. That is stricter than what the tool promises: it stays silent below 10 files, and about anything that more than 10% of the files do.
+- **Hard cases are in it:** small Drives, mistakes shared by many files, folders with their own style, code with straight quotes, templates, letters, exemptions, rules against the majority, unread files, sheets beyond the row limit, one wrong place in a file that is otherwise right.
+- **Two sets.** The development set was used while the tool was repaired. The held-out set has other words, fonts, sizes, bullets, seeds and mixes of mistakes. Its fingerprint was committed in [holdout.lock.json](../benchmark/holdout.lock.json). It was first run when the program was finished, and nothing was changed because of its result.
+
+### What was changed because of the development set
+
+- The first version measured 89.2% precision and 57.1% recall. The made-up files lacked a color that Google always sends, and the program had defects that are listed in [testing](testing.md#defects-found-while-repairing).
+- Later the word lists were shortened, and a first scan with unread files stopped becoming the baseline. The second change *lowers* recall, because one Drive with unread files is no longer judged by its baseline at all. It stays, because a baseline with unknown gaps is worse.
+
+### Not scored
+
+- "File format" findings. Every Office file here is the odd one out, so they would prove nothing.
+- Properties the tool doesn't check in a format, such as text size in slides.
+- Files the made-up Google refuses to give. They are counted apart: 8 of 8 were disclosed in the held-out set.
+
+## What this does not show
+
+- **These files are synthetic,** and simpler than real ones. Real Drives mix languages, templates and old habits.
+- **The same author (and AI co-author) made the tool and the benchmark.** The key is independent of the code, but not of the author's idea of what matters.
+- **How common mistakes are is made up.** Precision depends on it: in a Drive with fewer mistakes, more of the flags are wrong.
+- **The held-out set has 16 Drives.** Rows with few cases say little.
+- **The limits (10 files, 60%, 10%) are conventions.** They were not optimized on either set.
+- **It is not a validation in the regulatory sense.**
+
+## Speed
+
+On an Apple silicon Mac, the held-out set took 3.5 seconds for 773 files, with the files listed in a second order for some Drives, and at most 152 MB of memory. That leaves out Google, which sets the pace in practice: the first scan of about 1,100 real files, 325 of them spreadsheets, took about 20 minutes. Later scans read only what changed.

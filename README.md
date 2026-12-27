@@ -60,9 +60,15 @@ The demo runs the real program on made-up files. [Its full output](docs/demo.txt
 
 Measured on made-up Drives whose mistakes are known. The answer key is made without the tool, and the held-out set was locked before the tool was run on it:
 
-HOLDOUT_TABLE
+| | Development set | Held-out set |
+|---|---|---|
+| Made-up Drives, files | 15, 656 | 16, 773 |
+| Precision: flags that were right | 91.5% | **87.0%** (95% interval 81% to 92%) |
+| Recall: mistakes that were flagged | 53.5% | **44.3%** (20% to 68%) |
+| Your own rules: precision, recall | 100%, 100% | 100%, 100% |
+| Missed mistakes the report lists as "not judged" | 168 of 178 | 265 of 270 |
 
-In words: a flag is usually right, but many mistakes are missed, mostly in small collections and where a mistake is common. That is the price of not guessing. The report lists nearly all of those gaps. These files are synthetic and come from the same author as the tool, so expect other numbers on a real Drive. [Method, every number and the limits](docs/validation.md)
+In words: a flag is right about seven times in eight, but more than half of the mistakes are missed, mostly in small collections and where a mistake is common. That is the price of not guessing. The report lists nearly all of those gaps, and also about a third of the correct properties, so "not judged" is not a warning. These files are synthetic and come from the same author as the tool, so expect other numbers on a real Drive. [Method, every number and the limits](docs/validation.md)
 
 ## Use it on your own Drive
 
@@ -87,7 +93,7 @@ drivenorm check ~/Downloads/a.docx  # check a file before you upload it
 
 ## Tests
 
-TEST_COUNT tests cover COVERAGE of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+532 tests cover 97% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 
