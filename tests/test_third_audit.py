@@ -474,3 +474,40 @@ def test_a_conflict_that_depends_on_where_a_folder_is_stops_the_check(google, ca
 def test_an_id_that_rules_out_everything_is_refused_when_read():
     with pytest.raises(RulesError, match="leave no value"):
         parse_rules(rule(allowed=["Arial"]) + rule(path="id:one", forbidden=["Arial"]))
+
+
+# --- 8. a benchmark for every kind of rule. Writing it found two more defects ---
+
+
+def test_a_color_behind_word_text_is_seen_however_it_was_put_there(tmp_path):
+    """Google Docs exports a highlight as shading, which was not read."""
+    import docx
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    from drivenorm.readers.local import read_path
+
+    d = docx.Document()
+    for fill in ("00B050", "auto"):
+        run_ = d.add_paragraph().add_run("Text")
+        shade = parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="{fill}"/>')
+        run_._r.get_or_add_rPr().append(shade)
+    d.save(tmp_path / "a.docx")
+    counts = read_path(tmp_path / "a.docx", 100).counts["highlight color"]
+    assert counts == {"#00b050": 4}
+
+
+def test_a_double_space_does_not_hide_the_rest_of_a_name():
+    from drivenorm.text import scan_name
+
+    facts = FileFacts("1", "Trip:  Map  #3", "doc", "Google Doc")
+    scan_name(facts)
+    assert facts.counts["name style"] == {"Category: Title #1": 1}
+    assert facts.counts["name spacing"] == {"extra spaces": 1}
+
+
+def test_the_advice_follows_from_all_rules_together():
+    """Two fonts are allowed, one of them not here. What is left is no open question."""
+    rules = parse_rules(rule(allowed=["Arial", "Lora"]) + rule(path="T", forbidden=["Arial"]))
+    (found,) = audit_of([make(1, font="Arial")], rules).findings[:1]
+    assert found.wanted == ("Lora",) and found.advice == "Use Lora"

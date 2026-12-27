@@ -95,7 +95,7 @@ def scan_name(facts: FileFacts) -> None:
     name = facts.name
     if name != name.strip() or "  " in name:
         add("name spacing", "extra spaces")
-    name = name.strip()
+    name = re.sub(" +", " ", name.strip())  # the rest of the name says the same without them
     extension = _EXTENSION.search(name)
     if extension:
         if facts.is_google:  # a real Word file is supposed to end in .docx

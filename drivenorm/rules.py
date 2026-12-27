@@ -306,6 +306,16 @@ def nothing_left(rules: list[Rule]) -> bool:
     return all(any(r.breaks(v) for r in rules) for v in set[str].union(*lists))
 
 
+def permitted(rules: list[Rule]) -> tuple[str, ...] | None:
+    """What the rules in force for one file leave, in the person's own order. None: they
+    only say what is forbidden, so what to use instead is not known."""
+    lists = [r.allowed for r in rules if r.allowed is not None]
+    if not lists:
+        return None
+    named = dict.fromkeys(v for values in lists for v in values)
+    return tuple(v for v in named if v == PALETTE_WORD or not any(r.breaks(v) for r in rules))
+
+
 def _no_value(feature: str, kind: str, path: str, rules: list[Rule]) -> str:
     said = [
         f"path '{r.path}' "

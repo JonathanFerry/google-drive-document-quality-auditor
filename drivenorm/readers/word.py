@@ -161,8 +161,14 @@ class _Word:
             add("text color", color, n, where=where, snippet=run.text)
         highlight = _first(settings, "w:highlight")
         name = highlight.get(qn("w:val")) if highlight is not None else None
-        if name in HIGHLIGHTS:
-            add("highlight color", HIGHLIGHTS[name], n, where=where, snippet=run.text)
+        # Word has two ways to put a color behind text. Google Docs exports the second.
+        shade = _first(settings, "w:shd")
+        fill = shade.get(qn("w:fill"), "") if shade is not None else ""
+        behind = HIGHLIGHTS.get(name or "") or (
+            f"#{fill.lower()}" if re.fullmatch("[0-9A-Fa-f]{6}", fill) else None
+        )
+        if behind:
+            add("highlight color", behind, n, where=where, snippet=run.text)
 
     def _settings(self, run: Run, paragraph: Paragraph) -> Iterator[Any]:
         """Run settings, most specific first: own, character style, paragraph style, defaults."""

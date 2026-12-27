@@ -24,7 +24,7 @@ from drivenorm.features import (
     learned_value,
     tracks,
 )
-from drivenorm.rules import ID, Rules, matches
+from drivenorm.rules import ID, Rules, matches, permitted
 
 KIND_NAMES = {"doc": "Google Docs", "sheet": "Google Sheets", "slide": "Google Slides files"}
 SINGULAR = {"doc": "Google Doc", "sheet": "Google Sheet", "slide": "Google Slides file"}
@@ -66,6 +66,8 @@ class Finding:
     file_id: str = ""
     modified: str = ""
     value: str = ""  # what was found, without the count
+    # What it should be: one value, several to choose from, or none at all. None: not known.
+    wanted: tuple[str, ...] | None = None
 
     @property
     def finding_id(self) -> str:
@@ -142,11 +144,12 @@ class _File:
         return self.rules.exempt(self.facts.path, check, self.facts.ids)
 
     def finding(self, level: str, feature: str, found: str, evidence: str, advice: str,
-                basis: str, value: str = "") -> Finding:  # fmt: skip
+                basis: str, value: str = "",
+                wanted: tuple[str, ...] | None = None) -> Finding:  # fmt: skip
         f = self.facts
         where, snippet = f.examples.get(feature, {}).get(value, ("", ""))
         return Finding(f.name, f.folder, level, feature, found, evidence, advice, basis, where,
-                       snippet, f.url, f.file_id, f.modified, value or found)  # fmt: skip
+                       snippet, f.url, f.file_id, f.modified, value or found, wanted)  # fmt: skip
 
     def said(self, feature: str, value: str, n: int) -> str:
         return f"{value} ({amount(feature, self.facts.kind, n)})"
@@ -194,6 +197,7 @@ class _File:
     def by_rule(self, feature: str) -> Iterator[Finding]:
         kind = self.facts.kind
         rules = self.rules.find(kind, self.facts.path, feature, self.facts.ids)
+        wanted = permitted(rules)
         for value, n in _by_count(self.facts.counts[feature]):
             broken = next((r for r in rules if r.breaks(value)), None)
             if not broken:
@@ -206,8 +210,8 @@ class _File:
                 if total:
                     evidence += f"; {share(using, total, kind)} also have this"
             yield self.finding(broken.level, feature, self.said(feature, value, n), evidence,
-                               broken.advice or self.rule_advice(broken.allowed), RULE,
-                               value)  # fmt: skip
+                               broken.advice or self.rule_advice(wanted), RULE,
+                               value, wanted)  # fmt: skip
 
     @staticmethod
     def rule_advice(allowed: tuple[str, ...] | None) -> str:
@@ -237,7 +241,7 @@ class _File:
                     yield self.finding("review", feature, self.said(feature, value, n),
                                        f"{most} have none",
                                        "Remove or fix it, unless it is deliberate", LEARNED,
-                                       value)  # fmt: skip
+                                       value, ())  # fmt: skip
                 else:
                     self.gaps.append(Gap(track, COMMON))
                 continue
@@ -253,7 +257,7 @@ class _File:
                 yield self.finding("review", feature, self.said(feature, value, n),
                                    f"{evidence} {learned}",
                                    f"Use {norm.value}, unless this is deliberate", LEARNED,
-                                   value)  # fmt: skip
+                                   value, (norm.value,))  # fmt: skip
 
     @staticmethod
     def no_norm(track: str, total: int, needed: int) -> Gap:
@@ -281,7 +285,7 @@ class _File:
             )
             yield self.finding("review", "name style", style, evidence,
                                f"Rename it to match '{norm.value}', unless this is deliberate",
-                               LEARNED, style)  # fmt: skip
+                               LEARNED, style, (norm.value,))  # fmt: skip
 
     def place(self) -> Iterator[Finding]:
         f = self.facts
@@ -291,7 +295,8 @@ class _File:
             self.at_home = f.in_drive and any(_is_folder(f, folder) for folder in wanted)
             if not self.at_home:
                 yield self.finding("fix", "location", here, "Your rule",
-                                   f"Put it in {' or '.join(wanted)}", RULE)  # fmt: skip
+                                   f"Put it in {' or '.join(wanted)}", RULE,
+                                   wanted=tuple(wanted))  # fmt: skip
             return
         if f.in_drive and not f.placed:
             self.gaps.append(Gap("location", ELSEWHERE))
@@ -308,7 +313,8 @@ class _File:
                 f"{where}"
             )
             yield self.finding("review", "location", here, evidence,
-                               f"Consider putting it in {where}", LEARNED)  # fmt: skip
+                               f"Consider putting it in {where}", LEARNED,
+                               wanted=(home.value,))  # fmt: skip
         elif f.in_drive and not f.folder:
             loose = self.baseline.loose
             total = sum(self.baseline.folders.values())

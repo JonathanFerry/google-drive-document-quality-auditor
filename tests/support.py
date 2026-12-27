@@ -65,6 +65,7 @@ class FakeGoogle:
         self.grids = {}  # what was written to spreadsheets: id -> tab -> rows
         self.tabs = {}
         self.fail = {}
+        self.row_heights = True
         self.calls = []
         self.ids = itertools.count(1)
 
@@ -214,6 +215,8 @@ class FakeGoogle:
                 first, last = (int(re.sub(r"\D", "", part)) for part in cells.split(":"))
                 rows = data[title].get("rowData", [])[first - 1 : last]
                 part = {"rowData": rows, "startRow": first - 1}
+                if self.row_heights:
+                    part["rowMetadata"] = data[title].get("rowMetadata", [])[first - 1 : last]
                 out.append({"properties": {"title": title}, "data": [part]})
             return {"sheets": out}
 
