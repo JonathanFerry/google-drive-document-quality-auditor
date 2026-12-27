@@ -2,6 +2,25 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## 0.3.0 - 2026-12-27
+
+Until now this tool reported. Now it can also correct, one approved change at a time. [The whole way](docs/normalization.md)
+
+### Added
+- `review` proposes changes in a temporary Google Sheet: the exact text or look now and afterwards, the place, the evidence, and whether your rule or the baseline asks for it. You approve, reject or put off single changes or groups.
+- `preview` shows what would happen, and `apply --confirm CODE` does exactly that. Every file is read again before and after. A file that changed since is not touched.
+- Google Docs, Sheets and Slides are changed in place. Names and folders too.
+- Word, Excel and PowerPoint files can become Google files, if nothing in them could get lost. The old file goes to the trash only after the new one is checked.
+- `rejections` lists what you rejected. It is not proposed again while nothing about it changes.
+- `history` lists what was changed, and how to take it back.
+- `login --write` and `logout-write`: changing files needs a sign-in of its own. All other commands go on with the one that can only read.
+
+### Not tried yet
+- No real Google file has been changed with this version. All tests of `apply` use a simulated Google.
+
+### You need to do something
+- Nothing. Your sign-in, baseline, rules and reports stay valid.
+
 ## 0.2.1 - 2026-12-27
 
 An independent audit of version 0.2.0 found eight weak points. This version fixes them. [Each one and its test](docs/testing.md#defects-found-by-the-audit-of-020)

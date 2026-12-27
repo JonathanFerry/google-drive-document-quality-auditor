@@ -19,6 +19,8 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | The formats | Office files written by LibreOffice, not by the library that reads them, and the same content in both formats, which must give the same facts | `test_readers` |
 | Hostile input | Zip bombs, XML entities, stray cells, formulas, codes for the terminal | `test_readers`, `test_wording` |
 | The words | What findings and summaries claim, letter by letter | `test_wording` |
+| Changing files | A second stand-in keeps documents as letters with a look each, carries out Google's requests by its own rules, and refuses wrong positions and versions ([workspace.py](../tests/workspace.py)). On 180 made-up files, what the tool expects and what that stand-in makes of its requests have to be the same, letter by letter | `test_edits` |
+| The way from review to apply | Every step cut off, lost replies, files changed at the worst moment, edited Sheets, two runs at once, wrong permissions | `test_normalize`, `test_files` |
 | Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
@@ -29,6 +31,7 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 ## What the tests can't show
 
 - **Google itself.** The fake Drive answers the way Google's documentation and earlier real runs say. Reading was also tried on a real Drive of about 1,100 files. Writing the report as a Google Sheet was tried once on that Drive, and every row arrived. Lost replies and interruptions while writing have only been tested against the fake.
+- **Whether a real Google file comes out right.** `apply` has never been run against Google. That needs a separate Google account with files that may be damaged. The stand-in follows Google's documentation, and Google does things that are not in it. If it does something unexpected, the comparison after writing should notice, but that too has only been tested with the stand-in.
 - **How often it is right on real files.** See [validation](validation.md) for made-up ones.
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 

@@ -25,7 +25,10 @@ flowchart LR
 | `rules.py`, `wishes.py` | Check and translate the person's rules | guess |
 | `compare.py` | Turn facts, norms and rules into findings | read files |
 | `audit.py` | Hold the one record that all reports show | |
-| `publish.py` | The only module that writes to Google | touch a file it did not make |
+| `publish.py` | Write the report | touch a file it did not make |
+| `normalize/` | Propose, review and apply changes | change anything that was not approved |
+
+[Inside `normalize/`](#changing-files)
 
 There is no AI model in the program. The same input gives the same output.
 
@@ -88,6 +91,30 @@ Making one takes several requests, and any reply can get lost.
 
 **What cannot be promised:** that there is never a second report. Google has no way to say "make this file only once". One computer saves one report at a time. But if Google makes the file and does not list it within 12 seconds, or if two computers save the same report at the same moment, there can be two. An unfinished one keeps its name.
 
+## Changing files
+
+[What it does, seen from outside](normalization.md)
+
+| Part of `normalize/` | Job | Must not |
+|---|---|---|
+| `words.py` | What a text or a name becomes | guess: no single right answer means none |
+| `models.py`, `book.py` | One file: where a value is, what the file will hold after an edit, which requests make it | contact Google |
+| `proposal.py` | One change with its ID | |
+| `plan.py` | From findings to proposals | change anything |
+| `ledger.py` | Proposals, decisions, outcomes and rejections on this computer | |
+| `review.py` | The Sheet: write it, read decisions, remove it | take anything but a decision from it |
+| `google.py` | All requests that change a person's files | decide |
+| `office.py` | May this Office file be converted, and did it work? | |
+| `apply.py` | The order of steps, and what to do when one fails | refresh the baseline |
+
+**Three fingerprints hold it together.** A model gives a file's content as a hash: text, looks, structure, formulas. Expiring picture links and positions are left out. A proposal carries the fingerprint of the file it was made for. Before writing, the model works out the fingerprint the file will have after exactly these edits, and that is saved. After writing, the file is read and has to match it.
+
+So after a crash there are three cases. The file has the first fingerprint: nothing happened, do it. It has the second: it was done, note it. It has another one: someone else was there, stop.
+
+**Own changes move the others along.** If two of five changes in a file are approved today, the other three stay valid. Their positions are shifted, and their fingerprint becomes that of the new state. Only the tool's own verified edits do that.
+
+**Conversion** has three saved states: staged (discard and start over), verified (go on), finished. The Office file is trashed only from the second.
+
 ## Errors from Google
 
 | Answer | What happens |
@@ -102,5 +129,7 @@ Making one takes several requests, and any reply can get lost.
 
 - **One vote per file, simple shares.** A person can check "39 of 40" by hand. A model that nobody can check would fit this job badly.
 - **SQLite.** It comes with Python and has transactions. That is all this needs.
-- **It reports and does not repair.** Google itself enforces this: the tool never asks for the permission to change your files.
+- **Checking cannot change files.** Google itself enforces this. The permission to change them is a second sign-in that only `apply` uses.
+- **Decide in a Sheet, act from the command line.** A Sheet is a good place to go through many rows. But a slip of the hand in a cell must not change a file, so a second, separate step does that.
+- **Convert only what is known to be harmless.** Google does not document what a conversion drops. A list of dangers would always miss one, so there is a list of what is allowed.
 - **Spreadsheets are read slowly.** Google allows 60 reads a minute, so they have a queue of their own. A Drive with 300 spreadsheets takes about a quarter of an hour the first time.

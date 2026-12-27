@@ -2,15 +2,16 @@ cff-version: 1.2.0
 message: "If you use or build on this software, please cite it as below."
 title: "drive-normalizer"
 abstract: >-
-  Read-only conformance auditing for Google Drive and Office files: learns the formatting,
-  naming and filing conventions of a document collection and reports deviations with evidence.
+  Conformance auditing for Google Drive and Office files: learns the formatting, naming and
+  filing conventions of a document collection, reports deviations with evidence, and applies
+  only the changes a person approved, each verified afterwards.
 type: software
 authors:
   - family-names: Ferry
     given-names: Jonathan
 repository-code: "https://github.com/JonathanFerry/google-drive-document-quality-auditor"
 license: Apache-2.0
-version: 0.2.1
+version: 0.3.0
 keywords:
   - document-conformance
   - data-integrity

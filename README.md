@@ -4,7 +4,7 @@
 
 Hundreds of documents, one house style, and a few files that don't follow it. Which ones, and how do you know?
 
-This command-line tool audits a collection of Google and Office files. It learns the conventions the files already follow, takes any written rules you have, and reports each file that deviates, with the numbers behind the claim. **It changes nothing.**
+This command-line tool audits a collection of Google and Office files. It learns the conventions the files already follow, takes any written rules you have, and reports each file that deviates, with the numbers behind the claim. Checking never changes a file. If you want, it also proposes corrections, and makes exactly those you approve.
 
 ```text
 Packing List: Trip Fjord.docx
@@ -30,6 +30,10 @@ flowchart LR
     C -->|breaks a rule| X[to fix]
     C -->|unusual| Y[to review]
     C -->|could not be judged| Z[listed as such]
+    X --> P[Proposed changes<br>in a temporary Sheet]
+    Y --> P
+    P --> H{{You approve<br>or reject}}
+    H -->|approved, and you<br>run apply| W[Changed in place,<br>read again, compared]
 ```
 
 Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code) (Anthropic's Claude) wrote most of the code as co-author.
@@ -53,6 +57,7 @@ The demo runs the real program on made-up files. [Its full output](docs/demo.txt
 - **Takes your rules in plain words**, such as `Replace em dash with -`. They outrank the baseline. Lines it does not understand are listed and never guessed at.
 - **Shows its evidence.** Every finding has the counts, the place in the file, a stable ID and whether it rests on your rule or on the baseline.
 - **Admits what it didn't check.** For every file and every check, the report says whether it complies, differs, could not be judged or was not read. An incomplete report says INCOMPLETE.
+- **Corrects what you approve.** Text, fonts, colors, names, folders, and Office files that become Google files. Each change is one row that you approve or reject. After writing, the file is read again and compared with what was approved. [The whole way](docs/normalization.md)
 - **Can be traced.** A report records the baseline's ID, a hash of the rules, versions and settings. The same input gives the same report ID.
 - **Survives trouble.** Interrupted scans go on where they stopped. A baseline is replaced as a whole or not at all, and a lost reply does not lead to a second report. [Design](docs/architecture.md)
 
@@ -82,11 +87,23 @@ drivenorm check --all --csv out.csv # check everything
 drivenorm check ~/Downloads/a.docx  # check a file before you upload it
 ```
 
+To put files right as well:
+
+```bash
+drivenorm review --all              # propose changes in a temporary Sheet, and decide there
+drivenorm preview                   # see what would happen, and get a code
+drivenorm login client_secret.json --write   # once: allow changes
+drivenorm apply --confirm CODE      # make the approved changes and check them
+```
+
+A cell in the Sheet never changes a file by itself, an empty one is never an approval, and what you reject is not proposed again. When everything is settled, the Sheet goes to the trash. [What it can change, what it leaves to you, and how to take things back](docs/normalization.md)
+
 [All commands, rules, exit codes and what to do when something goes wrong](docs/usage.md)
 
 ## Privacy and limits
 
-- It asks Google for permission to read your files and to manage files it made itself, such as a report. Google does not let it change anything else. Nothing is sent anywhere but to Google. [Details](docs/security.md)
+- For checking, it asks Google for permission to read your files and to manage files it made itself, such as a report. Google does not let it change anything else. `apply` needs a second sign-in that may change files, and no other command uses it. Nothing is sent anywhere but to Google. [Details](docs/security.md)
+- **Changing files was tested against a simulated Google only.** No real file has been changed with it yet. Start with a few unimportant ones.
 - "Unusual" is not "wrong". Handouts and forms often differ on purpose, and you can exempt them.
 - A mistake that most of your files share looks normal. Only a rule can catch it.
 - Charts, pictures and drawings are not read. [What is read in which format](docs/method.md#formats-and-limits)
@@ -98,6 +115,6 @@ drivenorm check ~/Downloads/a.docx  # check a file before you upload it
 
 ## More
 
-[Usage](docs/usage.md) · [Method](docs/method.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Security](docs/security.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [How to cite](CITATION.cff)
+[Usage](docs/usage.md) · [Putting files right](docs/normalization.md) · [Method](docs/method.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Security](docs/security.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [How to cite](CITATION.cff)
 
 Licensed under [Apache-2.0](LICENSE).
