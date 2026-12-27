@@ -41,9 +41,9 @@ pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 | **Privacy** | [below](#the-search-for-private-data) | passed, with one remark |
 | **CI** on Linux (Python 3.11 to 3.14), macOS and Windows, package, oldest dependencies, known vulnerabilities | [the runs](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml) | see there |
 
-**Tests:** 2,162, all passed, on macOS with Python 3.12 and 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package (two of them need a checkout and are skipped there). They cover 95.9% of the code, branches included. CI asks for 95%.
+**Tests:** 2,347, all passed, on macOS with Python 3.12 and 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package (two of them need a checkout and are skipped there). They cover 96.1% of the code, branches included. CI asks for 95%.
 
-**Interruptions:** a conversion with other changes was cut off at every single request (97 for Word, 107 for Excel): before and after Google acted, and with a server error or a refusal that stays. After that the decisions were kept, or changed. In 2,448 such runs with this version every review could be finished, no file was lost, nothing was changed twice, nothing that had been rejected was in a finished file, and the baseline was whole. That was a check by hand and is not part of the test suite. PowerPoint was not in it.
+**Interruptions:** a conversion with other changes was cut off at every single request (125 for Word, 143 for Excel): before and after Google acted, and with a server error or a refusal that stays. After that the decisions were kept, or changed. In 3,216 such runs with this version every review could be finished, no file was lost, nothing was changed twice, nothing that had been rejected was in a finished file, and the baseline was whole. That was a check by hand and is not part of the test suite. PowerPoint was not in it.
 
 **Reviews:** three reviewers (AI agents that did not write the code) looked at the changes since the last audit, and one of them at the repairs. That was for 0.5.0, and not repeated since. [What they found](testing.md#defects-found-by-the-audit-of-050)
 
@@ -91,7 +91,6 @@ This was done with a list of the real file and folder names, which is not in the
 
 - **No real Google file has been changed with this program yet.** Its writing side was tested against a simulated Google only. The [test in a separate account](live-test.md) is planned and prepared, and has not been carried out.
 - Reading was tried on a real Drive of about 1,100 files. The report Sheet was made there with this version and read back: two visible tabs with five and three columns, four hidden ones, and in every row a link to the right file and one for the location. With 0.5.1, in 40 findings about dashes and quotation marks, drawn at random, the number of characters was counted again in Google's own data, and was the same in all 40. No other file in that Drive had changed afterwards.
-- `apply` looks at owner and folders before it reads a file, and again before each attempt to change it, but not before a new attempt to read it.
 - If a file leaves in the moment between the look and the reading, it is still read once. The next command takes out what was learned from it.
 - Google offers no way to tie a change to the owner or folder of a file. The check comes right before, not in the same step.
 - The benchmarks are synthetic, and come from the same author as the program.
