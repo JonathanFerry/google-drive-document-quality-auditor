@@ -1,4 +1,4 @@
-# Acceptance report for 0.5.2
+# Acceptance report for 0.5.3
 
 What was checked before this version, how to repeat it, and what is still open. It covers scope, safety and release checks. It is not a validation for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).
 
@@ -90,7 +90,7 @@ This was done with a list of the real file and folder names, which is not in the
 ## Open
 
 - **No real Google file has been changed with this program yet.** Its writing side was tested against a simulated Google only. The [test in a separate account](live-test.md) is planned and prepared, and has not been carried out.
-- Reading was tried on a real Drive of about 1,100 files. The report Sheet was made there with this version and read back: two visible tabs with five and three columns, four hidden ones, and in every row a link to the right file and one for the location. With 0.5.1, in 40 findings about dashes and quotation marks, drawn at random, the number of characters was counted again in Google's own data, and was the same in all 40. No other file in that Drive had changed afterwards.
+- Reading was tried on a real Drive of about 1,100 files. The report Sheet was made there with 0.5.2 and read back: two visible tabs with five and three columns, four hidden ones, and in every row a link to the right file and one for the location. With 0.5.1, in 40 findings about dashes and quotation marks, drawn at random, the number of characters was counted again in Google's own data, and was the same in all 40. No other file in that Drive had changed afterwards. This was not repeated for 0.5.3, which changes only how `review` and `apply` read.
 - If a file leaves in the moment between the look and the reading, it is still read once. The next command takes out what was learned from it.
 - Google offers no way to tie a change to the owner or folder of a file. The check comes right before, not in the same step.
 - The benchmarks are synthetic, and come from the same author as the program.

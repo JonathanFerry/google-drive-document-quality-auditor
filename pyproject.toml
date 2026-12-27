@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "google-drive-document-quality-auditor"
-version = "0.5.2"
+version = "0.5.3"
 description = "Document quality auditing and normalization in Google Drive, with learned and configurable standards, evidence-based findings, human approval, and post-change verification."
 keywords = ["document conformance", "quality control", "data integrity", "google drive", "audit"]
 classifiers = [

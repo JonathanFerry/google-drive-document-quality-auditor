@@ -2,11 +2,20 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
-## Unreleased
+## 0.5.3 - 2026-12-27
+
+Closes two gaps in `review` and `apply` that were found after 0.5.2. There are no new functions.
 
 ### Fixed
 - **`review` looks a file up before each request that reads it**, and before each new attempt, as `learn` and `check` already did. Until now it looked once, before the first. A file that leaves your own My Drive in between is not read any further, and nothing is proposed for it.
 - **`apply` does the same**, before and after it changes a file, and when it looks whether something was done by hand. If a file leaves after a change was sent, the change is reported as not verified.
+
+### Good to know
+- Your baseline, your rules and an open review stay as they are.
+- `apply` has still never changed a real Google file. [What is open](docs/acceptance.md#open)
+
+### Tests
+- The search for private data reads all files through one Git process. On a slow Windows computer its test had been cut off.
 
 ## 0.5.2 - 2026-12-27
 
