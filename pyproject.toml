@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "drive-normalizer"
-version = "0.2.0"
+version = "0.2.1"
 description = "Conformance auditing for Google Drive and Office files: learns a collection's conventions and reports deviations with evidence. Read-only."
 keywords = ["document conformance", "quality control", "data integrity", "google drive", "audit"]
 classifiers = [

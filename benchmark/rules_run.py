@@ -59,8 +59,8 @@ def score(files: Iterable[RuledFile], report: dict[str, Any], scenario: str
         if f.unread:
             rest["values in unread files"] += sum(map(len, f.wrong.values()))
             rest["unread files"] += 1
-            rest["unread files disclosed"] += (
-                statuses[f.id] == ("exempt" if f.exempt else "unreadable")
+            rest["unread files disclosed"] += statuses[f.id] == (
+                "exempt" if f.exempt else "unreadable"
             )
             continue
         for family, values in f.has.items():

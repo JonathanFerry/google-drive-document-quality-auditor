@@ -132,9 +132,13 @@ def google_sheet(f: File) -> Any:
     if _more(f, "has") is not None:
         size = {"rowCount": len(rows) + f.spare_rows, "columnCount": width + f.spare_columns}
     props = {"title": "Sheet1", "sheetType": "GRID", "gridProperties": size}
-    data = {"rowData": rows, "rowMetadata": [
-        {"pixelSize": int(_more(p, "spacing") or f.spacing)}
-        for p in [*f.paragraphs, *f.paragraphs[:1] * len(empty)]]}
+    data = {
+        "rowData": rows,
+        "rowMetadata": [
+            {"pixelSize": int(_more(p, "spacing") or f.spacing)}
+            for p in [*f.paragraphs, *f.paragraphs[:1] * len(empty)]
+        ],
+    }
     sheet: dict[str, Any] = {"properties": props}
     if _more(f, "conditional"):
         sheet["conditionalFormats"] = [

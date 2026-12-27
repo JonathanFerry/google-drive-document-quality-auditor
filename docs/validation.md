@@ -143,6 +143,83 @@ These can't be told from mistakes by looking at the files. A person decides, and
 | baseline | 5,568 | 175 | 19 | 178 | 90.2% | 49.6% | 64.0% |
 | your rule | 61 | 30 | 0 | 0 | 100.0% | 100.0% | 100.0% |
 
+## Are your rules carried out?
+
+The result above has only one kind of rule in it, for quotation marks. A second benchmark has all 32 kinds, in all six formats. It asks another question. There is nothing to guess about a rule: it is broken or it is not. So anything below 100% here is a defect in the program, and 100% says that rules do what they say. **It says nothing about how well habits are recognized,** and it does not raise the numbers above.
+
+```bash
+python -m benchmark.rules_run                       # development set
+python -m benchmark.rules_run --set rules-holdout   # held-out set
+```
+
+| | Development | Held-out |
+|---|---|---|
+| Drives, files | 61, 1,830 | 122, 3,660 |
+| Values judged | 5,991 | 11,906 |
+| Values that break a rule | 2,590 | 5,059 |
+| Reported, with the right value and file | 2,590 | **5,059** |
+| Reported, though allowed or in no file | 0 | 0 |
+| Level as the rule has it | 2,590 of 2,590 | 5,059 of 5,059 |
+| Remedy, where one value is left | 1,266 of 1,266 | 2,416 of 2,416 |
+| Remedy, where none is allowed | 287 of 287 | 536 of 536 |
+| Left to the person, where several values are allowed | 673 of 673 | 1,403 of 1,403 |
+| Left to the person, where the rule only forbids | 364 of 364 | 704 of 704 |
+| Exempt values left alone | 291 of 291 | 605 of 605 |
+| Values beyond the row limit, in sheets marked as read in part | 8 of 8 | 22 of 22 |
+
+The first run on the development set found 97.3% of the values. Two of the causes were defects in the program (Word shading, double spaces in names), and the rest were mistakes in the benchmark itself. The held-out set has other words, fonts, sizes, colors, bullets and folders, and mixes the rules differently. Its fingerprint was committed in [rules-holdout.lock.json](../benchmark/rules-holdout.lock.json) before the program was run on it, and it was run once.
+
+What each rule meets, in the held-out set:
+
+| Situation | Values | tp | fp | fn |
+|---|---|---|---|---|
+| a folder allows another | 1,224 | 605 | 0 | 0 |
+| a folder forbids one | 1,219 | 547 | 0 | 0 |
+| exempt check | 1,392 | 312 | 0 | 0 |
+| exempt folder | 1,361 | 338 | 0 | 0 |
+| forbidden | 1,310 | 704 | 0 | 0 |
+| none allowed | 567 | 567 | 0 | 0 |
+| one allowed | 1,188 | 593 | 0 | 0 |
+| one type only | 1,386 | 287 | 0 | 0 |
+| picker colors | 228 | 113 | 0 | 0 |
+| several allowed | 1,033 | 547 | 0 | 0 |
+| two parts meet | 998 | 446 | 0 | 0 |
+
+| Check | Values | tp | fp | fn |
+|---|---|---|---|---|
+| arrow | 682 | 294 | 0 | 0 |
+| body text size | 221 | 89 | 0 | 0 |
+| box symbol | 538 | 218 | 0 | 0 |
+| bullet | 451 | 195 | 0 | 0 |
+| cell color | 260 | 124 | 0 | 0 |
+| conditional formatting color | 264 | 118 | 0 | 0 |
+| dash | 700 | 281 | 0 | 0 |
+| dash in name | 523 | 251 | 0 | 0 |
+| error cell | 233 | 89 | 0 | 0 |
+| font | 651 | 251 | 0 | 0 |
+| font of empty cells | 232 | 107 | 0 | 0 |
+| hidden character | 668 | 265 | 0 | 0 |
+| highlight color | 507 | 224 | 0 | 0 |
+| import note | 76 | 19 | 0 | 0 |
+| line spacing | 222 | 94 | 0 | 0 |
+| link color | 509 | 233 | 0 | 0 |
+| location | 40 | 14 | 0 | 0 |
+| long heading | 83 | 26 | 0 | 0 |
+| name extension | 272 | 128 | 0 | 0 |
+| name marker | 233 | 59 | 0 | 0 |
+| name numbering | 554 | 277 | 0 | 0 |
+| name separator | 434 | 191 | 0 | 0 |
+| name spacing | 244 | 66 | 0 | 0 |
+| name style | 519 | 262 | 0 | 0 |
+| placeholder | 674 | 269 | 0 | 0 |
+| quotes | 531 | 208 | 0 | 0 |
+| row height | 228 | 97 | 0 | 0 |
+| tab name | 77 | 44 | 0 | 0 |
+| text color | 782 | 337 | 0 | 0 |
+| text size | 224 | 101 | 0 | 0 |
+| unused grid | 88 | 40 | 0 | 0 |
+| yes/no text | 186 | 88 | 0 | 0 |
+
 ## How it was made
 
 - **The answer key is independent of the tool.** [corpus.py](../benchmark/corpus.py) decides which files get a mistake, writes that down, and knows none of the tool's limits. It does not import the tool, and a test enforces that. [render.py](../benchmark/render.py) then makes real Office files and answers in Google's format.
@@ -161,6 +238,10 @@ These can't be told from mistakes by looking at the files. A person decides, and
 - "File format" findings. Every Office file here is the odd one out, so they would prove nothing.
 - Properties the tool doesn't check in a format, such as text size in slides.
 - Files the made-up Google refuses to give. They are counted apart: 8 of 8 were disclosed in the held-out set.
+
+### A flaw that was kept
+
+The stand-in for Google left out the row heights of Google Sheets, so in the first two sets a wrong row height there counts as missed. Repairing it would have changed the published results of a set that was meant to be measured once. It was repaired for the benchmark of rules only.
 
 ## What this does not show
 

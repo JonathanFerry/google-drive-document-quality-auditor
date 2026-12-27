@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import drivenorm
-from benchmark import corpus, run
+from benchmark import corpus, rules_corpus, run
 from benchmark.run import Unit
 from drivenorm import cli, drive, readers, store
 from drivenorm.features import CHECKS
@@ -33,7 +33,7 @@ def text(name):
 # --- the benchmark ---
 
 
-@pytest.mark.parametrize("name", ["corpus.py", "render.py"])
+@pytest.mark.parametrize("name", ["corpus.py", "render.py", "rules_corpus.py"])
 def test_the_answer_key_is_made_without_the_tool(name):
     imported = set()
     for node in ast.walk(ast.parse(text(f"benchmark/{name}"))):
@@ -188,6 +188,26 @@ def test_the_published_numbers_are_the_measured_ones():
         if which == "holdout":
             for name in ("precision", "recall"):
                 assert f"{r[name]:.1%}" in readme, name
+
+
+def test_the_published_numbers_for_rules_are_the_measured_ones():
+    said = text("docs/validation.md")
+    lock = json.loads(text("benchmark/rules-holdout.lock.json"))
+    assert run.fingerprint(rules_corpus.build("rules-holdout")) == lock["corpus"]
+    result = json.loads(text("benchmark/results/rules-holdout.json"))
+    assert result["corpus"] == lock["corpus"]
+    for group in ("by scenario", "by check"):
+        for name, g in result[group].items():
+            row = f"| {name} | {g['units']:,} | {g['tp']} | {g['fp']} | {g['fn']} |"
+            assert row in said, row
+    assert f"{result['all']['tp']:,} of {result['all']['tp'] + result['all']['fn']:,}" in text(
+        "README.md"
+    )
+
+
+def test_every_check_is_in_the_benchmark_for_rules():
+    known = set(rules_corpus.FAMILIES)
+    assert known == set(CHECKS) - {"file format", "duplicate name"}  # no rule can be about these
 
 
 def test_versions_agree():

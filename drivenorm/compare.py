@@ -327,7 +327,6 @@ class _File:
                 yield self.finding("review", "location", here, evidence,
                                    "Consider moving it to a folder", LEARNED)  # fmt: skip
 
-
     def coverage(self, found: list[Finding]) -> Iterator[tuple[str, str]]:
         """What became of each check. "Nothing found" is only said of what was looked at."""
         f = self.facts

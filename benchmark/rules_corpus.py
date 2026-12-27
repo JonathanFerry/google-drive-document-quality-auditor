@@ -437,7 +437,8 @@ class _Builder:
         title = r.choice(self.words["topics"])
         noun = r.choice(self.words["nouns"]).capitalize()
         between = {"": " ", "colon": ": "}.get(separator) or (
-            f" {dict(zip(VALUES['dash in name'], '-–—', strict=True))[dash]} ")
+            f" {dict(zip(VALUES['dash in name'], '-–—', strict=True))[dash]} "
+        )
         name = f"{title}{between}{noun}"
         numbered = {"#1": f" #{n + 1}", "- 1": f" - {n + 1}", "(1)": f" ({n + 1})",
                     "1": f" {n + 1}", "": ""}[number]  # fmt: skip

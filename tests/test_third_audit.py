@@ -457,8 +457,6 @@ def test_a_store_of_the_last_version_is_taken_over(tmp_path):
         s.close()
 
 
-
-
 def test_a_conflict_that_depends_on_where_a_folder_is_stops_the_check(google, capsys, home):
     """Only the scan knows that the folder with this ID is inside Reports."""
     one, _ = two_folders(google)

@@ -5,6 +5,7 @@ pip install -e '.[dev]' -c constraints.txt
 pytest                          # everything, a few seconds
 pytest --cov                    # with branch coverage
 python -m benchmark.run --check # the development benchmark
+python -m benchmark.rules_run --check
 ```
 
 No test needs an account, a sign-in or the network. Google is replaced at the edge by an in-memory Drive that can be told to fail ([support.py](../tests/support.py)). Everything between it and the printed report is the real program.
@@ -18,7 +19,7 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | The formats | Office files written by LibreOffice, not by the library that reads them, and the same content in both formats, which must give the same facts | `test_readers` |
 | Hostile input | Zip bombs, XML entities, stray cells, formulas, codes for the terminal | `test_readers`, `test_wording` |
 | The words | What findings and summaries claim, letter by letter | `test_wording` |
-| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review` |
+| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
 To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 142 of 160. Some of the remaining changes make no difference to any result.
@@ -32,6 +33,23 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by the audit of 0.2.0
+
+Each was reproduced first: 30 of the 39 cases written for them failed on version 0.2.0. The other nine are controls.
+
+| Defect | Cause | Tests |
+|---|---|---|
+| Rules that left no font for one folder were accepted | they were compared two by two, and only if one path contained the other | `test_overlapping_folders_that_leave_no_font_are_refused`, `test_the_search_for_conflicts_agrees_with_trying_every_path` |
+| "A B" and "AB" counted as the same cell | spaces and control characters were removed before comparing | `test_a_space_or_a_hidden_character_makes_a_difference`, `test_control_characters_are_shown_and_not_dropped` |
+| The same check could make a second report | the time a file was read was compared too, and only the first page of the search was looked at | `test_reading_a_file_again_does_not_make_another_report`, `test_a_report_on_a_later_page_of_the_search_is_found`, `test_two_runs_do_not_publish_at_the_same_time` |
+| "Complete" said nothing about what was looked at | there was one mark for the whole run | `test_the_kinds_of_coverage_are_told_apart`, `test_a_finished_run_is_not_the_same_as_full_coverage`, `test_coverage_is_in_every_kind_of_report` |
+| Two folders of one name were one folder | paths were compared as text | `test_the_same_name_in_two_folders_of_one_name_is_no_duplicate`, `test_each_folder_has_a_naming_habit_of_its_own`, `test_a_rule_can_name_one_folder_by_its_id` |
+| A CSV without findings was a row of headings | only findings were written | `test_a_csv_without_findings_holds_the_run`, `test_nothing_found_in_nothing_checked_is_not_a_clean_result` |
+| A database that did not open ended in a second error | a connection was closed that was never made | `test_a_store_that_does_not_open_gives_a_plain_message`, `test_a_store_that_fails_later_gives_a_plain_message` |
+| The benchmark tested rules on quotation marks only | | [`rules_run`](validation.md#are-your-rules-carried-out) |
+
+The new benchmark found more: `test_a_color_behind_word_text_is_seen_however_it_was_put_there`, `test_a_double_space_does_not_hide_the_rest_of_a_name` and `test_the_advice_follows_from_all_rules_together`.
 
 ## Defects found by the audit of 0.1
 

@@ -240,9 +240,7 @@ def run_audit(
         none = EXEMPT if f.status == EXEMPT else NOT_CHECKED
         done = checks.get(f.file_id) or dict.fromkeys(CHECKS, none)
         folder = f.path.removesuffix(f.name).rstrip("/")
-        coverage.append(
-            Coverage(f.file_id, f.name, folder, _how_far(f.status, done), done, f.url)
-        )
+        coverage.append(Coverage(f.file_id, f.name, folder, _how_far(f.status, done), done, f.url))
     order = {f.file_id: n for n, f in enumerate(files)}
     findings.sort(key=lambda f: order[f.file_id])  # keeps the order within a file
     return Audit(
