@@ -1,4 +1,5 @@
-"""Command line: login, learn, baseline, rules, features, check, demo.
+"""Command line: login, learn, baseline, rules, features, check, demo; and for changing files
+review, preview, apply, rejections, history.
 
 Exit codes: 0 done; 1 done, but something could not be read or understood; 2 something
 for you to put right; 3 an unexpected answer from Google; 130 stopped with Ctrl-C.
@@ -23,9 +24,19 @@ import drivenorm
 from drivenorm import report
 from drivenorm.audit import run_audit
 from drivenorm.baseline import Baseline
-from drivenorm.drive import Drive, DriveError, file_id, login, token_account
+from drivenorm.drive import (
+    SCOPES,
+    WRITE_SCOPES,
+    Drive,
+    DriveError,
+    file_id,
+    login,
+    token_account,
+)
 from drivenorm.features import CHECKS
 from drivenorm.files import write_private
+from drivenorm.normalize import commands as normalize
+from drivenorm.normalize.ledger import Ledger
 from drivenorm.publish import publish
 from drivenorm.readers.local import Unreadable, new_facts, read_path
 from drivenorm.rules import RulesError, load_rules, parse_rules, to_toml
@@ -50,6 +61,11 @@ def token_file() -> Path:
     return home() / "token.json"
 
 
+def write_token_file() -> Path:
+    """The sign-in that may change files. Only ``apply`` ever opens it."""
+    return home() / "write-token.json"
+
+
 def rules_file() -> Path:
     return home() / "rules.toml"
 
@@ -67,6 +83,10 @@ def parser() -> argparse.ArgumentParser:
 
     c = commands.add_parser("login", help="sign in to Google (once)")
     c.add_argument("client_file", type=Path, help="the OAuth client file from Google Cloud")
+    c.add_argument("--write", action="store_true",
+                   help="also allow drivenorm apply to change files that you approved")  # fmt: skip
+
+    commands.add_parser("logout-write", help="take back the permission to change files")
 
     learn = commands.add_parser("learn", help="record how your Drive looks now, as the baseline")
     learn.add_argument("--refresh", action="store_true", help="replace the recorded baseline")
@@ -93,8 +113,28 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--json", type=Path, metavar="FILE", help="save the full record as JSON")
     check.add_argument("--sheet", action="store_true", help="save it as a new Google Sheet")
 
+    review = commands.add_parser("review", help="propose changes in a temporary Google Sheet")
+    review.add_argument("target", nargs="*", help="a Drive link to a file of your own")
+    review.add_argument("--all", action="store_true", help="propose changes for your whole Drive")
+    review.add_argument("--folder", metavar="PATH", help="only for one folder")
+    review.add_argument("--rules-only", action="store_true",
+                        help="only what your own rules ask, not what is just unusual")  # fmt: skip
+    one = review.add_mutually_exclusive_group()
+    one.add_argument("--renew", action="store_true",
+                     help="propose anew what is out of date, failed or in conflict")  # fmt: skip
+    one.add_argument("--give-up", action="store_true", help="drop the open review and its Sheet")
+
+    preview = commands.add_parser("preview", help="show what apply would do; changes nothing")
+    apply = commands.add_parser("apply", help="make the changes that you approved")
+    apply.add_argument("--confirm", metavar="CODE", help="the code that preview gave")
+
+    c = commands.add_parser("rejections", help="what you rejected and is not proposed again")
+    c.add_argument("--allow", nargs="+", default=[], metavar="ID", help="propose these again")
+    c.add_argument("--allow-all", action="store_true", help="forget all rejections")
+    commands.add_parser("history", help="what was changed, and how to take it back")
+
     commands.add_parser("demo", help="see a report on made-up files; needs no Google account")
-    for c in (learn, check):
+    for c in (learn, check, review, preview, apply):
         c.add_argument("--max-rows", type=rows, default=5000, metavar="N",
                        help="rows to read from each spreadsheet tab (default: 5000)")  # fmt: skip
     return p
@@ -107,6 +147,8 @@ class Session:
         self.max_rows = max_rows
         self._drive: Drive | None = None
         self._store: Store | None = None
+        self._writer: Drive | None = None
+        self._ledger: Ledger | None = None
 
     @property
     def drive(self) -> Drive:
@@ -120,6 +162,25 @@ class Session:
             account = token_account(token_file()) or self.drive.account
             self._store = Store(home() / "accounts" / account / "drive.sqlite", account)
         return self._store
+
+    @property
+    def writer(self) -> Drive:
+        """The other sign-in, which may change files. It has to be of the same account."""
+        if self._writer is None:
+            writer = Drive.connect(write_token_file(), self.max_rows, WRITE_SCOPES)
+            if writer.account != self.drive.account:
+                raise DriveError(
+                    "The permission to change files belongs to another Google account. Sign in "
+                    "with the same one: drivenorm login CLIENT_FILE --write"
+                )
+            self._writer = writer
+        return self._writer
+
+    @property
+    def ledger(self) -> Ledger:
+        if self._ledger is None:
+            self._ledger = Ledger(self.store.path.with_name("changes.sqlite"), self.store.account)
+        return self._ledger
 
     @property
     def signed_in(self) -> bool:
@@ -143,6 +204,8 @@ class Session:
     def close(self) -> None:
         if self._store:
             self._store.close()
+        if self._ledger:
+            self._ledger.close()
 
 
 NONE_RECORDED = "no baseline was recorded"
@@ -311,8 +374,18 @@ def run(args: argparse.Namespace) -> int:
     if args.command == "login":
         if not args.client_file.is_file():
             raise DriveError(f"No such file: {args.client_file}")
-        login(args.client_file, token_file())
+        if args.write:
+            login(args.client_file, write_token_file(), WRITE_SCOPES)
+            print("drivenorm apply can now make the changes that you approve. To take this back: "
+                  "drivenorm logout-write")  # fmt: skip
+            return 0
+        login(args.client_file, token_file(), SCOPES)
         print("Signed in. Next: drivenorm learn")
+        return 0
+    if args.command == "logout-write":
+        write_token_file().unlink(missing_ok=True)
+        print("The permission to change files was removed from this computer. To withdraw it at "
+              "Google as well: myaccount.google.com/connections")  # fmt: skip
         return 0
     if args.command == "rules":
         return run_rules(args.list_file, args.save, args.accept_partial)
@@ -336,7 +409,20 @@ def run(args: argparse.Namespace) -> int:
                 raise DriveError("No baseline yet. Run: drivenorm learn")
             print(report.describe_baseline(session.baseline(), info))
             return 0
-        return run_check(session, args)
+        if args.command == "check":
+            return run_check(session, args)
+        if args.command == "review":
+            if args.renew or args.give_up:
+                return normalize.renew(session) if args.renew else normalize.give_up(session)
+            return normalize.run_review(session, args.target, args.folder, args.all,
+                                        args.rules_only)  # fmt: skip
+        if args.command == "preview":
+            return normalize.run_preview(session)
+        if args.command == "apply":
+            return normalize.run_apply(session, args.confirm)
+        if args.command == "rejections":
+            return normalize.run_rejections(session, args.allow, args.allow_all)
+        return normalize.run_history(session)
     finally:
         session.close()
 

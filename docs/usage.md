@@ -6,7 +6,7 @@
 2. Make an OAuth client of the type "Desktop app" and download its file.
 3. Run `drivenorm login CLIENT_FILE`, and tick both boxes on Google's page.
 
-[What the two permissions allow](security.md#google-permissions)
+[What the two permissions allow](security.md#google-permissions). They are enough for everything except `apply`.
 
 ## Commands
 
@@ -22,6 +22,15 @@
 | `check TARGET...` | Checks Drive links, or `.docx`, `.xlsx` and `.pptx` files on this computer. |
 | `check --folder PATH` | Checks one folder and its subfolders. |
 | `check --all` | Checks all files you own. |
+| `review TARGET...` | Proposes changes in a temporary Google Sheet. Also `--folder PATH`, `--all` and `--rules-only`. [The whole way](normalization.md) |
+| `review --renew` | Proposes anew what is out of date, failed or in conflict. |
+| `review --give-up` | Drops the open review and its Sheet. |
+| `preview` | Shows what `apply` would do with your decisions. Changes nothing. |
+| `login CLIENT_FILE --write` | Allows `apply` to change files. A sign-in of its own, needed once. |
+| `apply --confirm CODE` | Makes the changes you approved. The code comes from `preview`. |
+| `logout-write` | Removes that permission from this computer. |
+| `rejections` | Lists what you rejected. `--allow ID` or `--allow-all` lets it be proposed again. |
+| `history` | Lists what was changed, and how to take it back. |
 | `demo` | Shows a report on made-up files. Needs no account. |
 
 `--csv` and `--json` never replace an existing file, so your notes in an earlier report are safe.
@@ -34,7 +43,7 @@ Options of `check`:
 | `--json FILE` | The full record, for another program. [What is in it](architecture.md#the-record-of-an-audit) |
 | `--sheet` | A new Google Sheet with the tabs Findings, Files, Coverage and About. |
 | `--shared` | Allows a link to a file that belongs to someone else. Without it, only your own files are read. |
-| `--max-rows N` | Reads the first N rows of each spreadsheet tab (default 5000). Also for `learn`. |
+| `--max-rows N` | Reads the first N rows of each spreadsheet tab (default 5000). Also for `learn`, `review`, `preview` and `apply`: use the same number for one review. |
 
 The first `check` without a baseline records one.
 
@@ -43,7 +52,7 @@ The first `check` without a baseline records one.
 | Code | Meaning |
 |---|---|
 | 0 | Done, and every file was read. Findings do not change the code. |
-| 1 | Done, but incomplete: a file could not be read, or a line was not understood. |
+| 1 | Done, but incomplete: a file could not be read, a line was not understood, or something in a review is still open. |
 | 2 | Something for you to put right. The message says what. |
 | 3 | An unexpected answer from Google. |
 | 130 | Stopped with Ctrl-C. |
@@ -66,6 +75,8 @@ For settings, exemptions and rules for one folder, write the [rules file](../exa
 
 - **Interrupted, offline or over Google's limits:** run the same command again. Files that were read are not read again.
 - **A report in Drive is called "INCOMPLETE - ...":** it was cut off. Run the same check again; if your files did not change in between, it finishes that report, and otherwise it makes a new one. You can delete the unfinished one.
+- **`apply` was cut off:** run `preview` and `apply` again. What was sent is looked at first, and nothing is done twice.
+- **A file is called "CONVERTING - ...":** a conversion was cut off. Run `preview` and `apply` again. The Office file is still there.
 - **"Your baseline was recorded by another version":** run `drivenorm learn --refresh`.
-- **"The file is damaged or in use":** the message names the file. Move it away and run `drivenorm learn`. Only the scan is lost, and your rules are in another file.
+- **"The file is damaged or in use":** the message names the file. Move it away and run `drivenorm learn`. Only the scan is lost, and your rules are in another file. But `changes.sqlite` holds your decisions and rejections: put back a copy from a backup if you can.
 - **To start over or to remove everything:** delete `~/.config/drivenorm`, and remove the access under "Third-party apps" in your Google account.

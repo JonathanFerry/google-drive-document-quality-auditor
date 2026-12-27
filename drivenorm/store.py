@@ -114,7 +114,7 @@ class Store:
     """Holds file names and short snippets, so only its owner can read the file."""
 
     def __init__(self, path: Path, account: str = "") -> None:
-        self.path = path
+        self.path, self.account = path, account
         private_folder(path.parent)
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
         try:
@@ -248,6 +248,11 @@ class Store:
     def fail(self, file_id: str, reason: str) -> None:
         with self.db:
             self.db.execute("UPDATE files SET detail = ? WHERE id = ?", (reason, file_id))
+
+    def forget(self, file_id: str) -> None:
+        """A file that is no longer in the Drive."""
+        with self.db:
+            self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
 
     def finish(self, unsupported: Mapping[str, int]) -> None:
         with self.db:

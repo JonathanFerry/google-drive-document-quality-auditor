@@ -653,7 +653,8 @@ def test_only_one_module_writes_to_google():
     writes = re.compile(rf"batchUpdate\(|{api}\s*\.(create|update|append|delete|copy)\(")
     package = Path(inspect.getfile(drivenorm)).parent
     users = {p.name for p in package.rglob("*.py") if writes.search(p.read_text("utf-8"))}
-    assert users == {"publish.py"}
+    # publish.py and review.py write the tool's own reports, google.py the approved changes.
+    assert users == {"publish.py", "review.py", "google.py"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such permissions")

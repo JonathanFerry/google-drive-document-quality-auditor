@@ -24,7 +24,7 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
         ("en dash", re.compile("\u2013")),
         ("minus sign", re.compile("\u2212")),
         ("non-breaking hyphen", re.compile("\u2011")),
-        # Only a hyphen that does a dash's work: between spaces, or in a range. See _used.
+        # Only a hyphen that does a dash's work: between spaces, or in a range. See occurrences.
         ("hyphen", re.compile(rf"(?<=\S )-(?= )|(?<![\w.:,/-]){_VALUE}-{_VALUE}(?![\w/-]|[.,]\d)")),
     ],
     "quotes": [
@@ -43,7 +43,7 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
 }
 
 
-def _used(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
+def occurrences(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
     """Every match, but of two numbers with a hyphen only those that are a range, such as
     3-5 or 9:30-5. Not 2026-01, 978-3 or a phone number."""
 
@@ -65,9 +65,10 @@ def _used(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
 
 
 def scan_text(facts: FileFacts, text: str, where: str) -> None:
+    facts.saw(where, text)
     for feature, patterns in PATTERNS.items():
         for value, pattern in patterns:
-            found = _used(pattern, text)
+            found = occurrences(pattern, text)
             if found:
                 facts.add(
                     feature,
@@ -79,13 +80,13 @@ def scan_text(facts: FileFacts, text: str, where: str) -> None:
 
 
 _NUMBER = r"(?!(?:19|20)\d\d\b)\d+"  # a year is part of the title
-_NUMBERING = [
+NUMBERING = [
     ("#1", re.compile(r" #\d+(\.\d+)?$")),
     ("- 1", re.compile(rf" [-\u2013\u2014] {_NUMBER}$")),
     ("(1)", re.compile(rf" ?\({_NUMBER}\)$")),
     ("1", re.compile(r"[^\d.:/-] \d{1,3}$")),
 ]
-_EXTENSION = re.compile(r"\.(docx?|xlsx?|pptx?)$", re.I)
+EXTENSION = re.compile(r"\.(docx?|xlsx?|pptx?)$", re.I)
 
 
 def scan_name(facts: FileFacts) -> None:
@@ -96,7 +97,7 @@ def scan_name(facts: FileFacts) -> None:
     if name != name.strip() or "  " in name:
         add("name spacing", "extra spaces")
     name = re.sub(" +", " ", name.strip())  # the rest of the name says the same without them
-    extension = _EXTENSION.search(name)
+    extension = EXTENSION.search(name)
     if extension:
         if facts.is_google:  # a real Word file is supposed to end in .docx
             add("name extension", extension[0].lower())
@@ -104,7 +105,7 @@ def scan_name(facts: FileFacts) -> None:
     if name.endswith("*"):
         add("name marker", "*")
         name = name.rstrip("* ")
-    numbering = next((label for label, pattern in _NUMBERING if pattern.search(name)), "")
+    numbering = next((label for label, pattern in NUMBERING if pattern.search(name)), "")
     if numbering:
         add("name numbering", numbering)
     title = re.sub(r" ?[-\u2013\u2014#(]* ?\d+(\.\d+)?\)?$", "", name) if numbering else name
@@ -116,7 +117,7 @@ def scan_name(facts: FileFacts) -> None:
         separator = "dash"
         add("name separator", "dash with spaces")
     for label, pattern in PATTERNS["dash"]:
-        if _used(pattern, name):
+        if occurrences(pattern, name):
             add("dash in name", label)
     style = {"colon": "Category: Title", "dash": "Category - Title", "": "Title"}[separator]
     add("name style", f"{style} {numbering}".strip())

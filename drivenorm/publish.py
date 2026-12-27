@@ -1,4 +1,4 @@
-"""Save an audit as a new Google Sheet. This is the only module that writes to Google.
+"""Save an audit as a new Google Sheet. It only writes to files this tool made.
 
 A report is made in steps that can each fail, so:
   - The file carries the report's ID as a property from the moment it exists. After a
@@ -25,6 +25,8 @@ from drivenorm.drive import (
     GOOGLE_SHEET,
     REPORT_KEY,
     SERVER_ERRORS,
+    STATE_KEY,
+    UNFINISHED_STATE,
     ConnectionLost,
     Drive,
     DriveError,
@@ -33,7 +35,6 @@ from drivenorm.report import tables, without_times
 
 Rows = list[list[str]]
 
-STATE_KEY = "drivenormState"
 UNFINISHED = "INCOMPLETE - "
 FIELDS = "id,name,webViewLink,properties,createdTime"
 BATCH = 2000  # rows in one request
@@ -45,7 +46,7 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
             ) -> tuple[str, bool]:  # fmt: skip
     """Returns the link, and whether the report is new. ``remember`` is told the file's ID
     as soon as there is one."""
-    found, tabs = _find(drive, audit.report_id), tables(audit)
+    found, tabs = find(drive, audit.report_id), tables(audit)
     done = [f for f in found if f["properties"].get(STATE_KEY) == "complete"]
     for report in done:
         # Someone may have changed it since. Then it is theirs: leave it, and make a new one.
@@ -55,11 +56,11 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
     report = (
         unfinished[0]
         if unfinished
-        else _create(drive, audit.report_id, UNFINISHED + title, {f["id"] for f in found})
+        else create(drive, audit.report_id, UNFINISHED + title, {f["id"] for f in found})
     )
     remember(report["id"])
     try:
-        _fill(drive, report["id"], tabs, font)
+        fill(drive, report["id"], tabs, font)
         body = {"name": title, "properties": {STATE_KEY: "complete"}}
         drive.execute(drive.drive.files().update(fileId=report["id"], body=body, fields="id"))
     except HttpError as error:
@@ -70,7 +71,7 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
     return str(report["webViewLink"]), True
 
 
-def _find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
+def find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
     """The reports with this ID, the oldest first."""
     q = f"trashed = false and properties has {{ key='{REPORT_KEY}' and value='{report_id}' }}"
     files: list[dict[str, Any]] = []
@@ -86,7 +87,7 @@ def _find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
             return sorted(files, key=lambda f: (f.get("createdTime", ""), f["id"]))
 
 
-def _stored(drive: Drive, fid: str, title: str) -> Rows | None:
+def stored(drive: Drive, fid: str, title: str) -> Rows | None:
     """What a tab holds, or None when there is no such tab any more."""
     request = drive.sheets.spreadsheets().values().get(spreadsheetId=fid, range=f"'{title}'")
     try:
@@ -98,7 +99,7 @@ def _stored(drive: Drive, fid: str, title: str) -> Rows | None:
         raise
 
 
-def _trimmed(rows: Rows) -> Rows:
+def trimmed(rows: Rows) -> Rows:
     """The one way in which Google's answer differs from what was sent: it leaves out empty
     cells at the end of a row, and empty rows at the end of a tab. Every other character
     comes back as it was, and is compared as it is."""
@@ -110,17 +111,17 @@ def _trimmed(rows: Rows) -> Rows:
 
 def _same(drive: Drive, fid: str, title: str, rows: Rows) -> bool:
     """Is this tab the same report, whenever each was made?"""
-    stored = _stored(drive, fid, title)
-    if stored is None:
+    held = stored(drive, fid, title)
+    if held is None:
         return False
-    return without_times(title, _trimmed(stored)) == without_times(title, _trimmed(rows))
+    return without_times(title, trimmed(held)) == without_times(title, trimmed(rows))
 
 
-def _create(drive: Drive, report_id: str, name: str, known: set[str]) -> dict[str, Any]:
+def create(drive: Drive, report_id: str, name: str, known: set[str]) -> dict[str, Any]:
     body = {
         "name": name,
         "mimeType": GOOGLE_SHEET,
-        "properties": {REPORT_KEY: report_id, STATE_KEY: "unfinished"},
+        "properties": {REPORT_KEY: report_id, STATE_KEY: UNFINISHED_STATE},
     }
     for attempt in range(1, CREATE_ATTEMPTS + 1):
         try:
@@ -133,7 +134,7 @@ def _create(drive: Drive, report_id: str, name: str, known: set[str]) -> dict[st
                 raise
             for check in range(RECHECKS):  # it may have been made all the same
                 time.sleep(2 * (check + 1))
-                made_after_all = [f for f in _find(drive, report_id) if f["id"] not in known]
+                made_after_all = [f for f in find(drive, report_id) if f["id"] not in known]
                 if made_after_all:
                     return made_after_all[0]
             if attempt == CREATE_ATTEMPTS:
@@ -141,7 +142,7 @@ def _create(drive: Drive, report_id: str, name: str, known: set[str]) -> dict[st
     raise AssertionError("unreachable")
 
 
-def _fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
+def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
     """Every step sets a state, so doing it twice gives the same as doing it once."""
     api = drive.sheets.spreadsheets()
     fields = "sheets.properties(sheetId,title)"
@@ -179,7 +180,7 @@ def _fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
                     body={"values": rows[start : start + BATCH]},
                 )
             )
-        if _trimmed(_stored(drive, fid, title) or []) != _trimmed(rows):
+        if trimmed(stored(drive, fid, title) or []) != trimmed(rows):
             raise DriveError(
                 f"The report's tab '{title}' is not what was sent. "
                 "Run the same check again to finish it"

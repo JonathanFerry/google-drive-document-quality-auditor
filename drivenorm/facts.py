@@ -49,6 +49,12 @@ class FileFacts:
         self.counts.setdefault(feature, Counter())[value] += n
         self.examples.setdefault(feature, {}).setdefault(value, (where, clip(snippet)))
 
+    def saw(self, where: str, text: str) -> None:
+        """Every reader says here what it read. Only a conversion keeps it, to compare."""
+
+    def tinted(self) -> None:
+        """The text that was added last has a color of the template."""
+
     @property
     def folder(self) -> str:
         # A Drive name may contain a slash, so the name is cut off, not split off.

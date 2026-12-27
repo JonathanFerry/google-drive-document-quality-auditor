@@ -184,7 +184,10 @@ class FakeGoogle:
 
     def spreadsheets(self):
         values = SimpleNamespace(
-            update=self._values_update, get=self._values_get, clear=self._values_clear
+            update=self._values_update,
+            get=self._values_get,
+            clear=self._values_clear,
+            batchGet=getattr(self, "_values_batch", None),
         )
         return SimpleNamespace(
             get=self._book, create=self._book_create, batchUpdate=self._batch,
@@ -238,7 +241,14 @@ class FakeGoogle:
             tab, cell = range.split("!")
             start = int(re.sub(r"\D", "", cell)) - 1
             rows = self.grids[spreadsheetId][tab.strip("'")]
-            rows[start : start + len(body["values"])] = body["values"]
+            left = ord(cell[0]) - ord("A")
+            values = copy.deepcopy(body["values"])
+            if left:  # into rows that are there already
+                for row, new in zip(rows[start:], values, strict=True):
+                    row += [""] * (left + len(new) - len(row))
+                    row[left : left + len(new)] = new
+            else:
+                rows[start : start + len(values)] = values
             return {"updatedRows": len(body["values"])}
 
         return self._answer("values", spreadsheetId, answer)
