@@ -69,6 +69,9 @@ def test_the_corpus_has_every_hard_case():
         assert not any(set(f.planted) & set(f.exceptions) for f in files)
 
 
+# The whole benchmark. With coverage on a slow Windows machine that can take over a minute, and
+# there a test that is out of time is shown as a crash.
+@pytest.mark.timeout(300)
 def test_development_results_are_the_published_ones(capsys):
     assert run.main(["--check"]) == 0
     assert "The same as development.json" in capsys.readouterr().out
