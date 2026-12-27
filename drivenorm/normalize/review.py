@@ -262,7 +262,7 @@ def write(drive: Drive, review: Review, items: Sequence[Item], font: str) -> tup
     _guide(drive, fid)
     _dress(drive, fid, items)
     body = {"name": review.title, "properties": {STATE_KEY: "complete"}}
-    drive.execute(drive.drive.files().update(fileId=fid, body=body, fields="id"))
+    drive.change_own(fid, drive.drive.files().update(fileId=fid, body=body, fields="id"))
     return fid, str(sheet["webViewLink"])
 
 
@@ -273,7 +273,7 @@ def _change(drive: Drive, fid: str, requests: Sequence[dict[str, Any]]) -> None:
     api = drive.sheets.spreadsheets()
     for start in range(0, len(requests), BATCH):
         body = {"requests": requests[start : start + BATCH]}
-        drive.execute(api.batchUpdate(spreadsheetId=fid, body=body))
+        drive.change_own(fid, api.batchUpdate(spreadsheetId=fid, body=body))
 
 
 def _book(drive: Drive, fid: str) -> dict[str, dict[str, Any]]:
@@ -567,12 +567,13 @@ def add(drive: Drive, review: Review, items: Sequence[Item], new: Sequence[Item]
             "properties": {"sheetId": tabs[title], "gridProperties": size},
             "fields": "gridProperties.rowCount"}}])  # fmt: skip
         for start in range(0, len(lines), BATCH):
-            drive.execute(
+            drive.change_own(
+                review.sheet_id,
                 drive.sheets.spreadsheets().values().update(
                     spreadsheetId=review.sheet_id,
                     range=f"'{title}'!A{len(held[title]) + start + 1}",
                     valueInputOption="RAW", body={"values": lines[start : start + BATCH]},
-                )
+                ),
             )  # fmt: skip
         after = {r[-1] for r in stored(drive, review.sheet_id, title) or [] if r}
         if not {r[-1] for r in lines} <= after:
@@ -589,15 +590,22 @@ def add(drive: Drive, review: Review, items: Sequence[Item], new: Sequence[Item]
     show_outcomes(drive, review, items)
 
 
+def outside(drive: Drive, review: Review) -> str:
+    """Why the Sheet must be left alone, because the person moved it out of their own My Drive
+    or gave it away, or ""."""
+    meta = google.details(drive, review.sheet_id)
+    return drive.why_outside(meta | {"trashed": False}) if meta else ""
+
+
 def remove(drive: Drive, review: Review, unfinished: bool = False) -> str:
     """Move the Sheet to the trash, if it is certain that it is this review and nothing
-    else. Returns why it was left, or ""."""
+    else, and that it still is in the person's own My Drive. Returns why it was left, or ""."""
 
     def look(meta: dict[str, Any] | None) -> str:
         said = (meta or {}).get("properties", {}).get(REPORT_KEY)
         if not (meta or {}).get("ownedByMe") or said != review.id:
             return "the file with its ID is not the Sheet that this review made"
-        return ""
+        return drive.why_outside(meta or {})
 
     meta = google.details(drive, review.sheet_id)
     if meta is None or meta.get("trashed"):

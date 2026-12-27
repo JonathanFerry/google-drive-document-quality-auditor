@@ -6,7 +6,7 @@ import sys
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from typing import Any, Literal
 
-from drivenorm.drive import GOOGLE_SHEET, Drive
+from drivenorm.drive import GOOGLE_SHEET, Drive, OutOfScope
 from drivenorm.facts import FileFacts
 from drivenorm.readers.local import Unreadable
 from drivenorm.report import printable
@@ -70,6 +70,11 @@ def scan(drive: Drive, store: Store, record: Literal["no", "if complete", "yes"]
                 f = jobs.pop(job)
                 try:
                     store.save(job.result(), drive.max_rows)
+                except OutOfScope as error:  # while it waited for its turn
+                    store.forget(f["id"])
+                    store.leave_out([f["id"]])
+                    drive.outside.add(f["id"])
+                    print(f"  left out: {printable(str(error))}", file=sys.stderr)
                 except Unreadable as error:
                     store.fail(f["id"], str(error))
                     print(f"  not read: {printable(str(error))}", file=sys.stderr)

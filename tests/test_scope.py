@@ -483,17 +483,6 @@ def test_an_office_file_is_only_taken_out_of_the_trash_of_your_own_drive(
 # --- the Sheets of this tool are something else --------------------------------
 
 
-def test_the_review_sheet_is_cleaned_up_wherever_it_is(world, home, capsys):
-    """It is told by its ID and by the review it belongs to, and the normal sign-in is enough:
-    that one can't touch any file that this tool did not make."""
-    put(world, texts("a — b"))
-    review(world, home, capsys)
-    sheet = world.sheet
-    world.metas[sheet]["parents"] = [theirs(world)]
-    assert run(capsys, "review", "--give-up")[0] == 0
-    assert world.metas[sheet]["trashed"] and touched(world) == []
-
-
 @pytest.mark.parametrize("change", [{"ownedByMe": False}, {"properties": {}}])
 def test_a_sheet_that_is_not_certain_to_be_the_review_stays(world, home, capsys, change):
     put(world, texts("a — b"))

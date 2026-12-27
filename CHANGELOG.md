@@ -2,6 +2,18 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## 0.5.1 - 2026-12-27
+
+Closes what the independent audit of 0.5.0 left open. There are no new functions.
+
+### Fixed
+- **A file is looked up again right before it is read.** Between the listing and its turn a file could wait for minutes. If it left your My Drive in that time, it was still read once, and could count for what is normal. Now its owner and all folders around it are asked for before each request, also before a new attempt.
+- Whether a file may be read or changed is never decided any more with folders that were looked up earlier in the same run.
+- **A review Sheet or report Sheet outside your own My Drive is left alone.** The review Sheet was moved to the trash wherever it was. Now it is not read, not changed and not removed there. `preview` and `apply` stop and say how to go on.
+
+### Releases
+- `scripts/release.py` publishes only a commit on which every required CI job has passed. 0.5.0 was published five minutes before the last of these jobs had finished. All of them passed. [What happened](docs/acceptance.md#the-early-release-of-050)
+
 ## 0.5.0 - 2026-12-27
 
 An independent audit of 0.4.0 found that some results could be called verified when they were not, and that the review Sheet was hard to use. This version repairs both. [Each defect with its test](docs/testing.md#defects-found-by-the-audit-of-040)
