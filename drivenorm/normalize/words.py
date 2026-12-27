@@ -64,6 +64,10 @@ def replacements(
             unsure.append((start, end))
         else:
             sure.append(Change(start, end, new))
+    if check == "quotes" and any(text[start] == '"' for start, _ in unsure):
+        half = [c for c in sure if text[c.start] == '"']  # never one half of a pair
+        sure = [c for c in sure if c not in half]
+        unsure = sorted(unsure + [(c.start, c.end) for c in half])
     return sure, unsure
 
 
