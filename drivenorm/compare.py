@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 from drivenorm.baseline import Baseline, Norm
+from drivenorm.colors import nearest
 from drivenorm.facts import FileFacts
 from drivenorm.features import (
     CHECKS,
@@ -20,11 +21,13 @@ from drivenorm.features import (
     GOOGLE_ONLY,
     KINDS_WITH,
     NAME_CHECKS,
+    PICKER,
     PRESENCE,
+    RULE_ONLY,
     learned_value,
     tracks,
 )
-from drivenorm.rules import ID, Rules, matches, permitted
+from drivenorm.rules import FONTS, ID, Rules, instead, matches
 
 KIND_NAMES = {"doc": "Google Docs", "sheet": "Google Sheets", "slide": "Google Slides files"}
 SINGULAR = {"doc": "Google Doc", "sheet": "Google Sheet", "slide": "Google Slides file"}
@@ -37,6 +40,8 @@ COMMON = "too common to be unusual"
 AGAINST = "your rule forbids the usual value"
 MISPLACED = "the file belongs in another folder"
 ELSEWHERE = "its folder is not in your Drive"
+UNUSUAL_FONT = "An unusual font for you"
+YOURS = "only a rule of yours can say what it should be"
 TOP = "the top of the Drive"
 # What became of one check of one file.
 COMPLIES = "complies"
@@ -173,6 +178,9 @@ class _File:
                 else:
                     yield from self.name_style()
                 continue
+            if feature in RULE_ONLY:
+                self.gaps.append(Gap(feature, YOURS))
+                continue
             for track, part in tracks(feature, values).items():
                 yield from self.by_baseline(feature, track, part)
         yield from place
@@ -197,21 +205,27 @@ class _File:
     def by_rule(self, feature: str) -> Iterator[Finding]:
         kind = self.facts.kind
         rules = self.rules.find(kind, self.facts.path, feature, self.facts.ids)
-        wanted = permitted(rules)
+        found = []
         for value, n in _by_count(self.facts.counts[feature]):
             broken = next((r for r in rules if r.breaks(value)), None)
             if not broken:
                 continue
-            evidence = "Your rule"
+            wanted = instead(rules, value)
+            evidence, rare = "Your rule", False
             if feature not in COLOR and feature not in FOLDER:
                 (track,) = tracks(feature, {value: n})
                 total = self.baseline.total(kind, track)
                 using = self.baseline.using(kind, track, learned_value(feature, value))
                 if total:
                     evidence += f"; {share(using, total, kind)} also have this"
-            yield self.finding(broken.level, feature, self.said(feature, value, n), evidence,
-                               broken.advice or self.rule_advice(wanted), RULE,
-                               value, wanted)  # fmt: skip
+                    rare = feature in FONTS and self.baseline.is_rare(using, total)
+                    evidence += f". {UNUSUAL_FONT}" if rare else ""
+            f = self.finding(broken.level, feature, self.said(feature, value, n), evidence,
+                             broken.advice or self.rule_advice(wanted), RULE,
+                             value, wanted)  # fmt: skip
+            found.append((not rare, f))
+        # A font you hardly have comes before one that is all over your Drive.
+        yield from (f for _, f in sorted(found, key=lambda pair: pair[0]))
 
     @staticmethod
     def rule_advice(allowed: tuple[str, ...] | None) -> str:
@@ -254,10 +268,11 @@ class _File:
             else:
                 others = "none use" if not used else "1 uses" if used == 1 else f"{used:,} use"
                 evidence = f"{most} mainly use {norm.value}; {others}"
+                wanted = nearest(value) if norm.value == PICKER else norm.value
                 yield self.finding("review", feature, self.said(feature, value, n),
                                    f"{evidence} {learned}",
                                    f"Use {norm.value}, unless this is deliberate", LEARNED,
-                                   value, (norm.value,))  # fmt: skip
+                                   value, (wanted,))  # fmt: skip
 
     @staticmethod
     def no_norm(track: str, total: int, needed: int) -> Gap:

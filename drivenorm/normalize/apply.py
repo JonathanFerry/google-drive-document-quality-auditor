@@ -46,6 +46,7 @@ from drivenorm.normalize.review import Answers
 from drivenorm.readers.local import Unreadable
 
 ATTEMPTS = 3
+SIZES = ("row height", "narrow column")
 HISTORY = "To go back, open the file in Google and choose File > Version history"
 CHANGED = "the file has changed since this was proposed"
 
@@ -258,9 +259,9 @@ class Applier:
             self._send(meta, model, ready)
 
     def _landed(self, model: Model, items: Sequence[Item]) -> bool:
-        """Is the file what it had to become? Row heights are looked up by themselves."""
+        """Is the file what it had to become? Heights and widths are looked up by themselves."""
         heights = [e._replace(before=e.after) for i in items for e in i.edits
-                   if e.what == "row height"]  # fmt: skip
+                   if e.what in SIZES]  # fmt: skip
         expected = items[0].expected.partition(" ")[0]
         return expected == model.fingerprint and model.holds(heights)
 
@@ -268,7 +269,7 @@ class Applier:
         """Write, whatever becomes of the answer look at the file, and compare."""
         edits = [e for i in ids for e in self.items[i].edits]
         expected = model.expected(edits)
-        if expected == model.fingerprint and any(e.what != "row height" for e in edits):
+        if expected == model.fingerprint and any(e.what not in SIZES for e in edits):
             raise Failed("the change would make no difference")
         notes = {} if isinstance(model, Book) else google.comments(self.writer, meta["id"])
         results = f" {model.results(edits)}" if isinstance(model, Book) else ""

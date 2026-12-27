@@ -525,7 +525,9 @@ def test_a_spreadsheet_that_lost_something_is_thrown_away(world, home, capsys, s
         else:
             made.tabs["More"] = {}
             made.ids["More"] = 7
-            made.heights |= {("More", r): 21 for r in range(made.rows)}
+            made.size["More"] = dict(made.size["Log"])
+            made.heights |= {("More", r): 21 for r in range(made.size["More"]["ROWS"])}
+            made.widths |= {("More", c): 100 for c in range(made.size["More"]["COLUMNS"])}
 
     world.edited = change
     code, said = approve_all(world, capsys)
@@ -661,11 +663,12 @@ def test_the_notes_of_an_excel_import_go_and_own_words_stay(world, home, capsys)
     world.add("spreadsheet-to-change", "Log #1", book(cells=cells), "folder-Notes", SHEET)
     rule = '[[rule]]\nfeature = "import note"\nallowed = []'
     rows = [r for r in review(world, home, capsys, rule) if r["Check"] == "import note"]
-    assert [(r["Where"], r["Proposed"]) for r in rows] == [("Log!A7", "(no note)"), ("Log!A8", "")]
-    code, _ = approve_all(world, capsys)
-    assert code == 1  # the second one still waits for the person
+    assert [(r["Where"], r["Proposed"]) for r in rows] == [("Log!A7", "(no note)"),
+        ("Log!A8", "Ask Ada first")]  # fmt: skip
+    code, said = approve_all(world, capsys)
+    assert code == 1 and "1 pending" in said  # a dash in a formula, which is another matter
     tab = world.content["spreadsheet-to-change"].tabs["Log"]
-    assert not tab[6, 0].note and tab[7, 0].note.endswith("Ask Ada first")
+    assert not tab[6, 0].note and tab[7, 0].note == "Ask Ada first"
 
 
 def test_an_unusual_name_can_be_put_right(world, home, capsys):

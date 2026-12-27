@@ -24,7 +24,7 @@ from drivenorm.files import private_folder
 
 # Raise this when a reader starts to collect something else: every file is read
 # again, and a baseline from another version is refused.
-FACTS_VERSION = 4
+FACTS_VERSION = 5
 SCHEMA_VERSION = 3
 
 FILES_TABLE = (

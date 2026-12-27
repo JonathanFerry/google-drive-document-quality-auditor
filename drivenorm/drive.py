@@ -33,6 +33,7 @@ from oauthlib.oauth2 import OAuth2Error
 from drivenorm.facts import OUTSIDE, FileFacts
 from drivenorm.files import write_private
 from drivenorm.readers import gdoc, gsheet, gslides
+from drivenorm.readers.cells import IMPORT_NOTE
 from drivenorm.readers.local import MAX_BYTES, Unreadable, read_office
 from drivenorm.store import settings_key
 from drivenorm.text import scan_name
@@ -472,7 +473,32 @@ class Drive:
 
     def _read_sheet(self, fid: str, facts: FileFacts) -> FileFacts:
         book, tabs = self.book(fid, gsheet.TAB_FIELDS, gsheet.CELL_FIELDS)
-        return gsheet.read(book, tabs, facts, self.max_rows)
+        facts = gsheet.read(book, tabs, facts, self.max_rows)
+        try:
+            left = self.import_comments(fid)
+        except HttpError as error:  # the cells are worth more than the comments
+            left = []
+            facts.notes.append(f"Its comments could not be read ({error.resp.status})")
+        for about in left:
+            facts.add("import comment", "comment from the Excel import", where="comment",
+                      snippet=about)  # fmt: skip
+        return facts
+
+    def import_comments(self, fid: str) -> list[str]:
+        """What Excel's import left behind as real comments, which are not in the cells."""
+        found: list[str] = []
+        token = None
+        while True:
+            answer = self.execute(self.drive.comments().list(
+                fileId=fid, pageSize=100, pageToken=token,
+                fields="nextPageToken,comments(content,quotedFileContent/value)"))  # fmt: skip
+            for c in answer.get("comments", []):
+                if IMPORT_NOTE in c.get("content", "").lower():
+                    cell = c.get("quotedFileContent", {}).get("value", "")
+                    found.append(f"on “{cell}”: {c['content']}" if cell else c["content"])
+            token = answer.get("nextPageToken")
+            if not token:
+                return found
 
     def book(self, fid: str, tab_fields: str, cell_fields: str) -> tuple[Json, dict[str, Json]]:
         """A spreadsheet and the cells of each of its tabs, up to the row limit."""
@@ -490,6 +516,7 @@ class Drive:
                     missing = part.get("startRow", 0) - len(tab["rowData"])
                     tab["rowData"] += [{}] * missing + part.get("rowData", [])
                     tab["rowMetadata"] += part.get("rowMetadata", [])
+                    tab["columnMetadata"] = part.get("columnMetadata", [])  # each part has all
         return book, tabs
 
 
@@ -523,7 +550,8 @@ def plan_reads(book: Json, max_rows: int) -> tuple[list[list[str]], dict[str, Js
         columns = max(grid.get("columnCount", 1), 1)
         rows = min(grid["rowCount"], max_rows, left // columns)
         left -= rows * columns
-        tabs[props["title"]] = {"rowData": [], "rowMetadata": [], "rowsRead": rows}
+        tabs[props["title"]] = {"rowData": [], "rowMetadata": [], "columnMetadata": [],
+                                "rowsRead": rows}  # fmt: skip
         quoted = props["title"].replace("'", "''")
         step = max(MAX_CELLS_AT_ONCE // columns, 1)
         for first in range(1, rows + 1, step):

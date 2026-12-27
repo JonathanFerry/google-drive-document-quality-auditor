@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from drivenorm.facts import FileFacts
-from drivenorm.text import EXTENSION, NUMBERING, PATTERNS, occurrences, scan_name
+from drivenorm.text import EXTENSION, NUMBERING, PATTERNS, name_marks, occurrences, scan_name
 
 CHARACTERS = {
     "hyphen": "-",
@@ -18,9 +18,22 @@ CHARACTERS = {
     "non-breaking hyphen": "\u2011",
 }
 DASHES = "".join(CHARACTERS.values())
-ARROWS = {"typed ->": "->", "typed =>": "=>", "→": "→", "⇒": "⇒"}
+ARROWS = {
+    "typed ->": "->",
+    "typed =>": "=>",
+    "typed ==>": "==>",
+    "typed -->": "-->",
+    "typed <-": "<-",
+    "typed <->": "<->",
+    "→": "→",
+    "⇒": "⇒",
+}
+TYPED_ARROW = re.compile(r"<?[-=]+>|<-+")
+# A function with its types, or a statement in logic: the arrow is part of the notation.
+NOTATION = re.compile(r"[λ∀∃∈¬∧∨⊢∴ℝℕℤ]|\b\w: ?\w+ ?(->|=>|→|⇒)")
 # Spaces that only look special become spaces: without one, two words would run together.
-# "replacement character" is not here: it stands for a letter that was lost.
+# "replacement character" is not here: it stands for a letter that was lost. Neither is
+# "line separator": only a person sees whether a line should end there.
 INVISIBLE = {
     "no-break space": " ",
     "narrow no-break space": " ",
@@ -28,6 +41,12 @@ INVISIBLE = {
     "word joiner": "",
     "byte order mark": "",
     "soft hyphen": "",
+    "zero-width non-joiner": "",
+    "zero-width joiner": "",
+    "left-to-right mark": "",
+    "right-to-left mark": "",
+    "em space": " ",
+    "thin space": " ",
 }
 TEXT_CHECKS = frozenset({"dash", "quotes", "arrow", "box symbol", "hidden character"})
 
@@ -93,13 +112,28 @@ def _new(check: str, value: str, wanted: str, text: str, at: int) -> str | None:
             return '"' if text[at] in "\u201c\u201d" else "'"
         return _curly(text, at) if wanted == "curly" else None
     if check == "hidden character":
-        return INVISIBLE.get(value) if not wanted else None
+        return None if wanted or _on_purpose(text, at) else INVISIBLE.get(value)
     if check == "arrow":
-        glued = text[at - 1 : at].isalnum() and re.match(r"(->|=>)\w", text[at:])
-        return None if glued else ARROWS.get(wanted)  # p->next is code
+        glued = text[at - 1 : at].isalnum() and re.match(r"([-=]+>|<-+>?)\w", text[at:])
+        if glued or NOTATION.search(text) or CODE.search(TYPED_ARROW.sub("", text)):
+            return None  # p->next is code
+        return ARROWS.get(wanted)
     if check == "box symbol":
         return wanted or None  # it may stand for a task, so it is not just removed
     return None
+
+
+def _on_purpose(text: str, at: int) -> bool:
+    """A no-break space does a job where a line must not end, as French has it before ; : ! ?
+    and inside « », and several at the start of a line indent it."""
+    if text[at] not in "\u00a0\u202f\u2003":
+        return False
+    front = len(text) - len(text.lstrip())
+    return (
+        text[at + 1 :][:1] in tuple(";:!?»%€")
+        or text[:at][-1:] == "«"
+        or (front > 1 and at < front)
+    )
 
 
 def _dash(value: str, wanted: str, before: str, after: str) -> str | None:
@@ -156,29 +190,29 @@ class Name(NamedTuple):
     number: str
     marker: str
     extension: str
+    front: str = ""
 
     def __str__(self) -> str:
         number = {
             "": "", "#1": f" #{self.number}", "- 1": f" - {self.number}",
             "(1)": f" ({self.number})", "1": f" {self.number}",
         }[self.numbering]  # fmt: skip
-        return self.title + number + self.marker + self.extension
+        return self.front + self.title + number + self.marker + self.extension
 
 
 def _parts(name: str) -> Name:
     match = EXTENSION.search(name)
     extension = match[0] if match else ""
     name = name.removesuffix(extension)
-    bare = name.rstrip("* ") if name.endswith("*") else name
-    marker = name[len(bare) :]
+    _, front, bare, marker = name_marks(name)
     for label, pattern in NUMBERING:
         found = pattern.search(bare)
         if found:
             number = re.search(r"\d+(\.\d+)?(?=\)?$)", bare)
             assert number
             title = re.sub(r" ?[-\u2013\u2014#(]* ?\d+(\.\d+)?\)?$", "", bare)
-            return Name(title, label, number[0], marker, extension)
-    return Name(bare, "", "", marker, extension)
+            return Name(title, label, number[0], marker, extension, front)
+    return Name(bare, "", "", marker, extension, front)
 
 
 _SEPARATOR = {"colon": ": ", "dash with spaces": " - "}
@@ -193,6 +227,12 @@ def _separated(title: str, wanted: str) -> str | None:
     return title[: found[0].start()] + _SEPARATOR[wanted] + title[found[0].end() :]
 
 
+def _without_mark(marks: str, value: str) -> str:
+    """The marks before or after a title, without this one."""
+    left = marks.replace(value, "")
+    return left if left.strip() else ""
+
+
 def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
     if check == "name spacing":
         return re.sub(" +", " ", name.strip())
@@ -200,7 +240,9 @@ def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
     if check == "name extension":
         return str(parts._replace(extension="")).rstrip()
     if check == "name marker":
-        return str(parts._replace(marker=""))
+        return str(parts._replace(
+            front=_without_mark(parts.front, value), marker=_without_mark(parts.marker, value)
+        )).strip()  # fmt: skip
     if check == "name numbering":
         # "Boeing 737" is not number 737 of anything.
         known = wanted in ("#1", "- 1", "(1)", "1") and parts.numbering not in ("", "1")

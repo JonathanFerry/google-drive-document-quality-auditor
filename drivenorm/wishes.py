@@ -205,7 +205,8 @@ def _dash(line: Line) -> list[Rule] | None:
     if not found:
         return None
     advice = f"Use {line.target}" if line.target else "Replace it"
-    return [Rule(feature, line.kinds, "fix", advice, forbidden=found)]
+    use = "hyphen" if line.target.strip("\"'") in ("-", "hyphen", "a hyphen") else ""
+    return [Rule(feature, line.kinds, "fix", advice, forbidden=found, use=use)]
 
 
 def _quotes(line: Line) -> list[Rule] | None:
@@ -226,19 +227,29 @@ def _quotes(line: Line) -> list[Rule] | None:
     if curly == straight:
         return None
     bad, good = ("curly", "straight") if curly else ("straight", "curly")
-    return [Rule("quotes", line.kinds, "fix", f"Use {good} quotes", forbidden=(bad,))]
+    return [Rule("quotes", line.kinds, "fix", f"Use {good} quotes", forbidden=(bad,), use=good)]
 
 
 def _arrows(line: Line) -> list[Rule] | None:
-    found = tuple(f"typed {a}" for a in ("->", "=>") if a in line.source)
     advice = "Use an arrow symbol, unless it is code"
-    return [Rule("arrow", line.kinds, "fix", advice, forbidden=found)] if found else None
+    found = []
+    for typed, arrow in (("->", "→"), ("==>", "⇒"), ("=>", "")):
+        if re.search(rf"(?<![-=]){typed}", line.source):
+            use = arrow if line.target in (arrow, "arrows", "an arrow") else ""
+            level = "fix" if use else "review"  # => can stand for either arrow
+            found.append(
+                Rule("arrow", line.kinds, level, advice, forbidden=(f"typed {typed}",), use=use)
+            )
+    return found or None
 
 
 def _tags(line: Line) -> list[Rule] | None:
     found = tuple(
         f"[{t.upper()}]" for t in ("tbd", "tbi", "tbu") if re.search(rf"\b{t}\b", line.source)
     )
+    if found and line.about_names:
+        marks = tuple(m for f in found for m in (f, f"({f[1:-1]})"))
+        return [Rule("name marker", KINDS, "fix", "Remove the tag from the name", forbidden=marks)]
     advice = "Fill in the missing text, or delete the tag"
     return [Rule("placeholder", line.kinds, "review", advice, forbidden=found)] if found else None
 
@@ -253,14 +264,17 @@ def _numbering(line: Line) -> list[Rule] | None:
     else:
         bad = "1"
     good = "- 1" if re.search(r"- ?#", line.target) else "#1"
-    return [Rule("name numbering", KINDS, "fix", f"Write the number as {good}", forbidden=(bad,))]
+    advice = f"Write the number as {good}"
+    use = "" if bad == "1" else good  # "Boeing 737" is not number 737 of anything
+    return [Rule("name numbering", KINDS, "fix", advice, forbidden=(bad,), use=use)]
 
 
 def _separator(line: Line) -> list[Rule] | None:
     if not line.about_names or not re.search(r"\" - \"|' - '", line.source):
         return None
     advice = "Split category and title with a colon"
-    return [Rule("name separator", KINDS, "fix", advice, forbidden=("dash with spaces",))]
+    bad = ("dash with spaces",)
+    return [Rule("name separator", KINDS, "fix", advice, forbidden=bad, use="colon")]
 
 
 def _color_places(line: Line) -> list[tuple[str, tuple[str, ...]]]:
@@ -275,7 +289,7 @@ def _hex_swap(line: Line) -> list[Rule] | None:
     if not old or len(new) != 1:
         return None
     return [
-        Rule(feature, kinds, "fix", f"Use {new[0]}", forbidden=tuple(old))
+        Rule(feature, kinds, "fix", f"Use {new[0]}", forbidden=tuple(old), use=new[0])
         for feature, kinds in _color_places(line)
     ]  # fmt: skip
 
@@ -286,7 +300,8 @@ def _link(line: Line) -> list[Rule] | None:
         old, new = [], old + new
     if old:
         advice = f"Use {' or '.join(new)}" if new else "Use your usual link color"
-        return [Rule("link color", line.kinds, "fix", advice, forbidden=tuple(old))]
+        use = new[0] if len(new) == 1 else ""
+        return [Rule("link color", line.kinds, "fix", advice, forbidden=tuple(old), use=use)]
     if new:
         return [Rule("link color", line.kinds, "fix", f"Use {' or '.join(new)}", tuple(new))]
     return None
@@ -373,7 +388,7 @@ Matcher = Callable[[Line], list[Rule] | None]
 # for the text. The first topic that fits counts.
 TOPICS: tuple[tuple[str, tuple[Matcher, ...]], ...] = (
     ("tabs?", (_tab,)),
-    ("(file)?names?|titles?", (_numbering, _separator, _dash, _extension, _marker)),
+    ("(file)?names?|titles?", (_tags, _numbering, _separator, _dash, _extension, _marker)),
     ("headings?", (_heading,)),
     ("(hyper)?links?", (_link,)),
     ("rows?|columns?", (_grid,)),

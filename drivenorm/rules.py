@@ -16,9 +16,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from drivenorm.colors import GOOGLE_PALETTE
+from drivenorm.colors import GOOGLE_PALETTE, nearest
 from drivenorm.conflicts import TooTangled, find_path
-from drivenorm.features import CHECKS, COLOR, FEATURES, KINDS_WITH
+from drivenorm.features import CHECKS, COLOR, FEATURES, KINDS_WITH, PRESENCE
 from drivenorm.text import PATTERNS
 
 KINDS = ("doc", "sheet", "slide")
@@ -61,6 +61,7 @@ class Rule:
     allowed: tuple[str, ...] | None = None  # only these pass
     forbidden: tuple[str, ...] = ()  # or: only these fail
     path: str = "*"
+    use: str = ""  # what to write instead of what is forbidden
 
     def applies(self, kind: str, path: str, ids: Sequence[str] = ()) -> bool:
         return kind in self.kinds and inside(path, self.path, ids)
@@ -109,6 +110,7 @@ class Settings:
     norm_share: float = 0.6  # a norm needs this share of the files
     rare_share: float = 0.1  # a value is unusual when no more than this share uses it
     folder_share: float = 0.8  # a folder's name style, or a category's home, needs this share
+    learn_since: str = ""  # files last changed before this day are checked, but set no norm
 
 
 @dataclass
@@ -171,6 +173,8 @@ VALUES = {
     "name separator": "colon|dash with spaces",
     "name numbering": "|".join(re.escape(v) for v in ("#1", "- 1", "(1)", "1")),
 }
+# What a rule can name a replacement for. Of everything else there should just be none.
+REPLACEABLE = frozenset(FEATURES) - frozenset(PRESENCE) - {"name style"} | {"box symbol"}
 
 
 def _table(raw: Any, allowed: set[str], what: str) -> dict[str, Any]:
@@ -222,7 +226,7 @@ def _same(feature: str, value: str) -> str:
 
 
 def _rule(raw: Any) -> Rule:
-    keys = {"feature", "kinds", "allowed", "forbidden", "level", "advice", "path"}
+    keys = {"feature", "kinds", "allowed", "forbidden", "level", "advice", "path", "use"}
     raw = _table(raw, keys, "rule")
     feature = _check(_text(raw.get("feature"), "rule: feature"), FEATURES)
     what = f"rule '{feature}'"
@@ -249,7 +253,15 @@ def _rule(raw: Any) -> Rule:
         raise RulesError(f"{what}: {PALETTE_WORD!r} can only be allowed, not forbidden")
     allowed = None if allowed is None else tuple(_same(feature, v) for v in allowed)
     forbidden = tuple(_same(feature, v) for v in forbidden)
-    for value in (*(allowed or ()), *forbidden):
+    use = _same(feature, _text(raw["use"], f"{what}: use")) if "use" in raw else ""
+    if use and (allowed is not None or feature not in REPLACEABLE):
+        raise RulesError(
+            f"{what}: use says what to write instead of what is forbidden"
+            + ("" if feature in REPLACEABLE else ". This check can only have none")
+        )
+    if use == PALETTE_WORD:
+        raise RulesError(f"{what}: use needs one color, such as #34a853")
+    for value in (*(allowed or ()), *forbidden, *([use] if use else [])):
         if not re.fullmatch(VALUES.get(feature, "(?s).+"), value):
             raise RulesError(
                 f"{what}: {value!r} is not a value this feature can have "
@@ -263,13 +275,19 @@ def _rule(raw: Any) -> Rule:
         allowed,
         forbidden,
         _path(raw.get("path", "*"), f"{what}: path"),
+        use,
     )
 
 
 def _settings(raw: Any) -> Settings:
     defaults = Settings()
     raw = _table(raw, set(defaults.__dict__), "settings")
+    since = raw.get("learn_since", "")
+    if since and not (isinstance(since, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", since)):
+        raise RulesError('settings: learn_since must be a day in quotes, such as "2025-01-31"')
     for name, value in raw.items():
+        if name == "learn_since":
+            continue
         whole = isinstance(getattr(defaults, name), int)
         if isinstance(value, bool) or not isinstance(value, int if whole else (int, float)):
             raise RulesError(f"settings: {name} must be a {'whole ' if whole else ''}number")
@@ -316,6 +334,20 @@ def permitted(rules: list[Rule]) -> tuple[str, ...] | None:
     return tuple(v for v in named if v == PALETTE_WORD or not any(r.breaks(v) for r in rules))
 
 
+def instead(rules: list[Rule], value: str) -> tuple[str, ...] | None:
+    """What to use for ``value``, which one of these rules breaks. See ``permitted``. Of
+    Google's colors that is the one that looks most like it."""
+    for r in rules:
+        if r.use and r.breaks(value) and not any(other.breaks(r.use) for other in rules):
+            return (r.use,)
+    left = permitted(rules)
+    if left and PALETTE_WORD in left and value.startswith("#"):
+        colors = GOOGLE_PALETTE | {v for v in left if v.startswith("#")}
+        fine = frozenset(c for c in colors if not any(r.breaks(c) for r in rules))
+        return (nearest(value, fine),) if fine else left
+    return left
+
+
 def _no_value(feature: str, kind: str, path: str, rules: list[Rule]) -> str:
     said = [
         f"path '{r.path}' "
@@ -349,9 +381,18 @@ def _contradictions(rules: list[Rule], exemptions: list[Exemption]) -> None:
 def _one_feature(feature: str, kind: str, rules: list[Rule], exemptions: list[Exemption]) -> None:
     for path in dict.fromkeys(r.path for r in rules):
         group = [r for r in rules if r.path == path]
-        named = {v for r in group for v in r.allowed or ()}
+        named = {v for r in group for v in (*(r.allowed or ()), *([r.use] if r.use else []))}
+        for v in {v for r in group for v in r.forbidden}:
+            uses = {r.use for r in group if r.use and v in r.forbidden}
+            if len(uses) > 1:
+                raise RulesError(
+                    f"the rules for '{feature}' of a {kind} contradict each other: for {v} they "
+                    f"say to use {' and '.join(sorted(uses))}"
+                )
         lists = [r.allowed for r in group if r.allowed is not None]
-        clash = any(r.breaks(v) for r in group if r.allowed is None for v in named)
+        clash = any(r.breaks(v) for r in group if r.allowed is None for v in named) or any(
+            r.breaks(o.use) for r in group if r.allowed is not None for o in group if o.use
+        )
         if clash or (any(lists) and not all(lists)):
             place = "" if path == "*" else f" in {path}"
             raise RulesError(f"the rules for '{feature}' of a {kind}{place} contradict each other")
@@ -434,7 +475,8 @@ def to_toml(rules: Rules) -> str:
 
     lines: list[str] = []
     if rules.settings != Settings():
-        lines += ["[settings]", *(f"{k} = {v}" for k, v in rules.settings.__dict__.items()), ""]
+        said = {k: v for k, v in rules.settings.__dict__.items() if v != ""}
+        lines += ["[settings]", *(f"{k} = {quote(v)}" for k, v in said.items()), ""]
     for rule in rules.rules:
         lines += ["[[rule]]", f"feature = {quote(rule.feature)}"]
         if rule.kinds != KINDS:
@@ -445,6 +487,8 @@ def to_toml(rules: Rules) -> str:
             lines.append(f"allowed = {quote(list(rule.allowed))}")
         else:
             lines.append(f"forbidden = {quote(list(rule.forbidden))}")
+        if rule.use:
+            lines.append(f"use = {quote(rule.use)}")
         lines.append(f"level = {quote(rule.level)}")
         if rule.advice:
             lines.append(f"advice = {quote(rule.advice)}")

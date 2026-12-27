@@ -14,10 +14,10 @@ from dataclasses import dataclass, field, replace
 from googleapiclient.errors import HttpError
 
 from drivenorm.baseline import Baseline
-from drivenorm.compare import LEARNED, NOTE, RULE, Finding
+from drivenorm.compare import LEARNED, NOTE, RULE, UNUSUAL_FONT, Finding
 from drivenorm.drive import FOLDER, GOOGLE_SHEET, Drive, Json
 from drivenorm.facts import OUTSIDE
-from drivenorm.features import NAME_CHECKS, PRESENCE
+from drivenorm.features import COLOR, NAME_CHECKS, PRESENCE
 from drivenorm.normalize import office
 from drivenorm.normalize.book import Book
 from drivenorm.normalize.google import comments, details, load, namesakes, why_not
@@ -47,12 +47,17 @@ SETTABLE = {
     "body text size": r"\d+(\.\d+)? pt",
     "text size": r"\d+(\.\d+)? pt",
     "line spacing": r"\d+(\.\d+)?",
-    "row height": r"\d+ px",
+    "row height": r"\d+ px( or \d+ px)*",
     "text color": f"({_HEX})?",
     "highlight color": f"({_HEX})?",
     "cell color": f"({_HEX})?",
     "link color": f"({_HEX})?",
     "tab name": r"\S.*",
+    "several tab names": r"\S.*",
+    "heading without text": "",
+    "yes/no text": "",
+    "unused grid": "",
+    "narrow column": "",
     "import note": "",
     "dash": r".+",
     "quotes": r".+",
@@ -64,13 +69,26 @@ WHY_BY_HAND = {
     "placeholder": "only you know what belongs here",
     "error cell": "a formula has to be corrected, and only you know what it should give",
     "long heading": "whether this is a heading or body text is for you to say",
-    "yes/no text": "checkboxes hold other values, which formulas may depend on",
-    "unused grid": "formulas, filters and charts can refer to empty cells",
-    "conditional formatting color": "the color is part of a rule with a meaning",
+    "conditional formatting color": "the color is part of a rule with a meaning. Keep the rule, "
+    "and choose the color in it by hand",
     "bullet": "Google only offers fixed sets of bullets, and setting one rebuilds the list",
+    "bullet color": "Google changes it only together with the text of its line",
+    "typed bullet": "a program can't tell a list from a sentence that starts like one",
+    "separator": "Google lets no program insert a horizontal line. Use Insert > Horizontal line, "
+    "then delete this",
+    "unresolved color": "it belongs to the file's theme, or nobody set it. Choose a color of "
+    "Google's picker, or change the theme",
+    "import comment": "only its author can change a comment, and its replies would go with it",
     "duplicate name": "only you know which of the files is needed",
     "box symbol": "it may stand for a task",
     "file format": "",
+}
+UNSEEN = frozenset({*COLOR, "link color", "unresolved color", "separator", "bullet"})
+NOTES = {
+    "unused grid": "Pictures that float over the cells can't be seen by a program, nor can "
+    "spreadsheets that read this one. Look first",
+    "yes/no text": "The cells keep what they hold, so formulas see the same as before",
+    "narrow column": "The width is estimated, because Google does not tell how wide a text is",
 }
 MOST_SHOWN = 5000  # characters: nobody can approve what they do not see
 SHARED = "Shared with others, who will see the change"
@@ -98,6 +116,8 @@ class Planner:
                 by_file[f.file_id].append(f)
         result = Plan()
         todo = [f for f in files if f.file_id in by_file]
+        # Files with a font you hardly have come before those with one that is all over.
+        todo.sort(key=lambda s: not any(UNUSUAL_FONT in f.evidence for f in by_file[s.file_id]))
         for number, status in enumerate(todo, 1):
             try:
                 proposals = list(self.for_file(status, by_file[status.file_id]))
@@ -305,9 +325,13 @@ def one_answer(f: Finding, any_value: bool = False) -> tuple[str, str]:
     """(what it should be, why that is not known)"""
     if f.wanted is None and f.feature not in PRESENCE:  # to forbid those is to want none
         return "", "your rule says what not to use, but not what to use instead"
+    if f.wanted and f.feature == "row height":  # each tab shows which one is its own
+        return " or ".join(f.wanted), ""
     if f.wanted and len(f.wanted) > 1:
         return "", f"your rules allow more than one: {', '.join(f.wanted)}"
     wanted = f.wanted[0] if f.wanted else ""
+    if f.feature in PRESENCE and f.feature != "box symbol":
+        wanted = ""
     if f.feature == "link color" and wanted == "no color set":
         wanted = ""
     if any_value:
@@ -375,7 +399,10 @@ class _Maker:
         return Proposal(**(data | more))  # type: ignore[arg-type]
 
     def by_hand(self, f: Finding, why: str) -> Proposal:
-        return self._make(f, MANUAL, note=why, wanted=" or ".join(f.wanted or ()),
+        now = f.snippet or f.found
+        if f.feature in UNSEEN and f.snippet:  # the text alone does not show what is wrong
+            now = f"{f.value} (“{f.snippet}”)"
+        return self._make(f, MANUAL, note=why, wanted=" or ".join(f.wanted or ()), now=now,
                           content=digest([f.value, f.found, f.where, f.snippet, self._others(f)])
                           )  # fmt: skip
 
@@ -407,8 +434,9 @@ class _Maker:
         if f.feature in TEXT_CHECKS and self.meta["mimeType"] == GOOGLE_SHEET:
             notes.append("Not checked: filters, color rules and other spreadsheets that look for "
                          "this text")  # fmt: skip
-        if f.feature == "tab name":
+        if f.feature in ("tab name", "several tab names"):
             notes.append("Links to this tab keep working")
+        notes += [NOTES[f.feature]] if f.feature in NOTES else []
         return self._make(
             f, TEXT if f.feature in TEXT_CHECKS else LOOK, then=spot.then or "(none)",
             edits=spot.edits, note=". ".join(notes), with_conversion=converting, **said,

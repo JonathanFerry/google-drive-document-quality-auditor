@@ -222,6 +222,8 @@ class TextModel:
     paragraphs: list[Paragraph] = field(default_factory=list)
     spacing: dict[str, Json] = field(default_factory=dict)  # "box start": paragraph style
     titles: dict[str, str] = field(default_factory=dict)  # of tabs
+    # Headings without words: (box, start, end, where, what is in it, style)
+    blanks: list[tuple[str, int, int, str, str, str]] = field(default_factory=list)
     rest: Any = None  # everything that no edit touches
     revision: str = ""
     blocked: str = ""  # why nothing in this file can be changed
@@ -288,7 +290,36 @@ class TextModel:
                 for at, title in self.titles.items()
                 if title == value and len(self.titles) == 1
             ]  # fmt: skip
+        if check == "several tab names":
+            return list(self._tab_names(value, wanted))
+        if check == "heading without text":
+            return list(self._headings(value))
         return self._looks(check, value, wanted)
+
+    def _tab_names(self, value: str, wanted: str) -> Iterator[Spot]:
+        """Only one tab can have a name, so it goes to the first, if no other has it."""
+        for n, (at, title) in enumerate(self.titles.items()):
+            if title != value:
+                continue
+            where, why = f"tab {n + 1} of {len(self.titles)}", ""
+            if wanted in self.titles.values():
+                why = f"another tab of this document is already called '{wanted}'"
+            elif n:
+                why = "two tabs with one name could not be told apart, and this is not the first"
+            edits = () if why else (Edit("tab name", at, 0, 0, title, wanted),)
+            yield Spot(where, value, "" if why else wanted, edits, why, content=f"{n} {title}")
+
+    def _headings(self, value: str) -> Iterator[Spot]:
+        for at, start, end, where, what, style in self.blanks:
+            if what != value:
+                continue
+            now = f"{what}, set as {style.replace('_', ' ').capitalize()}"
+            if what == "typed line":
+                why = "its characters would change their look with it"
+                yield Spot(where, now, "", (), why, content=now)
+                continue
+            edit = Edit("heading without text", at, start, end, style, "NORMAL_TEXT")
+            yield Spot(where, now, f"{what}, set as Normal text", (edit,), content=now)
 
     def _texts(self, check: str, value: str, wanted: str) -> Iterator[Spot]:
         for p in self.paragraphs:
@@ -421,6 +452,8 @@ class TextModel:
                 titles[e.at] = e.after
             elif e.what == "line spacing":
                 spacing[f"{e.at} {e.start}"]["lineSpacing"] = _plain(number(e.after) * 100)
+            elif e.what == "heading without text":
+                spacing[f"{e.at} {e.start}"]["namedStyleType"] = e.after
             else:
                 box = boxes[e.at]
                 for i in range(e.start, e.end):
@@ -487,6 +520,9 @@ class TextModel:
             elif e.what == "line spacing":
                 key = f"{e.at} {e.start}"
                 if key not in self.spacing or self._spacing(key) != e.before:
+                    return False
+            elif e.what == "heading without text":
+                if self.spacing.get(f"{e.at} {e.start}", {}).get("namedStyleType") != e.before:
                     return False
             else:
                 p = next((p for p in self.paragraphs if p.at == e.at
@@ -603,7 +639,14 @@ class Doc(TextModel):
             spacing = parents[0] | parents[1] | style
             if spacing.get("lineSpacing"):
                 spacing["lineSpacing"] = _plain(spacing["lineSpacing"])
+            if not p.text.strip():
+                # Google may set the rest anew when such a line gets another style.
+                spacing = {"namedStyleType": kind}
             self.spacing[f"{at} {p.index[0] if p.index else first}"] = spacing
+            odd = "" if generated else gdoc.heading_without_text(paragraph)
+            if odd:
+                last = paragraph["elements"][-1].get("endIndex", first + 1)
+                self.blanks.append((at, first, last, where, odd, kind))
         if p.text.strip() and not generated:
             self.paragraphs.append(p)
 
@@ -629,6 +672,10 @@ class Doc(TextModel):
                 style = {"lineSpacing": _plain(number(e.after) * 100)}
                 result.append({"updateParagraphStyle": {
                     "range": span, "paragraphStyle": style, "fields": "lineSpacing"}})  # fmt: skip
+            elif e.what == "heading without text":
+                result.append({"updateParagraphStyle": {
+                    "range": span, "paragraphStyle": {"namedStyleType": e.after},
+                    "fields": "namedStyleType"}})  # fmt: skip
             else:
                 setting = self._setting(e, self.boxes[e.at][e.start])
                 result.append({"updateTextStyle": {

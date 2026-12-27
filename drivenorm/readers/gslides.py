@@ -8,9 +8,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from drivenorm.colors import from_google
+from drivenorm.colors import from_google, unresolved
 from drivenorm.facts import FileFacts
-from drivenorm.text import scan_text
+from drivenorm.text import TypedBullets, scan_text
 
 Json = dict[str, Any]
 FIELDS = "slides,layouts,masters"
@@ -54,9 +54,22 @@ class _Deck:
             if "shape" in e and "objectId" in e
         }
 
+        self.schemes = {
+            master.get("objectId"): {
+                pair.get("type", ""): value
+                for pair in master.get("pageProperties", {}).get("colorScheme", {}).get(
+                    "colors", [])
+                if (value := from_google({"rgbColor": pair.get("color", {})}))
+            }
+            for master in deck.get("masters", [])
+        }  # fmt: skip
+        self.scheme: dict[str, str] = {}
+
     def read(self) -> None:
         for number, slide in enumerate(self.deck.get("slides", []), 1):
             where = f"slide {number}"
+            master = slide.get("slideProperties", {}).get("masterObjectId")
+            self.scheme = self.schemes.get(master, {})
             for element in _elements(slide.get("pageElements", [])):
                 if "shape" in element:
                     self._text(element["shape"].get("text", {}), element["shape"], where)
@@ -77,20 +90,27 @@ class _Deck:
                     scan_text(self.facts, text, f"{where}, speaker notes")
 
     def _text(self, text: Json, shape: Json, where: str) -> None:
+        typed = TypedBullets(self.facts)
         for marker, runs in _paragraphs(text):
             content = "".join(r.get("content", "") for r in runs).strip("\n")
+            bullet = marker.get("bullet")
+            typed.paragraph(content, where, bool(bullet))
             if not content.strip():
                 continue
             scan_text(self.facts, content, where)
-            bullet = marker.get("bullet")
             level = bullet.get("nestingLevel", 0) if bullet else 0
             inherited = list(self._inherited(shape, level))
             for run in runs:
                 self._run(run, inherited, where)
             glyph = (bullet or {}).get("glyph", "")
-            if glyph and not any(c.isalnum() for c in glyph):  # "1." and "a." are numbering
+            # "1." and "a." are numbering. A letter alone is a Word bullet in the wrong font.
+            if glyph and (len(glyph) == 1 or not any(c.isalnum() for c in glyph)):
                 value = f"level {level + 1}: {glyph}"
                 self.facts.add("bullet", value, where=where, snippet=content)
+            tint = from_google((bullet or {}).get("bulletStyle", {}).get("foregroundColor"))
+            if tint:
+                self.facts.add("bullet color", tint, where=where, snippet=content)
+        typed.end()
 
     def _inherited(self, shape: Json, level: int) -> Iterator[Json]:
         """Text styles of the parent placeholders, nearest first. Google keeps each
@@ -121,6 +141,8 @@ class _Deck:
             add("link color", color or "no color set", where=where, snippet=text)
         elif color:
             add("text color", color, n, where=where, snippet=text)
+        elif why := unresolved(style("foregroundColor"), self.scheme, "text"):
+            add("unresolved color", why, where=where, snippet=text)
         highlight = from_google(own.get("backgroundColor"))
         if highlight:
             add("highlight color", highlight, n, where=where, snippet=text)

@@ -214,7 +214,8 @@ def test_the_fingerprint_of_a_spreadsheet_notices_every_other_change():
     sim.tabs["One"][2, 0].formula = "=A2+3"
     assert the_book(sim).fingerprint != before
     sim = book()
-    sim.columns += 1
+    sim.size["One"]["COLUMNS"] += 1
+    sim.widths["One", 6] = 100
     assert the_book(sim).fingerprint != before
 
 

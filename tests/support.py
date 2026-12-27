@@ -68,6 +68,7 @@ class FakeGoogle:
         self.row_heights = True
         self.calls = []
         self.ids = itertools.count(1)
+        self.said = {}  # file ID: its comments
 
     # -- setting up ----------------------------------------------------------
 
@@ -111,6 +112,10 @@ class FakeGoogle:
     def about(self):
         user = {"user": {"permissionId": self.account}}
         return SimpleNamespace(get=lambda **_: self._answer("about", "", user))
+
+    def comments(self):
+        return SimpleNamespace(list=lambda fileId, **_: self._answer(
+            "comments", fileId, {"comments": self.said.get(fileId, [])}))  # fmt: skip
 
     def files(self):
         return SimpleNamespace(

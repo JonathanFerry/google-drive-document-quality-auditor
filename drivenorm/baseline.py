@@ -61,7 +61,8 @@ class Baseline:
         self.folder_styles: defaultdict[str, Counter[str]] = defaultdict(Counter)
         self.category_folders: defaultdict[str, Counter[str]] = defaultdict(Counter)
         for facts in files:
-            if facts.file_id not in self.files and not self._exempt(facts):
+            old = bool(facts.modified) and facts.modified[:10] < rules.settings.learn_since
+            if facts.file_id not in self.files and not old and not self._exempt(facts):
                 self.files[facts.file_id] = facts
                 self.names[facts.home] = facts.folder
                 self._count(facts, 1)
@@ -124,7 +125,10 @@ class Baseline:
 
     def total(self, kind: str, track: str) -> int:
         """How many files can say something about this: the number every share is out of."""
-        return self.could_have[kind, track] if track in PRESENCE else self.files_with[kind, track]
+        feature = track.partition(",")[0]
+        return (
+            self.could_have[kind, feature] if feature in PRESENCE else self.files_with[kind, track]
+        )
 
     def norm(self, kind: str, track: str) -> Norm | None:
         """The value most files mainly use, if there are enough files to say so."""
@@ -132,7 +136,7 @@ class Baseline:
         settings = self.rules.settings
         if total < settings.min_files:
             return None
-        if track in PRESENCE:
+        if track.partition(",")[0] in PRESENCE:
             best = ("none", total - self.files_with[kind, track])
         else:
             best = top(self.main_value[kind, track]) or ("", 0)

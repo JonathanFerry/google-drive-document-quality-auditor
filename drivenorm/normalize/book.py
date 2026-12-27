@@ -7,8 +7,9 @@ request names single cells, and the whole file is compared before and after.
 from __future__ import annotations
 
 import copy
+import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
@@ -28,17 +29,32 @@ from drivenorm.normalize.models import (
     units,
 )
 from drivenorm.normalize.words import TEXT_CHECKS, Change, changed, replacements
-from drivenorm.readers.cells import IMPORT_NOTE, column_letter
+from drivenorm.readers.cells import (
+    IMPORT_NOTE,
+    NO,
+    YES,
+    answers,
+    column_letter,
+    narrow_columns,
+    said,
+    typed_error,
+)
+from drivenorm.readers.gsheet import column_widths, merged_cells
 from drivenorm.text import PATTERNS
 
 TAB_FIELDS = (
     "properties.defaultFormat.textFormat.fontFamily,"
     "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount,"
-    "frozenRowCount,frozenColumnCount)),merges)"
+    "frozenRowCount,frozenColumnCount)),merges,protectedRanges.range,filterViews.range,"
+    "tables.range,rowGroups.range,columnGroups.range,charts.chartId,slicers.slicerId),"
+    "namedRanges(name,range)"
 )
-_LOOK = "backgroundColorStyle,textFormat(fontFamily,fontSize,foregroundColorStyle)"
+_LOOK = (
+    "backgroundColorStyle,textRotation,textFormat(fontFamily,fontSize,bold,foregroundColorStyle)"
+)
 CELL_FIELDS = (
-    "sheets(properties.title,data(startRow,rowMetadata.pixelSize,rowData.values("
+    "sheets(properties.title,data(startRow,rowMetadata.pixelSize,columnMetadata.pixelSize,"
+    "rowData.values("
     "userEnteredValue,effectiveValue,formattedValue,note,hyperlink,textFormatRuns,chipRuns,"
     f"dataValidation,pivotTable,userEnteredFormat,effectiveFormat(wrapStrategy,{_LOOK}))))"
 )
@@ -49,9 +65,21 @@ FIELD = {
     "font of empty cells": "textFormat.fontFamily",
     "text size": "textFormat.fontSize",
     "text color": "textFormat.foregroundColorStyle",
+    "link color": "textFormat.foregroundColorStyle",
     "cell color": "backgroundColorStyle",
 }
 Cell = tuple[str, int, int]  # tab ID, row, column
+# The sentence that Google's import writes, and nothing else on the same line.
+METADATA = re.compile(
+    r"[ \t]*imported from microsoft excel(?:\s*:)?(?:\s*version [\w.]+)?"
+    r"(?:\s*(?:on|at) [\d/.:, -]*\d(?: ?[ap]m)?)?[ \t]*(?:\.(?=\s|$)|(?=\n|$))[ \t]*\n*",
+    re.I,
+)
+_REFERENCE = re.compile(
+    r"(?:('(?:[^']|'')+'|[\w.]+)!)?(?<![\w$])\$?([A-Z]{1,3})?\$?(\d+)?"
+    r"(?::\$?([A-Z]{1,3})?\$?(\d+)?)?(?![\w(])"
+)
+_BY_POSITION = re.compile(r"\b(INDIRECT|OFFSET|ROWS|COLUMNS|ADDRESS|CELL)\(", re.I)
 
 
 class Book:
@@ -66,16 +94,23 @@ class Book:
         self.names: dict[str, str] = {}
         self.cells: dict[Cell, Json] = {}
         self.heights: dict[tuple[str, int], int] = {}
+        self.widths: dict[str, dict[int, int]] = {}
+        self.sheets: dict[str, Json] = {}
+        self.unread: set[str] = set()  # tabs of which only a part was read
+        self.named = book.get("namedRanges", [])
         self.rest: list[Any] = []
         for sheet in book.get("sheets", []):
             props = sheet.get("properties", {})
             title, tab = props.get("title", ""), str(props.get("sheetId", 0))
-            self.names[tab] = title
+            self.names[tab], self.sheets[tab] = title, sheet
             grid = props.get("gridProperties", {})
             self.rest.append([tab, title, grid.get("rowCount"), grid.get("columnCount"),
                               sheet.get("merges", []), grid.get("frozenRowCount", 0),
                               grid.get("frozenColumnCount", 0)])  # fmt: skip
             data = tabs.get(title, {})
+            self.widths[tab] = column_widths(data)
+            if data.get("rowsRead", 0) < grid.get("rowCount", 0):
+                self.unread.add(tab)
             for r, row in enumerate(data.get("rowData", [])):
                 for c, cell in enumerate(row.get("values", [])):
                     self.cells[tab, r, c] = cell
@@ -126,6 +161,12 @@ class Book:
             return self._rows(value, wanted)
         if check == "import note":
             return list(self._notes())
+        if check == "yes/no text":
+            return list(self._checkboxes(value))
+        if check == "unused grid":
+            return list(self._spare(value))
+        if check == "narrow column":
+            return list(self._narrow())
         if check in FIELD:
             return self._looks(check, value, wanted)
         return []
@@ -179,7 +220,7 @@ class Book:
             if self.value(check, cell, self.default) != value:
                 continue
             # A color can come from a rule or a table style. Then it is not set on the cell.
-            own = check not in ("text color", "cell color") or self._own(check, cell) == value
+            own = not check.endswith("color") or self._own(check, cell) == value
             (good if own else bad).append(at)
         spots = []
         if good:
@@ -202,7 +243,10 @@ class Book:
         return [
             f"{self.where(at)} {cell.get('formattedValue', '')} {cell.get('userEnteredValue')}"
             for at, cell in self.cells.items()
-            if (check == "error cell" and _is_error(cell))
+            if (
+                check == "error cell"
+                and (_is_error(cell) or typed_error(cell.get("formattedValue", "")))
+            )
             or (pattern and pattern.search(cell.get("formattedValue", "")))
         ]
 
@@ -224,8 +268,9 @@ class Book:
             return text.get("fontFamily", default) if filled == wanted else None
         if check == "text size":
             return f"{text['fontSize']:g} pt" if filled and text.get("fontSize") else None
-        if check == "text color":
-            return from_google(text.get("foregroundColorStyle")) if filled else None
+        if check in ("text color", "link color"):
+            fits = filled and (check == "link color") == ("hyperlink" in cell)
+            return from_google(text.get("foregroundColorStyle")) if fits else None
         color = from_google(look.get("backgroundColorStyle"))
         return color if color != "#ffffff" else None
 
@@ -238,6 +283,8 @@ class Book:
 
     def _rows(self, value: str, wanted: str) -> list[Spot]:
         rows = [at for at, pixels in self.heights.items() if f"{pixels} px" == value]
+        if " or " in wanted:
+            return self._default_rows(rows, value, wanted.split(" or "))
         smaller = bool(wanted) and number(wanted) < number(value)
         tall = {at for at in rows if smaller and self._needs_room(at)}
         spots = []
@@ -257,6 +304,191 @@ class Book:
                               len(chosen), content=repr(chosen)))  # fmt: skip
         return spots
 
+    def _default_rows(self, rows: Sequence[tuple[str, int]], value: str, options: Sequence[str]
+                      ) -> list[Spot]:  # fmt: skip
+        """Google does not say what the normal height of a tab is. It is 20 or 21 pixels, and
+        the rows nobody touched show which."""
+        spots = []
+        for tab in dict.fromkeys(tab for tab, _ in rows):
+            here = Counter(f"{px} px" for (t, _), px in self.heights.items() if t == tab)
+            shown = Counter({o: here[o] for o in options if here[o]}).most_common()
+            clear = shown and (len(shown) == 1 or shown[0][1] >= 2 * shown[1][1])
+            mine = [at for at in rows if at[0] == tab]
+            if clear:
+                whole, self.heights = self.heights, {at: self.heights[at] for at in mine}
+                spots += self._rows(value, shown[0][0])
+                self.heights = whole
+            else:
+                why = (
+                    f"no other row of this tab shows whether {' or '.join(options)} is normal here"
+                )
+                spots.append(Spot(f"{self.names[tab]}, {len(mine):,} rows", value, "", (), why,
+                                  len(mine), content=repr(mine)))  # fmt: skip
+        return spots
+
+    def _checkboxes(self, value: str) -> Iterator[Spot]:
+        """A checkbox can stand for any two values. So the cells stay as they are, and only
+        learn to show "X" as a tick and an empty cell as none."""
+        columns: defaultdict[tuple[str, int], list[tuple[int, str]]] = defaultdict(list)
+        for (tab, r, c), cell in sorted(self.cells.items(), key=_place):
+            text = cell.get("formattedValue", "").strip()
+            box = cell.get("dataValidation", {}).get("condition", {}).get("type") == "BOOLEAN"
+            if text and not box and not _is_error(cell):
+                columns[tab, c].append((r, text))
+        for (tab, c), cells in columns.items():
+            found = answers(cells)
+            if not found or said(found) != value:
+                continue
+            top, bottom = found[0][0], found[-1][0]
+            area = [(tab, r, c) for r in range(top, bottom + 1)]
+            where = f"{self.where(area[0])}:{column_letter(c)}{bottom + 1}"
+            now = f"{len(found)} cells say {value}"
+            why, values = self._ticks(area)
+            content = f"{now} {[t for _, t in found]}"
+            if why:
+                yield Spot(where, now, "", (), why, len(found), content)
+                continue
+            ticked = values[0] if values else "TRUE"
+            other = values[1] if len(values) > 1 else "FALSE" if not values else "nothing"
+            then = f"checkboxes: {ticked} is a tick, {other} is none"
+            edit = Edit("yes/no text", f"{tab}|{top}|{c}|{bottom}|{c}", 0, 0, value,
+                        json.dumps(values, ensure_ascii=False))  # fmt: skip
+            yield Spot(where, now, then, (edit,), count=len(found), content=content)
+
+    def _ticks(self, area: Sequence[Cell]) -> tuple[str, list[str]]:
+        """(why not, the values that stand for a tick and for none) of a column"""
+        cells = [self.cells.get(at, {}) for at in area]
+        entered = [cell.get("userEnteredValue", {}) for cell in cells]
+        merged = merged_cells(self.sheets[area[0][0]].get("merges", []))
+        if any("formulaValue" in e for e in entered):
+            return "a formula fills some of these cells", []
+        if any("dataValidation" in cell for cell in cells) or any(map(self._in_list, area)):
+            return "these cells have a list of choices or a rule, or are one", []
+        if any((r, c) in merged for _, r, c in area):
+            return "some of these cells are merged", []
+        filled = [e for e in entered if e]
+        if all("boolValue" in e for e in filled):
+            empty = "" if len(filled) == len(cells) else "some of these cells are empty"
+            return empty, []
+        texts = {e.get("stringValue") for e in filled}
+        if any(not isinstance(t, str) or t != t.strip() for t in texts):
+            return "the cells hold different kinds of values", []
+        words = {str(t) for t in texts}
+        ticks = sorted(w for w in words if w.lower() in YES)
+        crosses = sorted(w for w in words if w.lower() in NO)
+        if len(ticks) != 1 or len(crosses) > 1 or len(ticks) + len(crosses) != len(words):
+            return "there is no single word for yes and no single word for no", []
+        if words & {"+"} or any(w.lower() in ("true", "false") for w in words):
+            return "Google would take these signs for something else", []
+        if crosses and len(filled) != len(cells):
+            return "some of these cells are empty, which is neither yes nor no", []
+        return "", ticks + crosses
+
+    def _narrow(self) -> Iterator[Spot]:
+        for tab, sheet in self.sheets.items():
+            rows: defaultdict[int, dict[int, Json]] = defaultdict(dict)
+            for (t, r, c), cell in self.cells.items():
+                if t == tab:
+                    rows[r][c] = cell
+            table = [rows[r] for r in range(max(rows, default=-1) + 1)]
+            merged = merged_cells(sheet.get("merges", []))
+            for r, c, text, width, needs in narrow_columns(table, self.widths[tab], merged):
+                at, now = (tab, r, c), f"{width} px for “{clipped(text, 0)}”"
+                why = "a column this wide may not be what you want" if needs > 400 else ""
+                edit = Edit("narrow column", f"{tab}|{c}", 0, 0, f"{width} px", f"{needs} px")
+                yield Spot(self.where(at), now, "" if why else f"about {needs} px",
+                           () if why else (edit,), why, content=now)  # fmt: skip
+
+    # Empty rows and columns after the data. Only what is certain to be unused is deleted.
+
+    def _spare(self, value: str) -> Iterator[Spot]:
+        side = "ROWS" if value == "empty rows" else "COLUMNS"
+        for tab, title in self.names.items():
+            size, seen, start = self._used(tab, side)
+            if size - seen < 1 or seen == 0:
+                continue  # nothing to delete, or a tab with nothing in it at all
+            why = self._why_not_trim(tab, side, start) if start < size else (
+                "these cells are empty but have a color, a border, a note or a rule")  # fmt: skip
+            count = size - start if not why else size - seen
+            what = value if count > 1 else value[:-1]
+            if side == "ROWS":
+                where = f"{title}, row {size - count + 1:,} to {size:,}"
+            else:
+                first = column_letter(size - count)
+                where = f"{title}, column {first} to {column_letter(size - 1)}"
+            now, content = f"{count:,} {what} after the data", f"{tab} {side}"
+            if why:
+                yield Spot(where, now, "", (), why, count, content)
+                continue
+            edit = Edit("unused grid", f"{tab}|{side}|{start}|{size}", 0, 0, value, "")
+            yield Spot(where, now, f"deleted: the tab ends after {start:,}", (edit,),
+                       count=count, content=content)  # fmt: skip
+
+    def _used(self, tab: str, side: str) -> tuple[int, int, int]:
+        """(rows there are, rows with content, rows to keep), or the same for columns"""
+        way = "row" if side == "ROWS" else "column"
+        sheet, grid = self.sheets[tab], self.sheets[tab]["properties"].get("gridProperties", {})
+        seen = keep = 0
+        for at, cell in self.cells.items():
+            if at[0] != tab:
+                continue
+            if cell.get("formattedValue", "").strip() or "userEnteredValue" in cell:
+                seen = max(seen, _index(at, side) + 1)
+            if _matters(cell):
+                keep = max(keep, _index(at, side) + 1)
+        ends = [m.get(f"end{way.capitalize()}Index", 0) for m in sheet.get("merges", [])]
+        frozen = grid.get(f"frozen{way.capitalize()}Count", 0)  # one more has to stay
+        return grid.get(f"{way}Count", 0), seen, max(seen, keep, *ends, frozen + bool(frozen), 1)
+
+    def _why_not_trim(self, tab: str, side: str, start: int) -> str:
+        sheet, way = self.sheets[tab], "Row" if side == "ROWS" else "Column"
+        if tab in self.unread:
+            return "the tab is too long to be read to its end"
+        if sheet.get("charts") or sheet.get("slicers"):
+            return "a chart or slicer lies on this tab, and could lie over these cells"
+
+        def beyond(area: Json) -> bool:
+            here = str(area.get("sheetId", 0)) == tab
+            return here and int(area.get(f"end{way}Index", start + 1)) > start
+
+        for key, what in (("protectedRanges", "a protected area"), ("filterViews", "a filter view"),
+                          ("tables", "a table"), (f"{way.lower()}Groups", "a group")):  # fmt: skip
+            if any(beyond(thing.get("range", {})) for thing in sheet.get(key, [])):
+                return f"{what} reaches into these cells"
+        for name in self.named:
+            if beyond(name.get("range", {})):
+                return f"the named range '{name.get('name')}' reaches into these cells"
+        if self._lists is None:
+            return "a list of choices takes its values from an area that can't be told"
+        ends = [a[3] if side == "ROWS" else a[4] for a in self._lists if a[0] == tab]
+        if any(start <= end < 10**7 for end in ends):
+            return "a list of choices takes its values from these cells"
+        for at, cell in self.cells.items():
+            formula = cell.get("userEnteredValue", {}).get("formulaValue", "")
+            if formula and self._reaches(formula, at[0], tab, side, start):
+                return f"the formula in {self.where(at)} counts or names these cells"
+        return ""
+
+    def _reaches(self, formula: str, own: str, tab: str, side: str, start: int) -> bool:
+        """Does this formula name a cell at or after ``start``? Open areas such as A2:A end
+        wherever the tab does."""
+        if _BY_POSITION.search(formula):
+            return True
+        bare = re.sub(r'"[^"]*"', '""', formula)
+        for m in _REFERENCE.finditer(bare):
+            if not (m[2] or m[3]) or (not (m[2] and m[3]) and not (m[4] or m[5])):
+                continue  # a word, a number, or nothing
+            title = (m[1] or "").strip("'").replace("''", "'")
+            if (title or self.names[own]) != self.names[tab]:
+                continue
+            if side == "ROWS":
+                ends = [int(r) - 1 for r in (m[3], m[5]) if r]
+            else:
+                ends = [_column(c) for c in (m[2], m[4]) if c]
+            if ends and max(ends) >= start:
+                return True
+        return False
+
     def _needs_room(self, at: tuple[str, int]) -> bool:
         if not hasattr(self, "_roomy"):
             self._roomy = {
@@ -274,12 +506,12 @@ class Book:
             note = cell.get("note", "")
             if IMPORT_NOTE not in note.lower():
                 continue
-            lines = [line for line in note.splitlines() if line.strip()]
-            if len(lines) == 1 and len(note) <= 200:
-                edit = Edit("import note", _key(at), 0, 0, note, "")
-                yield Spot(self.where(at), note, "(no note)", (edit,), content=note)
+            left = METADATA.sub(_gap, note).strip()
+            if IMPORT_NOTE not in left.lower():
+                edit = Edit("import note", _key(at), 0, 0, note, left)
+                yield Spot(self.where(at), note, left or "(no note)", (edit,), content=note)
             else:
-                why = "the note says more than that it was imported"
+                why = "it is not clear where the import's own words end"
                 yield Spot(self.where(at), clipped(note, 0), "", (), why, content=note)
 
     # -- what will be -------------------------------------------------------------------
@@ -289,13 +521,17 @@ class Book:
         return self.expected([])
 
     def _after(self, edits: Iterable[Edit]) -> dict[Cell, Json]:
-        cells = dict(self.cells)
+        cells, edits = dict(self.cells), list(edits)
         texts: defaultdict[Cell, list[Change]] = defaultdict(list)
         for e in edits:
             if e.what == "text":
                 texts[_cell(e.at)].append(Change(e.start, e.end, e.after))
             elif e.what == "import note":
-                cells[_cell(e.at)] = {k: v for k, v in cells[_cell(e.at)].items() if k != "note"}
+                bare = {k: v for k, v in cells[_cell(e.at)].items() if k != "note"}
+                cells[_cell(e.at)] = bare | ({"note": e.after} if e.after else {})
+            elif e.what == "yes/no text":
+                for at in _area(e.at):
+                    cells[at] = cells.get(at, {}) | {"dataValidation": _checkbox(e.after)}
             elif e.what in FIELD:
                 for at in _area(e.at):
                     cell = copy.deepcopy(cells[at])
@@ -311,6 +547,8 @@ class Book:
             gone = ("userEnteredValue", "textFormatRuns")
             rest = {k: v for k, v in cells[at].items() if k not in gone}
             cells[at] = rest | _rewritten(cells[at], changes)
+        for tab, side, start, _ in _trims(edits):
+            cells = {at: v for at, v in cells.items() if at[0] != tab or _index(at, side) < start}
         return cells
 
     @staticmethod
@@ -322,14 +560,20 @@ class Book:
     def expected(self, edits: Iterable[Edit]) -> str:
         """Row heights are left out: Google fits them to the text by itself. An edit of a
         height is checked on its own, with ``holds``."""
-        rows = [[*at, *_entered(cell)] for at, cell in self._after(edits).items()]
-        return digest([self.rest, [r for r in rows if any(r[3:])]])
+        edits = list(edits)
+        after = sorted(self._after(edits).items(), key=_place)
+        rows = [[*at, *_entered(cell)] for at, cell in after]
+        rest = copy.deepcopy(self.rest)
+        for tab, side, start, _ in _trims(edits):
+            next(r for r in rest if r[0] == tab)[2 if side == "ROWS" else 3] = start
+        return digest([rest, [r for r in rows if any(r[3:])]])
 
     def holds(self, edits: Iterable[Edit]) -> bool:
         for e in edits:
             if e.what == "row height":
                 tab, first, last = e.at.split("|")
-                for r in range(int(first), int(last) + 1):
+                many = self.sheets[tab]["properties"]["gridProperties"].get("rowCount", 0)
+                for r in range(int(first), min(int(last) + 1, many)):  # the rest was deleted
                     if f"{self.heights.get((tab, r))} px" != e.before:
                         return False
             elif e.what == "text":
@@ -338,6 +582,20 @@ class Book:
                     return False
             elif e.what == "import note":
                 if self.cells.get(_cell(e.at), {}).get("note") != e.before:
+                    return False
+            elif e.what == "narrow column":
+                tab, column = e.at.split("|")
+                if f"{self.widths[tab].get(int(column))} px" != e.before:
+                    return False
+            elif e.what == "unused grid":
+                ((tab, side, start, size),) = _trims([e])
+                there, _, keep = self._used(tab, side)
+                if (there, keep) != (size, start) or self._why_not_trim(tab, side, start):
+                    return False
+            elif e.what == "yes/no text":
+                cells = [self.cells.get(at, {}) for at in _area(e.at)]
+                texts = [(0, t) for c in cells if (t := c.get("formattedValue", "").strip())]
+                if said(texts) != e.before or any("dataValidation" in c for c in cells):
                     return False
             elif any(self.value(e.what, self.cells.get(at, {}), self.default) != e.before
                      for at in _area(e.at)):  # fmt: skip
@@ -399,7 +657,18 @@ class Book:
             result.append(_cells(at, value, "userEnteredValue,textFormatRuns"))
         for e in edits:
             if e.what == "import note":
-                result.append(_cells(_cell(e.at), {}, "note"))
+                note = {"note": e.after} if e.after else {}
+                result.append(_cells(_cell(e.at), note, "note"))
+            elif e.what == "yes/no text":
+                result.append({"setDataValidation": {
+                    "range": _grid(e.at), "rule": _checkbox(e.after)}})  # fmt: skip
+            elif e.what == "narrow column":
+                tab, column = map(int, e.at.split("|"))
+                result.append({"updateDimensionProperties": {
+                    "range": {"sheetId": tab, "dimension": "COLUMNS", "startIndex": column,
+                              "endIndex": column + 1},
+                    "properties": {"pixelSize": int(number(e.after))},
+                    "fields": "pixelSize"}})  # fmt: skip
             elif e.what == "row height":
                 tab, first, last = map(int, e.at.split("|"))
                 result.append({"updateDimensionProperties": {
@@ -408,17 +677,18 @@ class Book:
                     "properties": {"pixelSize": int(number(e.after))},
                     "fields": "pixelSize"}})  # fmt: skip
             elif e.what in FIELD:
-                tab, top, left, bottom, right = map(int, e.at.split("|"))
                 look: Json = {}
                 if e.after:
                     look = {FIELD[e.what].rpartition(".")[2]: self._set(e)}
                     if "." in FIELD[e.what]:
                         look = {"textFormat": look}
                 result.append({"repeatCell": {
-                    "range": {"sheetId": tab, "startRowIndex": top, "endRowIndex": bottom + 1,
-                              "startColumnIndex": left, "endColumnIndex": right + 1},
-                    "cell": {"userEnteredFormat": look},
+                    "range": _grid(e.at), "cell": {"userEnteredFormat": look},
                     "fields": f"userEnteredFormat.{FIELD[e.what]}"}})  # fmt: skip
+        for sheet, side, start, size in _trims(edits):  # last, or the others miss their cells
+            result.append({"deleteDimension": {"range": {
+                "sheetId": int(sheet), "dimension": side, "startIndex": start,
+                "endIndex": size}}})  # fmt: skip
         return result
 
     def undo(self, edits: Iterable[Edit]) -> list[Json]:
@@ -429,6 +699,50 @@ class Book:
             value = {k: self.cells[at][k] for k in keys if k in self.cells[at]}
             result.append(_cells(at, value, ",".join(keys)))
         return result
+
+
+def _gap(m: re.Match[str]) -> str:
+    """What stays between the sentences around it."""
+    before, after = m.string[: m.start()][-1:], m.string[m.end() :][:1]
+    return " " if before.strip() and after.strip() and "\n" not in m[0] else ""
+
+
+def _index(at: Cell, side: str) -> int:
+    return at[1] if side == "ROWS" else at[2]
+
+
+def _place(item: tuple[Cell, Any]) -> tuple[int, int, int]:
+    (tab, row, column), _ = item
+    return int(tab), row, column
+
+
+def _trims(edits: Iterable[Edit]) -> Iterator[tuple[str, str, int, int]]:
+    """(tab, ROWS or COLUMNS, the first that goes, how many there were)"""
+    for e in edits:
+        if e.what == "unused grid":
+            tab, side, start, size = e.at.split("|")
+            yield tab, side, int(start), int(size)
+
+
+def _checkbox(values: str) -> Json:
+    condition: Json = {"type": "BOOLEAN"}
+    if named := json.loads(values):
+        condition["values"] = [{"userEnteredValue": v} for v in named]
+    return {"condition": condition, "strict": True, "showCustomUi": True}
+
+
+def _matters(cell: Json) -> bool:
+    """Would anyone miss this cell? A font on an empty cell is not seen."""
+    look = cell.get("userEnteredFormat", {})
+    fill = look.get("backgroundColorStyle")
+    colored = bool(fill) and from_google(fill) != "#ffffff"
+    keys = ("userEnteredValue", "note", "dataValidation", "pivotTable", "chipRuns")
+    return (
+        colored
+        or bool(look.get("borders"))
+        or any(k in cell for k in keys)
+        or bool(cell.get("formattedValue", ""))
+    )
 
 
 def _is_error(cell: Json) -> bool:
@@ -459,6 +773,12 @@ def _area(key: str) -> Iterator[Cell]:
             yield tab, r, c
 
 
+def _grid(key: str) -> Json:
+    tab, top, left, bottom, right = map(int, key.split("|"))
+    return {"sheetId": tab, "startRowIndex": top, "endRowIndex": bottom + 1,
+            "startColumnIndex": left, "endColumnIndex": right + 1}  # fmt: skip
+
+
 def _cells(at: Cell, value: Json, fields: str) -> Json:
     start = {"sheetId": int(at[0]), "rowIndex": at[1], "columnIndex": at[2]}
     return {"updateCells": {"start": start, "rows": [{"values": [value]}], "fields": fields}}
@@ -487,9 +807,17 @@ def _entered(cell: Json) -> list[Any]:
     runs = [{"startIndex": r.get("startIndex", 0), "format": _look(r.get("format", {}))}
             for r in cell.get("textFormatRuns", [])]  # fmt: skip
     return [
-        cell.get("userEnteredValue"), cell.get("note"), runs, cell.get("dataValidation"),
+        cell.get("userEnteredValue"), cell.get("note"), runs, _choices(cell),
         cell.get("pivotTable"), cell.get("chipRuns"), _look(cell.get("userEnteredFormat", {})),
     ]  # fmt: skip
+
+
+def _choices(cell: Json) -> Any:
+    """For a checkbox only what it stands for. Google fills in the rest as it likes."""
+    rule = cell.get("dataValidation")
+    if rule and rule.get("condition", {}).get("type") == "BOOLEAN":
+        return ["checkbox", rule["condition"].get("values", [])]
+    return rule
 
 
 def _look(look: Any) -> Any:
