@@ -170,6 +170,19 @@ class Planner:
         elif content:
             yield from self._content(make, content)
 
+    def still_follows(self, status: FileStatus, findings: Sequence[Finding], p: Proposal) -> bool:
+        """Do these findings still give this proposal, with the same rule or habit behind it?"""
+        because = [f for f in findings if f.finding_id == p.finding_id]
+        if p.operation == RENAME:  # one name for several findings
+            said = {f: f"{f.feature}: {f.value}" for f in findings
+                    if f.basis == p.basis and f.feature in NAME_CHECKS}  # fmt: skip
+            because = [f for f, words in said.items() if words in p.value]
+            if ", ".join(sorted(said[f] for f in because)) != p.value:
+                return False
+        policies = [_Maker(status, {}, self)._policy(f) for f in because]
+        whole = p.operation in (RENAME, MOVE, CONVERT)
+        return bool(policies) and p.policy == (digest(policies)[:12] if whole else policies[0])
+
     # -- content ------------------------------------------------------------------------
 
     def _content(self, make: _Maker, findings: list[Finding]) -> Iterator[Proposal]:
@@ -315,10 +328,15 @@ class Planner:
                     self._paths.setdefault(self._path(meta), []).append(fid)
         return [i for path, ids in self._paths.items() if matches(path, wanted) for i in ids]
 
-    def _path(self, meta: Json) -> str:
+    def _path(self, meta: Json, drive: Drive | None = None) -> str:
+        drive = drive or self.drive
         if not meta.get("parents"):
-            return "" if meta["id"] == self.drive.root else f"{OUTSIDE}/{meta['name']}"
-        return self.drive.place(meta)[0]
+            return "" if meta["id"] == drive.root else f"{OUTSIDE}/{meta['name']}"
+        return drive.place(meta)[0]
+
+    def said_path(self, meta: Json, drive: Drive) -> str:
+        """A folder as a proposal shows it, looked up with this sign-in."""
+        return self._path(meta, drive) or "(top of the Drive)"
 
 
 def google_name(name: str) -> str:

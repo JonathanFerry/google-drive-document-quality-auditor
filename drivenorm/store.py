@@ -14,7 +14,7 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -72,6 +72,13 @@ class BaselineInfo:
     not_read: int  # files that were in the Drive but could not be counted
     facts_version: int
     max_rows: int = 0  # read from each spreadsheet tab
+    left_out: int = 0  # files that were taken out since, because they left your My Drive
+    origin: str = ""  # its ID when it was recorded, if files were taken out since
+
+    @property
+    def first_id(self) -> str:
+        """The same from one ``learn`` to the next, whatever was taken out in between."""
+        return self.origin or self.baseline_id
 
     @property
     def current(self) -> bool:
@@ -91,6 +98,14 @@ def _facts(raw: str) -> FileFacts:
         return FileFacts.from_json(raw)
     except (ValueError, TypeError, LookupError, AttributeError) as error:
         raise StoreError(DAMAGED) from error
+
+
+def _digest(raws: Iterable[str]) -> str:
+    """The ID of a baseline: a hash of the facts of exactly the files that are in it."""
+    digest = hashlib.sha256(f"{FACTS_VERSION}\n".encode())
+    for facts in sorted(map(_loaded, raws), key=lambda facts: str(facts["file_id"])):
+        digest.update(json.dumps(facts, sort_keys=True).encode())
+    return digest.hexdigest()[:12]
 
 
 def now() -> str:
@@ -287,19 +302,14 @@ class Store:
     def record_baseline(self, max_rows: int = 0) -> BaselineInfo:
         """Make the last scan the baseline, all of it or (after an error) none of it.
         Call it while ``scanning``, so that no other scan can empty the table first."""
-        digest = hashlib.sha256(f"{FACTS_VERSION}\n".encode())
         with self.db:
             missing = self.not_read()
             self.db.execute("DELETE FROM baseline")
             self.db.execute(
                 "INSERT INTO baseline SELECT id, path, facts FROM files WHERE facts IS NOT NULL"
             )
-            count = 0
-            for (raw,) in self.db.execute("SELECT facts FROM baseline ORDER BY id"):
-                digest.update(json.dumps(json.loads(raw), sort_keys=True).encode())
-                count += 1
-            info = BaselineInfo(digest.hexdigest()[:12], now(), count, missing,
-                                FACTS_VERSION, max_rows)  # fmt: skip
+            raws = [row[0] for row in self.db.execute("SELECT facts FROM baseline")]
+            info = BaselineInfo(_digest(raws), now(), len(raws), missing, FACTS_VERSION, max_rows)
             self._set("baseline", json.dumps(info.__dict__))
         return info
 
@@ -310,22 +320,56 @@ class Store:
         except TypeError as error:
             raise StoreError(DAMAGED) from error
 
-    def baseline(self) -> list[FileFacts]:
-        rows = self.db.execute("SELECT facts FROM baseline ORDER BY path, id")
-        return [_facts(row[0]) for row in rows]
+    def baseline_ids(self) -> set[str]:
+        return {row[0] for row in self.db.execute("SELECT id FROM baseline")}
 
-    def leave_out(self, ids: Iterable[str]) -> None:
-        """Files that are not the tool's business any more say nothing about what is normal."""
+    def learned(self) -> tuple[BaselineInfo | None, list[FileFacts]]:
+        """The baseline with what is said about it, both of the same moment. A report names
+        the ID, so it is made sure that the ID is the one of these very facts."""
+        self.db.execute("BEGIN")  # so that another run cannot change one of the two in between
+        try:
+            info = self.baseline_info()
+            rows = self.db.execute("SELECT id, facts FROM baseline ORDER BY path, id").fetchall()
+        finally:
+            self.db.rollback()
+        if info is None:
+            return None, []
+        if (info.files, info.baseline_id) != (len(rows), _digest(raw for _, raw in rows)):
+            raise StoreError(
+                "The saved baseline is not the one that its ID stands for. Run: drivenorm learn "
+                "--refresh"
+            )
+        files = [_facts(raw) for _, raw in rows]
+        for facts, (fid, _) in zip(files, rows, strict=True):
+            facts.file_id = fid  # a converted file goes on under its new ID
+        return info, files
+
+    def leave_out(self, ids: Iterable[str]) -> int:
+        """Files that are not the tool's business any more say nothing about what is normal.
+        The facts of all others stay as they were learned. Returns how many were taken out."""
         with self.db:
-            held = {row[0] for row in self.db.execute("SELECT id FROM baseline")} & set(ids)
-            if not held:
-                return
+            self.db.execute("BEGIN IMMEDIATE")
+            held = self.baseline_ids() & set(ids)
+            info = self.baseline_info()
+            if not held or info is None:
+                return 0
             self.db.executemany("DELETE FROM baseline WHERE id = ?", [(i,) for i in held])
-            info = _loaded(self._get("baseline") or "{}")
-            said = f"{info['baseline_id']} without {sorted(held)}"
-            info["baseline_id"] = hashlib.sha256(said.encode()).hexdigest()[:12]
-            info["files"] -= len(held)
-            self._set("baseline", json.dumps(info))
+            raws = [row[0] for row in self.db.execute("SELECT facts FROM baseline")]
+            info = replace(info, baseline_id=_digest(raws), files=len(raws),
+                           left_out=info.left_out + len(held), origin=info.first_id)  # fmt: skip
+            self._set("baseline", json.dumps(info.__dict__))
+        return len(held)
+
+    def follow(self, old: str, new: str) -> None:
+        """This tool turned an Office file into a Google file. What was learned from it stays,
+        under the ID of the file that took its place."""
+        with self.db:
+            self.db.execute("UPDATE OR IGNORE baseline SET id = ? WHERE id = ?", (new, old))
+            self._set(f"twin {new}", old)
+
+    def twin(self, file_id: str) -> str:
+        """The other one of an Office file and the Google file made from it, or ""."""
+        return self._get(f"twin {file_id}") or ""
 
     # -- reports made by this tool -----------------------------------------------
 

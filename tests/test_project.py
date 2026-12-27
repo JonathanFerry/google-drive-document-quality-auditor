@@ -21,7 +21,6 @@ from drivenorm.features import CHECKS
 from drivenorm.readers import local
 from drivenorm.rules import Settings, load_rules
 from drivenorm.wishes import understand
-from scripts import leak_guard
 
 ROOT = Path(__file__).parent.parent
 
@@ -88,32 +87,6 @@ def test_scoring_by_hand():
     assert run.rates([unit(False, False)])["precision"] is None
     low, high = run.interval([*units, unit(True, True, "B")], "precision")
     assert (low, high) == (0.6, 1.0)
-
-
-# --- the leak guard ---
-
-
-@pytest.mark.parametrize(
-    ("line", "kind"),
-    [
-        ("GOCSPX-" + "a" * 28, "Google client secret"),
-        ("ya29." + "a" * 30, "Google sign-in token"),
-        ("/Users/" + "somebody/notes", "home folder"),
-        ("somebody" + "@" + "mail.net", "email address"),
-        ("https://docs.google.com/document/d/" + "a" * 30, "link to a Google file"),
-        ("a Secret Plan", "private word"),
-    ],
-)
-def test_the_leak_guard_finds(line, kind):
-    assert leak_guard.problems("a.py", f"fine\n{line}\n".encode(), ["secret plan"]) == [(2, kind)]
-
-
-def test_the_leak_guard_looks_inside_the_office_files():
-    data = (ROOT / "tests/data/doc.docx").read_bytes()
-    assert leak_guard.problems("tests/data/doc.docx", data, []) == []
-    assert leak_guard.problems("tests/data/doc.docx", data, ["bring a map"])
-    assert leak_guard.problems("other.bin", data, []) == [(0, "binary file")]
-    assert leak_guard.NAMES.search("sub/report.csv") and leak_guard.NAMES.search("token-1.json")
 
 
 # --- the documentation ---
@@ -222,7 +195,7 @@ def test_versions_agree():
     assert project["version"] == version
     assert f"version: {version}" in text("CITATION.cff")
     assert f"## {version}" in text("CHANGELOG.md")
-    assert f"badge/release-v{version}-" in text("README.md")
+    assert "img.shields.io/github/v/release/" in text("README.md")  # asks GitHub, never typed
 
 
 def test_the_names_agree():

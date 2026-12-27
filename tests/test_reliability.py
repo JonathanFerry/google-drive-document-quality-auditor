@@ -231,7 +231,7 @@ def test_facts_survive_storage_exactly(tmp_path):
     assert (saved.facts, saved.status, saved.detail) == (facts, "partial", "half")
     assert db.baseline_info() is None
     info = db.record_baseline()
-    assert db.baseline() == [facts]
+    assert db.learned()[1] == [facts]
     assert db.record_baseline().baseline_id == info.baseline_id
     db.close()
 
@@ -251,7 +251,7 @@ def test_a_baseline_is_replaced_as_a_whole_or_not_at_all(tmp_path, monkeypatch):
     monkeypatch.undo()
     db.close()
     db = Store(tmp_path / "d.sqlite", "a")
-    assert [f.file_id for f in db.baseline()] == ["f1"]
+    assert [f.file_id for f in db.learned()[1]] == ["f1"]
     assert db.baseline_info() == old
     db.close()
 
@@ -301,8 +301,15 @@ def test_a_hiccup_in_any_step_still_gives_one_whole_report(google, capsys, call,
     assert code == 0 and "Saved https://" in said
     made = one_report(google)
     assert "INCOMPLETE" not in made["name"]
-    assert set(google.grids[made["id"]]) == {"Findings", "Files", "Coverage", "About"}
-    assert len(google.grids[made["id"]]["Files"]) == 15
+    assert set(google.grids[made["id"]]) == {
+        "FINDINGS",
+        "FILES",
+        "Findings details",
+        "Files details",
+        "Coverage",
+        "About",
+    }
+    assert len(google.grids[made["id"]]["FILES"]) == 15
 
 
 @pytest.mark.parametrize("call", ["batch", "clear", "values", "values get", "update"])

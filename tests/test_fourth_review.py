@@ -435,6 +435,10 @@ def test_a_file_that_moved_during_the_interruption_stays_there(
     if who == "person":
         world.metas[OLD]["parents"] = ["folder-Invoices"]
     code, said = apply(capsys)
+    if who == "person":  # another folder can have other rules, as without an interruption
+        assert code == 1 and "out of date" in said
+        assert not world.metas[OLD].get("trashed") and reports(world) == ["Report #1.docx"]
+        return
     assert code == 0, said
     assert world.active["Report #1"]["parents"] == ["folder-Invoices"]
     assert reports(world) == ["Report #1"]

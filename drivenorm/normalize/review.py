@@ -15,7 +15,6 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from drivenorm.compare import LEARNED
 from drivenorm.drive import REPORT_KEY, STATE_KEY, Drive, DriveError
 from drivenorm.normalize import google
 from drivenorm.normalize.ledger import Review
@@ -44,8 +43,7 @@ from drivenorm.normalize.proposal import (
     Proposal,
 )
 from drivenorm.publish import UNFINISHED, Rows, create, fill, find, stored, trimmed
-from drivenorm.report import CONTROL
-from drivenorm.report import exact as stored_exactly
+from drivenorm.report import issue_of, linked, seen, why_of
 
 FINDINGS, FILES, ABOUT = "FINDINGS", "FILES", "About"
 COLUMNS = {
@@ -108,59 +106,14 @@ class Answers:
     problems: list[str] = field(default_factory=list)
 
 
-HIDING = re.compile("[\u200b-\u200c\u2060\ufeff\u00ad]")
-
-
-def exact(text: str) -> str:
-    """Also marks that turn the reading order around or cannot be seen are shown."""
-    for pattern in (CONTROL, HIDING):
-        text = pattern.sub(lambda m: f"\\u{ord(m[0]):04x}", text)
-    return stored_exactly(text)
-
-
+exact = seen
 # -- what a row says ----------------------------------------------------------------------
-
-ISSUES = {
-    "dash": "{} in the text",
-    "quotes": "{} quotation marks",
-    "arrow": "Arrow: {}",
-    "hidden character": "Character that can't be seen: {}",
-    "box symbol": "Box symbol {}",
-    "placeholder": "Tag for something unfinished: {}",
-    "font": "Font: {}",
-    "font of empty cells": "Font of empty cells: {}",
-    "body text size": "Text size: {}",
-    "text size": "Text size: {}",
-    "line spacing": "Line spacing: {}",
-    "bullet": "Bullet symbol, {}",
-    "typed bullet": "Bullet typed by hand: {}",
-    "row height": "Row height: {}",
-    "tab name": "Name of the document tab: {}",
-    "several tab names": "Name of a document tab: {}",
-    "long heading": "Very long heading",
-    "heading without text": "Heading without words: {}",
-    "separator": "Dividing line that is no real one: {}",
-    "unresolved color": "Color that is not defined: {}",
-    "link without underline": "Link without an underline",
-    "yes/no text": "Column that could be checkboxes: {}",
-    "error cell": "Error in a cell: {}",
-    "narrow column": "Column narrower than its heading",
-    "unused grid": "{} after the data",
-    "import note": "Note left by an Excel import",
-    "import comment": "Comment left by an Excel import",
-    "file format": "{} file among Google files",
-    "location": "In another folder than expected",
-    "duplicate name": "Another file here has the same name",
-}
 
 
 def issue(p: Proposal) -> str:
     if p.operation == RENAME:
         return f"File name: {p.value}"
-    said = ISSUES.get(p.check, f"{p.check}: {{}}".replace("name ", "file name, ", 1)
-                      if p.check.startswith("name ") else f"{p.check}: {{}}")  # fmt: skip
-    said = said.format(p.value)
-    return said[:1].upper() + said[1:]
+    return issue_of(p.check, p.value)
 
 
 def place(p: Proposal) -> str:
@@ -172,7 +125,7 @@ def place(p: Proposal) -> str:
 
 
 def reason(p: Proposal) -> str:
-    return f"Unusual here, which does not make it wrong: {p.why}" if p.basis == LEARNED else p.why
+    return why_of(p.basis, p.why)
 
 
 def fix(p: Proposal) -> str:
@@ -400,10 +353,6 @@ def _choices(words: Iterable[str]) -> dict[str, Any]:
             "showCustomUi": True}  # fmt: skip
 
 
-def _linked(url: str) -> dict[str, Any]:
-    return {"userEnteredFormat": {"textFormat": {"link": {"uri": url}}}} if url else {}
-
-
 def _dress(drive: Drive, fid: str, items: Sequence[Item], again: int = 2) -> None:
     """The look, links and choices of every row. Each row is looked up by its ID, and doing it
     twice gives the same, so an interruption leaves nothing behind."""
@@ -412,10 +361,10 @@ def _dress(drive: Drive, fid: str, items: Sequence[Item], again: int = 2) -> Non
     for i in items:
         p = i.proposal
         words = [w for w in WORDS if p.automatic or w != "Approve"]
-        looks[i.id] = [_linked(p.url), {}, _linked(link(p)), {}, {},
+        looks[i.id] = [linked(p.url), {}, linked(link(p)), {}, {},
                        {"dataValidation": _choices(words)}, {}]  # fmt: skip
     for f in file_rows(items).values():
-        looks[f.id] = [_linked(f.url), {}, {}, {"dataValidation": _choices(FILE_WORDS)}, {}]
+        looks[f.id] = [linked(f.url), {}, {}, {"dataValidation": _choices(FILE_WORDS)}, {}]
     whole = {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}
     for title in COLUMNS:
         tab = {"sheetId": book[title]["properties"]["sheetId"]}

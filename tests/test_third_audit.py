@@ -162,7 +162,7 @@ def finished(google, capsys):
 def test_a_space_or_a_hidden_character_makes_a_difference(google, capsys, changed):
     google.add("odd-one-out-000", "Day #0", doc_json("One — two."))
     cells = finished(google, capsys)
-    row = next(r for r in cells["Files"] if r[1] == "Day #0")
+    row = next(r for r in cells["Files details"] if r[1] == "Day #0")
     row[1] = changed
     run(capsys, "check", "--all", "--sheet")
     assert len(google.made) == 2  # the first is no longer what was sent
@@ -187,7 +187,7 @@ def test_a_report_that_google_stored_differently_is_never_called_finished(
 def test_control_characters_are_shown_and_not_dropped(google, capsys):
     google.add("control-character", "A\x07B\nC", doc_json("One - two."))
     cells = finished(google, capsys)
-    names = [r[1] for r in cells["Files"]]
+    names = [r[1] for r in cells["Files details"]]
     assert "A\\u0007B\\u000aC" in names
 
 
@@ -207,7 +207,7 @@ def test_reading_a_file_again_does_not_make_another_report(google, capsys, home,
 
 def test_an_edited_time_is_an_edit(google, capsys):
     cells = finished(google, capsys)
-    cells["Files"][1][6] = "last week"
+    cells["Files details"][1][6] = "last week"
     run(capsys, "check", "--all", "--sheet")
     assert len(google.made) == 2
 
@@ -219,8 +219,8 @@ def test_a_report_on_a_later_page_of_the_search_is_found(google, capsys):
     copies = {}
     for n in range(20):
         copies[f"copy-{n}"] = report | {"id": f"copy-{n}", "createdTime": "2020"}
-        google.grids[f"copy-{n}"] = {"Findings": [["changed"]]}
-        google.tabs[f"copy-{n}"] = {"Findings": 0}
+        google.grids[f"copy-{n}"] = {"FINDINGS": [["changed"]]}
+        google.tabs[f"copy-{n}"] = {"FINDINGS": 0}
     google.metas = copies | google.metas
     code, said = run(capsys, "check", "--all", "--sheet")
     assert code == 0 and "already saved" in said and len(google.made) == 1

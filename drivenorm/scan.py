@@ -17,6 +17,34 @@ from drivenorm.store import Store
 READERS, SHEET_READERS = 6, 3
 
 
+def listed(drive: Drive, store: Store) -> list[dict[str, Any]]:
+    """The files of the Drive as it is now. What was learned from a file that is not among them
+    is forgotten, once it is certain that the file left the person's own My Drive. It may have
+    another owner, be somewhere else, in the trash or gone. An error stops this, and then the
+    baseline stays whole and nothing is compared with it."""
+    files = drive.list_files(store.reports())
+    missing = store.baseline_ids() - {f["id"] for f in files}
+    unsure = sorted(missing - drive.outside)
+    with ThreadPoolExecutor(READERS) as pool:
+        lost = {fid for fid, gone in zip(unsure, pool.map(drive.lost, unsure), strict=True) if gone}
+    here = {f["id"] for f in files}
+    for fid in lost:  # of an Office file and its Google file, the person may keep either
+        if store.twin(fid) in here:
+            store.follow(fid, store.twin(fid))
+    taken = store.leave_out(lost | (missing & drive.outside))
+    if taken:
+        print(f"{taken:,} files of your baseline are no longer in your own My Drive, so what was "
+              "learned from them does not count any more", flush=True)  # fmt: skip
+    return files
+
+
+def refresh_scope(drive: Drive, store: Store) -> None:
+    """For what uses the baseline without a scan. No file is read."""
+    if store.baseline_ids():
+        with store.scanning():
+            listed(drive, store)
+
+
 def scan(drive: Drive, store: Store, record: Literal["no", "if complete", "yes"] = "no") -> int:
     """Read new and changed files. Returns how many files could not be read.
 
@@ -26,8 +54,7 @@ def scan(drive: Drive, store: Store, record: Literal["no", "if complete", "yes"]
     and the next scan goes on from there.
     """
     with store.scanning():
-        files = drive.list_files(store.reports())
-        store.leave_out(drive.outside)
+        files = listed(drive, store)
         todo = store.start(files, drive.key)
         print(f"{len(files):,} files in your Drive, {len(todo):,} new or changed", flush=True)
         if drive.outside:

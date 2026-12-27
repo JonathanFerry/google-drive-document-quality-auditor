@@ -1,0 +1,72 @@
+# Acceptance report for 0.5.0
+
+What was checked before this version, how to repeat it, and what is still open. It covers scope, safety and release checks. It is not a validation for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).
+
+**In short:** everything that can be checked without changing a real Google file was checked on the author's computer, and passed. Two things are open: [changing real Google files](#open), and the finished run of all CI jobs on the released commit, which GitHub shows [on this page](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml). A version is released only if that run is green.
+
+## Repeat it
+
+No account and no network are needed, except for the last two lines.
+
+```bash
+pip install -e '.[dev]' -c constraints.txt
+ruff check . && ruff format --check . && mypy
+pytest -n auto --cov --cov-fail-under=95
+python -m benchmark.run --check
+python -m benchmark.run --set holdout --check
+python -m benchmark.rules_run --check
+python -m benchmark.rules_run --set rules-holdout --check
+python scripts/leak_guard.py --history
+python -m build
+pip-audit --skip-editable --ignore-vuln CVE-2026-137940
+```
+
+## Result
+
+| What was required | Evidence | Result |
+|---|---|---|
+| **Scope.** Only files that belong to the account and are in its own My Drive are read, count or are changed | `test_scope`, `test_fifth_audit`, `test_sixth_writes` | passed, simulated Google |
+| A file that leaves the scope stops counting: given away, moved out, moved to a shared drive, trashed, deleted, no longer accessible | `test_scope`: each way, with a check of everything, of a folder, a link and a local file, and with an open review | passed, simulated Google |
+| An error or a list with holes is never taken for a loss, and other files keep counting | `test_scope` | passed, simulated Google |
+| ID, number and contents of the baseline in every kind of report are those that were used | `test_scope` | passed |
+| **The review Sheet** shows two tabs with six and four columns. The report Sheet shows two tabs and has nothing to decide | `test_normalize`, `test_fifth_audit`, `test_report_sheet` | passed, simulated Google |
+| **No change without approval.** Checking has no permission to change files. An approval is for one exact change | `test_normalize`, `test_drivenorm`, `test_fifth_audit` | passed, simulated Google. Google enforces the first part |
+| Owner, folder and destination are looked up right before every attempt | `test_scope`, `test_scope_review`, `test_sixth_writes` | passed, simulated Google. [A moment remains](normalization.md#limits) that Google gives no means to close |
+| **Recovery.** After an interruption at any step nothing is changed twice, and no file is lost | `test_normalize`, `test_reliability`, `test_sixth_writes`, `test_scope_review` | passed, simulated Google |
+| **Benchmarks** are the published ones, and the locked sets were not changed | the four commands above | passed |
+| **Privacy** | [below](#the-search-for-private-data) | passed, with one remark |
+| **CI** on Linux (Python 3.11 to 3.14), macOS and Windows, package, oldest dependencies, known vulnerabilities | [the runs](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml) | see there |
+
+**Tests:** 1,871, all passed, on macOS with Python 3.12 and 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package (two of them need a checkout and are skipped there). They cover 95.8% of the code, branches included. CI asks for 95%.
+
+**Interruptions:** a conversion with other changes was cut off at every single request (78 for Word, 84 for Excel): before and after Google acted, and with server errors and refusals. After that the decisions were kept, or changed. In 1,692 such runs with the final code every review could be finished, no file was lost, nothing was changed twice, nothing that had been rejected was in a finished file, and the baseline was whole. That was a check by hand and is not part of the test suite. PowerPoint was not in it.
+
+**Reviews:** three reviewers (AI agents that did not write the code) looked at the changes since the last audit, and one of them at the repairs. [What they found](testing.md#defects-found-by-the-audit-of-050)
+
+## The benchmark numbers
+
+The results of the first benchmark are unchanged: 91.5% precision and 53.5% recall on the development set, 87.0% and 44.3% on the held-out set.
+
+In the benchmark of rules, 0.5.0 reports 4,954 of the 5,059 values in the held-out set. 0.4.0 reported all of them. That is on purpose: a plain number in a name, such as "Report 12", no longer counts as the number of a series. The locked key was made before and was not changed, so the 105 values count as missed. [More](validation.md#are-your-rules-carried-out)
+
+## The search for private data
+
+| Where | How |
+|---|---|
+| Every version of every file on all branches, on all pull requests, and in deleted files | `leak_guard.py --history` in a full copy of the repository on GitHub |
+| Commit messages, names and addresses, tags | the same |
+| Text of pull requests, issues, comments and the repository page | `leak_guard.py --folder` on a download |
+| Logs of all CI runs that GitHub still has | `leak_guard.py --folder` on a download |
+| The made-up Office files, with their data about author and company | opened by the guard |
+| Files attached to releases, and saved by CI | there are none |
+
+This was done with a list of the real file and folder names, which is not in the repository. One remark: an example title in older versions of a few tests was a common phrase that a real file also has. It says nothing about the file, and current versions have another one. History was not rewritten.
+
+**What this can't show:** [the limits of the guard](security.md#this-repository). GitHub may also keep commits that no branch or pull request leads to any more, and these can't be listed.
+
+## Open
+
+- **No real Google file has been changed with this program yet.** Its writing side was tested against a simulated Google only. The [test in a separate account](live-test.md) is planned and prepared, and has not been carried out.
+- Reading was tried on a real Drive of about 1,100 files. The new layout of the report Sheet has not been made in a real Drive.
+- Google offers no way to tie a change to the owner or folder of a file. The check comes right before, not in the same step.
+- The benchmarks are synthetic, and come from the same author as the program.

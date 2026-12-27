@@ -21,7 +21,9 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | The words | What findings and summaries claim, letter by letter | `test_wording` |
 | Changing files | A second stand-in keeps documents as letters with a look each, carries out Google's requests by its own rules, and refuses wrong positions and versions ([workspace.py](../tests/workspace.py)). On 180 made-up files, what the tool expects and what that stand-in makes of its requests have to be the same, letter by letter | `test_edits` |
 | The way from review to apply | Every step cut off, lost replies, files changed at the worst moment, edited Sheets, two runs at once, wrong permissions | `test_normalize`, `test_files` |
-| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review`, `test_fifth_audit`, `test_sixth_review`, `test_sixth_writes` |
+| Every defect found | A test that failed before the repair | `test_scope_review`, `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review`, `test_fifth_audit`, `test_sixth_review`, `test_sixth_writes` |
+| Which files count | Every way of leaving My Drive, unclear answers, and every request that changes a file | `test_scope` |
+| Privacy | What the guard finds and lets through, and where the program does not save | `test_privacy` |
 | Each kind of requirement | Kept to, broken, approved, rejected, and the exceptions. [What is covered](requirements.md) | `test_requirements` |
 | Replacing characters | What becomes what, and what is left alone because it may mean something else | `test_words` |
 | The plan for real Google | Carried out in the simulation, to see that its script and its steps work | `test_live_plan` |
@@ -39,6 +41,36 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by the audit of 0.5.0
+
+A second independent audit looked at 0.5.0 before its release. The tests were written with the repairs. Run against the code before them, 97 of the 105 cases in `test_scope` fail; a few of those only because a function takes other arguments now.
+
+| Defect | Tests |
+|---|---|
+| A file that left the person's My Drive after the baseline was recorded kept its say in what is normal, because it is no longer in the list and so nobody asked about it | `test_scope`, for each way of leaving and each command |
+| A list with holes, or an error, could not be told from a loss | `test_scope`: unknown answers, half lists |
+| After files were taken out, the report named the ID and number from before | `test_scope`: the same ID, number and files in text, CSV, JSON and Sheet |
+| Moves, their second attempts, conversions, disposal and restoring trusted an earlier look or the program's own mark | `test_scope`: moves, staging, disposal, restoring |
+| `check --sheet` still showed 14 and 9 columns | `test_report_sheet` |
+| The guard missed links to folders, plain IDs, and reports, snapshots or rules under another name | `test_privacy` |
+| Reports, rules and scans could be saved inside the repository | `test_privacy` |
+| Three CI jobs ended with code 130 although all tests passed. A test sent an interruption through `exec`, and Python before 3.14 then ends that way however it is handled. The test now raises it without `exec`; no test was left out | `test_sixth_review` |
+
+The repairs were then looked at by two reviewers, and the repairs of those by a third (AI agents that did not take part in writing them). The third also cut off a conversion at every single request, in 4,860 ways: no file, change or say in the baseline was lost by one interruption. What they could show by running it is repaired too:
+
+| Defect | Tests |
+|---|---|
+| A converted file that was kept after a problem was used again, although one of the changes in it had been rejected since | `test_a_change_that_was_rejected_later_is_not_in_the_converted_file`, `test_with_the_office_file_in_the_trash_it_is_said_and_not_finished` |
+| If a conversion was cut off after the Office file went to the trash, that file was taken for a loss and left the baseline | `test_an_interrupted_conversion_keeps_its_say` |
+| A second mishap in a conversion could cost the file its place in the baseline, put both files into the trash, or leave the Office file there after the conversion was rejected | `test_scope_review`, two things that go wrong one after the other |
+| A change that was sent and never arrived was sent again, although it no longer followed from the files that were left | `test_a_change_that_never_arrived_is_not_sent_when_its_reason_is_gone` |
+| A file was moved to the approved folder although that had another name or place by then | `test_a_folder_that_became_another_one_gets_nothing` |
+| In spreadsheets, reading the cells came between the look at the owner and the change | `test_a_spreadsheet_that_is_given_away_while_its_cells_are_read_is_left_alone` |
+| After an interruption, an Office file was converted although it had moved to another folder | `test_an_office_file_that_moved_after_an_interruption_is_not_converted` |
+| The guard read the disk and not what git would commit, and missed authors of comments, text in other encodings or spellings, IDs inside other words, and links | `test_privacy` |
+| A place inside a repository was refused only after the sign-in or the scan | `test_nothing_is_asked_of_google_before_the_place_is_known_to_be_good` |
+| The report Sheet gave a wrong folder for files on this computer, and showed the ID of a folder | `test_report_sheet` |
 
 ## Defects found by three reviews of 0.5.0
 
@@ -69,7 +101,7 @@ The tests were written first: 47 of them failed on version 0.4.0.
 | A paragraph with two dashes could only be approved as a whole | `test_one_place_in_a_paragraph_is_approved_and_the_other_rejected`, `test_one_place_is_approved_after_the_other_was_applied` |
 | The Sheet had four tabs and 15 columns | `test_the_sheet_shows_two_tabs_and_six_columns`, `test_a_file_decides_what_is_pending_and_an_own_decision_comes_first`, `test_the_sheet_tells_approved_from_applied` |
 | A decision for a group also approved a conversion | `test_a_conversion_is_not_approved_with_the_rest_of_its_file` |
-| "Exam: Unit 1" and "Report 12" were taken for numbers of a series, and "Series - #1" and "Series#1" were not seen | `test_only_one_way_to_number_a_series_is_the_usual_one`, `test_an_ordinary_number_belongs_to_the_title` |
+| "Quiz: Part 1" and "Report 12" were taken for numbers of a series, and "Series - #1" and "Series#1" were not seen | `test_only_one_way_to_number_a_series_is_the_usual_one`, `test_an_ordinary_number_belongs_to_the_title` |
 
 The rehearsal of the plan for real Google found one more: a rule and a habit that asked for the same new name were taken for two files of one name (`test_a_rule_and_a_habit_do_not_compete_for_the_same_new_name`).
 

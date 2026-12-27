@@ -58,6 +58,9 @@ ATTEMPTS = 3
 SIZES = ("row height", "narrow column")
 HISTORY = "To go back, open the file in Google and choose File > Version history"
 CHANGED = "the file has changed since this was proposed"
+UNSUPPORTED = (
+    "it rested on files that are no longer in your own My Drive, and does not follow without them"
+)
 DEPENDS = ""  # on whether something had been sent before
 
 
@@ -91,12 +94,16 @@ class Choice:
     items: list[Item]
     problems: list[str] = field(default_factory=list)
     policy: str = ""
+    # Sent by an interrupted run, and no longer following from the files that are left. If it
+    # turns out that they never arrived, they are not sent again.
+    unsupported: frozenset[str] = frozenset()
 
     @property
     def code(self) -> str:
         """Stands for exactly these decisions. apply only takes the code of the last
         preview, so nothing is done that was not shown."""
-        return digest([self.policy, sorted((i.id, i.decision) for i in self.items)])[:8]
+        said = [self.policy, sorted((i.id, i.decision) for i in self.items)]
+        return digest([*said, sorted(self.unsupported)] if self.unsupported else said)[:8]
 
     @property
     def approved(self) -> list[Item]:
@@ -133,9 +140,11 @@ class Applier:
     write, and only when there is something to write."""
 
     def __init__(self, reader: Drive, writer: Callable[[], Drive], ledger: Ledger, review: Review,
-                 planner: Planner) -> None:  # fmt: skip
+                 planner: Planner, follow: Callable[[str, str], None]) -> None:  # fmt: skip
         self.reader, self._writer, self.ledger = reader, writer, ledger
         self.review, self.planner = review, planner
+        self._follow = follow  # what was learned from a file goes on under another ID
+        self.unsupported: frozenset[str] = frozenset()
         self.items: dict[str, Item] = {}
         self.touched: dict[str, str] = {}  # files that were changed, and what became of them
         self.begun: set[str] = set()  # what an earlier run had sent and not checked
@@ -147,6 +156,7 @@ class Applier:
     def run(self, choice: Choice, still_there: Callable[[Item], str]) -> list[Item]:
         self.items = {i.id: i for i in choice.items}
         self.begun = {i.id for i in choice.items if i.outcome == SENT}
+        self.unsupported = choice.unsupported
         for item in sorted(choice.items, key=lambda i: i.decision == REJECTED):
             self._decide(item)
         waiting = {i.id for i in choice.waiting()}
@@ -174,7 +184,11 @@ class Applier:
             return
         if item.decision == REJECTED:
             self.ledger.reject(item.proposal)
-            self._set(item, TURNED_DOWN)
+            made = self.ledger.conversion(item.id)
+            if made and made.state != "finished":
+                self._guarded([item.id], lambda: self._call_off(item, made))
+            else:
+                self._set(item, TURNED_DOWN)
         else:
             self.ledger.allow_again(item.proposal.rejection)  # it may have been rejected before
             detail = "" if item.decision in (LATER, "") and item.outcome == PENDING else item.detail
@@ -235,6 +249,14 @@ class Applier:
             raise
         except Exception as error:  # one odd file must not keep the others waiting for good
             self._stuck(ids, f"an unexpected problem ({type(error).__name__}: {error})")
+
+    def _never_arrived(self, ids: Sequence[str]) -> list[str]:
+        """These were sent by an earlier run and are not in the file. They are done now, unless
+        what they rested on has left the Drive since. Returns those that can be done."""
+        self._set_all(ids, PENDING)
+        gone = [i for i in ids if i in self.unsupported]
+        self._set_all(gone, STALE, UNSUPPORTED)
+        return [i for i in ids if i not in gone]
 
     def _fail(self, ids: Sequence[str], why: str, outcome: str) -> None:
         for i in ids:
@@ -313,8 +335,7 @@ class Applier:
                 self._fail(sent, "the change was sent, and since then the file is neither as it "
                            f"was nor as it had to become. {HISTORY}", UNSURE)  # fmt: skip
             else:
-                self._set_all(sent, PENDING)  # it never arrived
-                sent = []
+                sent = [i for i in sent if i not in self._never_arrived(sent)]
             ids = [i for i in ids if i not in sent]
         ready, now = [], model.fingerprint
         for i in ids:
@@ -461,6 +482,8 @@ class Applier:
             if meta["name"] != p.now:
                 raise Failed("the file has another name by now",
                              UNSURE if item.outcome == SENT else STALE)  # fmt: skip
+            if item.outcome == SENT and not self._never_arrived([item.id]):
+                return
             self._free(meta.get("parents", []), p.then)
             self._set(item, SENT)
             still = self._still(meta, "canRename")
@@ -497,21 +520,42 @@ class Applier:
             if meta.get("parents") != [p.state]:
                 raise Failed("the file is in another folder by now",
                              UNSURE if item.outcome == SENT else STALE)  # fmt: skip
-            old, new = (google.details(self.writer, f) for f in (p.state, p.wanted))
-            why = moving_changes_access(old, new) or self.writer.why_outside(new or {})
+            if item.outcome == SENT and not self._never_arrived([item.id]):
+                return
+            why = self._closed(p.state, p.wanted, p.then)
             if why:
                 raise Failed(why, STALE)
             self._free([p.wanted], meta["name"])
             self._set(item, SENT)
             still = self._still(meta, "canMoveItemWithinDrive")
-            meta = self._last(lambda: google.move(self.writer, p.file_id, p.state, p.wanted, still))
+
+            def look(now: Json | None) -> str:  # the folder can have moved or been shared too
+                return still(now) or self._closed(p.state, p.wanted, p.then)
+
+            meta = self._last(lambda: google.move(self.writer, p.file_id, p.state, p.wanted, look))
         elif item.outcome not in (SENT, UNSURE):
             raise Failed("the file is in this folder already", STALE)
         if meta.get("parents") != [p.wanted]:
             raise Failed("Google did not move the file",
                          FAILED if meta.get("parents") == [p.state] else UNSURE)  # fmt: skip
         self.touched[p.file_id] = p.file_id
+        why = self._closed(p.wanted, p.wanted)
+        if why:
+            raise Failed(f"the file was moved, and in the same moment its new folder changed: "
+                         f"{why}. Look where the file is now", UNSURE)  # fmt: skip
         self._set(item, VERIFIED)
+
+    def _closed(self, old: str, new: str, shown: str = "") -> str:
+        """Why nothing may be moved into this folder, as both folders are now. ``shown`` is
+        the path that was approved: another name or place can mean another purpose."""
+        self.writer.known.clear()
+        here, there = (google.details(self.writer, f) for f in (old, new))
+        why = moving_changes_access(here, there)
+        if not why and (outside := self.writer.why_outside(there or {})):
+            why = outside.replace("it ", "the folder to move it to ", 1)
+        if not why and shown and self.planner.said_path(there or {}, self.writer) != shown:
+            why = "the folder to move it to has another name or place by now"
+        return why
 
     # -- conversion ---------------------------------------------------------------------
 
@@ -527,12 +571,18 @@ class Applier:
         source = google.details(self.writer, p.file_id)
         if made and made.state in ("verified", "trashing", "finished"):
             missing = [i for i in extras if self.items[i].outcome not in (SENT, UNSURE)]
+            unwanted = [i for i in self._inside(p.file_id) if i not in extras]
             if source is None or source.get("trashed"):  # it cannot be made anew
+                if unwanted:
+                    change = self.items[unwanted[0]].proposal.change
+                    raise Failed(f"the converted file holds a change that is not approved any "
+                                 f"more ({change}). Take the Office file out of the trash, and "
+                                 f"it is converted again without it: {p.url}", UNSURE)  # fmt: skip
                 self._finish(item, [i for i in extras if i not in missing], made)
                 self._set_all(missing, FAILED, "the file was a Google file already when this was "
                               "approved")  # fmt: skip
                 return
-            if not missing and self._same_place(made, source):
+            if not missing and not unwanted and self._same_place(made, source):
                 self._finish(item, extras, made)
                 return
         why = self._why_not(source, "canTrash")
@@ -545,8 +595,13 @@ class Applier:
         self._discard(item)
         if why:
             raise Failed(why, STALE)
-        if item.outcome != SENT:
-            self._open(p.file_id, "canTrash")  # it may be in another folder by now
+        begun = [i for i in ids if self.items[i].outcome == SENT]
+        if len(self._never_arrived(begun)) < len(begun):
+            self._set_all([i for i in ids if self.items[i].outcome == PENDING], STALE,
+                          "a change that was approved with it no longer follows from the files "
+                          "that are left")  # fmt: skip
+            return
+        self._open(p.file_id, "canTrash")  # it may be in another folder by now
         data, why, facts = self.planner.convertible(source, self.writer)
         if source.get("md5Checksum") != p.state:
             raise Failed(CHANGED, STALE)
@@ -585,9 +640,18 @@ class Applier:
 
     def _stage(self, item: Item, source: Json, name: str, data: bytes) -> Json:
         target = office.TARGETS[source["mimeType"]]
+        still = self._still(source, "canTrash")
+
+        def look(now: Json | None) -> str:
+            why = still(now)
+            changed = now is not None and now.get("md5Checksum") != source.get("md5Checksum")
+            return why or (CHANGED if changed else "")
+
         for attempt in range(1, ATTEMPTS + 1):
             try:
-                return google.stage(self.writer, item.id, source, name, target, data)
+                return google.stage(self.writer, item.id, source, name, target, data, look)
+            except google.Stopped as error:
+                raise Failed(str(error)) from error
             except StorageFull as error:
                 raise Failed("the storage of this Google account is full") from error
             except (ConnectionLost, HttpError) as error:
@@ -609,9 +673,11 @@ class Applier:
         for meta in google.staged(self.writer, item.id):
             if meta["id"] == good or not google.is_ours(meta, item.id):
                 continue
-            if self._untouched(item, meta):
+            try:
+                if self._why_not(meta, "canTrash") or not self._untouched(item, meta):
+                    raise Failed("it stays")
                 self._throw(item, meta["id"], "made twice, and in the trash")
-            else:
+            except Failed:
                 kept.append(meta["name"])
         return kept
 
@@ -619,9 +685,53 @@ class Applier:
         """A converted file that does not count goes to the trash. Its ID stays in the record."""
         copy = Conversion(item.id, item.proposal.file_id, fid, "staged")
         self.ledger.note_copy(copy, self.review.id, what)
-        self._last(lambda: google.trash(
-            self.writer, fid,
-            lambda m: "" if m and google.is_ours(m, item.id) else SOMEONE.format("")))  # fmt: skip
+
+        def look(now: Json | None) -> str:
+            """That this tool made it is not enough: it also has to be where it may work."""
+            if now is None or not google.is_ours(now, item.id):
+                return SOMEONE.format(now["name"] if now else "")
+            office_file = google.details(self.writer, item.proposal.file_id)
+            if office_file is None or office_file.get("trashed"):
+                return (f"the Office file is gone or in the trash, so '{now['name']}' was kept. To "
+                        "use it, take 'CONVERTING' out of its name")  # fmt: skip
+            why = self._why_not(now, "canTrash")
+            return why and (f"{why}, so the unfinished converted file '{now['name']}' was left "
+                            "where it is. Move it to the trash yourself")  # fmt: skip
+
+        self._last(lambda: google.trash(self.writer, fid, look))
+
+    def _bring_back(self, fid: str, made: str) -> str:
+        """Take the Office file out of the trash, where this tool put it. Why that was not
+        possible, or ""."""
+
+        def look(now: Json | None) -> str:
+            if now is None:
+                return "the file is gone"
+            self.writer.known.clear()
+            return self.writer.why_outside(now | {"trashed": False}).replace("it ", "the file ", 1)
+
+        try:
+            back = google.restore(self.writer, fid, look)
+        except google.Stopped as error:
+            return str(error)
+        if back.get("trashed", not back):
+            return "Google left it there"
+        self._follow(made, fid)
+        return ""
+
+    def _call_off(self, item: Item, made: Conversion) -> None:
+        """A conversion that was begun is rejected now. What this tool did for it is undone."""
+        fid = item.proposal.file_id
+        source = google.details(self.writer, fid)
+        if source and source.get("trashed") and made.state == "trashing":
+            left = self._bring_back(fid, made.made)
+            if left:
+                raise Failed(f"the Office file is still in the trash: {left}. Restore it "
+                             f"yourself: {item.proposal.url}", UNSURE)  # fmt: skip
+            source = google.details(self.writer, fid)
+        if source and not source.get("trashed"):
+            self._discard(item)
+        self._set(item, TURNED_DOWN)
 
     def _same_place(self, made: Conversion, source: Json) -> bool:
         new = google.details(self.writer, made.made)
@@ -644,10 +754,28 @@ class Applier:
                 if not (fresh and never_read) and not self._untouched(item, meta):
                     raise Failed(SOMEONE.format(meta["name"]))
                 self._throw(item, fid, "not finished, and in the trash")
+            self._follow(fid, item.proposal.file_id)
         self.ledger.forget_conversion(item.id)
+        self._empty(item)
 
     def _drop(self, item: Item, what: str) -> None:
+        made = self.ledger.conversion(item.id)
+        if made:
+            self._follow(made.made, item.proposal.file_id)
         self.ledger.drop_conversion(item.id, self.review.id, what)
+        self._empty(item)
+
+    def _inside(self, fid: str) -> list[str]:
+        """The changes that were written into the converted file. Someone may have decided
+        otherwise since."""
+        mine = [i for i in self.items.values() if i.proposal.file_id == fid]
+        return [i.id for i in mine if i.proposal.with_conversion and i.expected]
+
+    def _empty(self, item: Item) -> None:
+        """That converted file does not count any more, so nothing is in it."""
+        news = [replace(self.items[i], expected="") for i in self._inside(item.proposal.file_id)]
+        self.items |= {n.id: n for n in news}
+        self.ledger.save(self.review.id, *news)
 
     def _untouched(self, item: Item, meta: Json) -> bool:
         """Is this unfinished file just as this tool left it? If a run stopped before it wrote
@@ -736,9 +864,14 @@ class Applier:
         source = google.details(self.writer, p.file_id)
         if source is None or source.get("trashed"):
             if source and made.state == "trashing" and source.get("md5Checksum") != p.state:
-                google.restore(self.writer, p.file_id)  # by a run that did not get to look
-                raise Failed("someone changed the Office file right before it went to the trash. "
-                             "It was taken out again")  # fmt: skip
+                said = "someone changed the Office file right before it went to the trash"
+                left = self._bring_back(
+                    p.file_id, made.made
+                )  # put there by a run that did not get to look
+                if left:
+                    raise Failed(f"{said}. It is still there: {left}. Restore it yourself: {p.url}",
+                                 UNSURE)  # fmt: skip
+                raise Failed(f"{said}. It was taken out again")
             try:
                 self._intact(item, made, source)
             except Failed as error:
@@ -753,6 +886,7 @@ class Applier:
             raise Failed(f"the converted file did not get its name: {error}", UNSURE) from error
         if new.get("name") != name or new.get("trashed"):
             raise Failed("the converted file did not get its name. Rename it yourself", UNSURE)
+        self._follow(p.file_id, made.made)
         self.ledger.set_conversion(replace(made, state="finished"))
         self.touched[p.file_id] = made.made
         self._set_all([item.id, *extras], VERIFIED, f"the Google file is {new.get('webViewLink')}")
@@ -783,6 +917,7 @@ class Applier:
         if kept:
             raise Failed(SOMEONE.format(kept[0]))
         self.ledger.set_conversion(replace(made, state="trashing"))
+        self._follow(p.file_id, made.made)  # so that the trash is not taken for a loss
 
         def look(now: Json | None) -> str:
             why = self._still(source, "canTrash")(now)
@@ -809,9 +944,8 @@ class Applier:
                 raise Failed("someone changed the Office file a moment ago")
             self._intact(item, made, source)
         except Failed as error:
-            google.restore(self.writer, p.file_id)
-            back = google.details(self.writer, p.file_id)
-            if back is None or back.get("trashed"):
-                raise Failed(f"{error}. The Office file {p.url} is in the trash of your Drive. "
-                             "Restore it", UNSURE) from error  # fmt: skip
+            left = self._bring_back(p.file_id, made.made)
+            if left:
+                raise Failed(f"{error}. The Office file {p.url} is in the trash of your Drive: "
+                             f"{left}. Restore it yourself", UNSURE) from error  # fmt: skip
             raise Failed(f"{error}. The Office file was taken out of the trash again") from error

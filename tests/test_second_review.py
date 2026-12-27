@@ -279,7 +279,7 @@ def test_much_xml_is_refused_with_the_real_reason(monkeypatch):
 # --- smaller ones ---
 
 
-@pytest.mark.parametrize("tab", ["Files", "About"])
+@pytest.mark.parametrize("tab", ["FILES", "Files details", "About"])
 def test_a_change_in_any_tab_makes_a_new_report(google, capsys, tab):
     run(capsys, "check", "--all", "--sheet")
     (first,) = google.made

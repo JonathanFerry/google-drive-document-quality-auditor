@@ -80,6 +80,7 @@ SERVER_ERRORS = {500, 502, 503, 504}
 # How Google says that an API is switched off. The wording differs by API.
 API_OFF = ("accessNotConfigured", "SERVICE_DISABLED", "has not been used in project")
 RATE_LIMITS = ("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED")
+NO_ACCESS = "insufficientFilePermissions"
 USED_UP = ("dailyLimitExceeded", "storageQuotaExceeded")
 LOST = (OSError, httplib2.ServerNotFoundError, http.client.HTTPException, TransportError)
 ATTEMPTS = {"rate": 10, "server": 5, "lost": 7}
@@ -391,6 +392,21 @@ class Drive:
         if self.place(meta)[1][-1:] != [self.root]:
             return "it is not in a folder of your own My Drive"
         return ""
+
+    def lost(self, fid: str) -> bool:
+        """Is it certain that a file is not in the person's own My Drive any more? Google's
+        answer about this very file counts, not that it is missing from a list. Without an
+        answer nothing is known, and that ends the run."""
+        try:
+            meta: Json = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
+        except HttpError as error:
+            if error.resp.status == 404 or (error.resp.status == 403 and NO_ACCESS in str(error)):
+                return True  # deleted, or not open to this account any more
+            raise DriveError(
+                "Google did not say whether a file of your baseline is still in your My Drive "
+                f"(it answered {error.resp.status}), so nothing was compared. Try again later"
+            ) from error
+        return bool(self.why_outside(meta))
 
     def get_file(self, target: str) -> Json:
         """One file by its link, within the same limits as a scan of the whole Drive. A

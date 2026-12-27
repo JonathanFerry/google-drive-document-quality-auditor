@@ -30,6 +30,7 @@ from openpyxl.styles import Font
 
 from drivenorm import drive
 from drivenorm.cli import Session, home
+from drivenorm.files import outside_repositories, write_private
 from drivenorm.normalize import google
 from drivenorm.normalize.book import Book
 
@@ -169,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="A test against real Google, in an account of its own.")
     what = p.add_subparsers(dest="what", required=True)
     what.add_parser("make")
-    what.add_parser("snapshot").add_argument("file", type=Path)
+    what.add_parser("snapshot").add_argument("file", type=lambda f: Path(f).expanduser())
     both = what.add_parser("compare")
     both.add_argument("before", type=Path)
     both.add_argument("after", type=Path)
@@ -187,7 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if args.file.exists():
                 raise SystemExit(f"{args.file} is there already")
-            args.file.write_text(json.dumps(snapshot(session), indent=1), "utf-8")
+            outside_repositories(args.file)
+            write_private(args.file, json.dumps(snapshot(session), indent=1))
             print(f"Saved {args.file}")
     finally:
         session.close()

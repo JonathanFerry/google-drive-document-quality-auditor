@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -13,7 +13,7 @@ from drivenorm.audit import run_audit
 from drivenorm.compare import RULE, Finding, judge
 from drivenorm.drive import ConnectionLost, DriveError, Json, file_id
 from drivenorm.normalize import google, review
-from drivenorm.normalize.apply import Applier, Choice, choose
+from drivenorm.normalize.apply import UNSUPPORTED, Applier, Choice, choose
 from drivenorm.normalize.ledger import CLOSING, DROPPED, MAKING, OPEN, Ledger, Review
 from drivenorm.normalize.models import LISTED, digest, told
 from drivenorm.normalize.office import TARGETS
@@ -27,13 +27,14 @@ from drivenorm.normalize.proposal import (
     RENAME,
     REPLACED,
     SENT,
+    STALE,
     TURNED_DOWN,
     VERIFIED,
     Item,
 )
 from drivenorm.readers.local import Unreadable
 from drivenorm.report import printable
-from drivenorm.scan import scan
+from drivenorm.scan import refresh_scope, scan
 from drivenorm.store import FileStatus, now
 
 if TYPE_CHECKING:
@@ -56,10 +57,11 @@ def _say(text: str = "") -> None:
 
 
 def _policy(session: Session) -> str:
-    """The rules and the baseline that a review follows from."""
+    """The rules and the recorded baseline that a review follows from. Files that left the
+    Drive since are taken out of the baseline without making it another one: see _supported."""
     info = session.baseline_info()
     rules = session.baseline().rules.fingerprint
-    return digest([rules, info.baseline_id if info else ""])
+    return digest([rules, info.first_id if info else ""])
 
 
 def _planner(session: Session, ledger: Ledger) -> Planner:
@@ -120,8 +122,8 @@ def run_review(session: Session, targets: Sequence[str], folder: str | None, eve
 
 def _findings(session: Session, files: Sequence[FileStatus], rules_only: bool = False
               ) -> list[Finding]:  # fmt: skip
-    info = session.baseline_info()
-    audit = run_audit("", files, session.baseline(), info, max_rows=session.max_rows,
+    baseline, info = session.learned()
+    audit = run_audit("", files, baseline, info, max_rows=session.max_rows,
                       duplicates=True)  # fmt: skip
     if audit.missed:
         _say(f"{audit.missed:,} files could not be read, so nothing is proposed for them")
@@ -169,6 +171,7 @@ def renew(session: Session) -> int:
     ledger = session.ledger
     with ledger.working():
         current = _open(ledger)
+        refresh_scope(session.drive, session.store)
         _same_policy(session, current)
         items = ledger.items(current.id)
         chosen = {i.id: i for i in _choice(session, current, items).items}
@@ -262,7 +265,37 @@ def _to_do(session: Session, ledger: Ledger, current: Review) -> Choice:
 
 
 def _choice(session: Session, current: Review, items: Sequence[Item]) -> Choice:
-    return choose(current, items, review.read(session.drive, current, items))
+    return _supported(session, choose(current, items, review.read(session.drive, current, items)))
+
+
+def _supported(session: Session, choice: Choice) -> Choice:
+    """An approval rests on what was found, and that can rest on files that have left the Drive
+    since. Then it is judged again without them, and what no longer follows is not done."""
+    info = session.baseline_info()
+    asked = {i.id: i for i in choice.approved}
+    if info is None or not info.left_out or not asked:
+        return choice
+    ids = {i.proposal.file_id for i in asked.values()}
+    files = {f.file_id: f for f in session.store.files() if f.file_id in ids}
+    baseline, info = session.learned()
+    found = defaultdict(list)
+    for f in run_audit("", [*files.values()], baseline, info, max_rows=session.max_rows).findings:
+        found[f.file_id].append(f)
+    planner = Planner(session.drive, baseline)
+    items, sent = [], set()
+    for i in choice.items:
+        fid = i.proposal.file_id
+        if i.id in asked and not (
+            fid in files and planner.still_follows(files[fid], found[fid], i.proposal)
+        ):
+            choice.problems.append(f"{i.proposal.name}: [{i.id}] is approved, but {UNSUPPORTED}")
+            if i.outcome == SENT:  # it may have arrived, so it has to be looked at first
+                choice.problems[-1] += ". If it has not arrived, it is not sent again"
+                sent.add(i.id)
+            else:
+                i = replace(i, decision="", outcome=STALE, detail=UNSUPPORTED)
+        items.append(i)
+    return replace(choice, items=items, unsupported=frozenset(sent))
 
 
 def run_preview(session: Session) -> int:
@@ -271,6 +304,7 @@ def run_preview(session: Session) -> int:
     if current.state == CLOSING:
         _say("Everything is decided and done. Run drivenorm apply to remove the Sheet")
         return 0
+    refresh_scope(session.drive, session.store)
     choice = _to_do(session, ledger, current)
     counts = Counter(SAID_DECISION[i.decision] for i in choice.items if not i.resolved)
     _say("Decisions: " + (", ".join(f"{n:,} {w}" for w, n in sorted(counts.items())) or "all done"))
@@ -311,6 +345,7 @@ def run_apply(session: Session, code: str | None) -> int:
         current = _open(ledger)
         if current.state == CLOSING:
             return _close(session, ledger, current, [])
+        refresh_scope(session.drive, session.store)
         choice = _to_do(session, ledger, current)
         if code != choice.code:
             raise DriveError(
@@ -323,7 +358,8 @@ def run_apply(session: Session, code: str | None) -> int:
         if choice.approved:  # a missing permission is better found before anything is noted
             _ = session.writer
         planner = _planner(session, ledger)
-        applier = Applier(session.drive, lambda: session.writer, ledger, current, planner)
+        applier = Applier(session.drive, lambda: session.writer, ledger, current, planner,
+                          session.store.follow)  # fmt: skip
         before = {i.id: i.outcome for i in choice.items}
         try:
             applier.run(choice, lambda i: _still_there(session, planner, i, applier))
@@ -337,8 +373,8 @@ def run_apply(session: Session, code: str | None) -> int:
             made = {c.item: c.made for c in ledger.conversions()}
             for i in items:  # there can be a second one that Google was late to list
                 for name in applier.clear_copies(i, made[i.id]) if i.id in made else []:
-                    _say(f"There is another converted file, '{name}', which someone changed. Keep "
-                         "it or move it to the trash yourself")  # fmt: skip
+                    _say(f"There is another converted file, '{name}', which someone changed or "
+                         "moved. Keep it or move it to the trash yourself")  # fmt: skip
             return _close(session, ledger, current, items)
         open_ = Counter(i.outcome for i in items if not i.resolved)
         _say("The Sheet stays, because this is still open: "

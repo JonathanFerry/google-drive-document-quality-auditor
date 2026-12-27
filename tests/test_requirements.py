@@ -233,8 +233,8 @@ WAYS = {
     "separator in a name": Way(
         "name separator", rule("name separator", allowed=["colon"]),
         lambda: doc("x"), lambda: doc("x"),
-        [("", "Exam - Unit 1", "Exam: Unit 1")], lambda s: None, None,
-        name="Exam - Unit 1", good_name="Exam: Unit 1"),
+        [("", "Quiz - Part 1", "Quiz: Part 1")], lambda s: None, None,
+        name="Quiz - Part 1", good_name="Quiz: Part 1"),
     "tag in a name": Way(
         "name marker", rule("name marker", allowed=[]),
         lambda: doc("x"), lambda: doc("x"),

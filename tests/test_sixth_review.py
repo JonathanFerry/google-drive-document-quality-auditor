@@ -215,7 +215,7 @@ def test_a_line_about_numbers_is_not_about_plain_numbers(line, bad, good):
     rules = understand(line).rules
     found = {}
     for name in ("Series #1", "Series#1", "Series - #1", "Series - 1", "Boeing 737",
-                 "Exam: Unit 1", "Budget 2025"):  # fmt: skip
+                 "Quiz: Part 1", "Budget 2025"):  # fmt: skip
         facts = FileFacts("x", name, "doc", "Google Doc", path=name)
         scan_name(facts)
         for f in judge(facts, Baseline(rules, [])).findings:

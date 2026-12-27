@@ -8,7 +8,7 @@ The first round of the plan was rehearsed in the simulation: `test_the_plan_can_
 
 - **A Google account made for this test, with nothing in it.** Not your own. If the test goes wrong, files in that account can be damaged.
 - That account as a test user in your Google Cloud project. Your existing `client_secret.json` can be used.
-- A settings folder of its own, so that your normal sign-in is not touched.
+- A settings folder of its own, outside this repository, so that your normal sign-in is not touched. The snapshots go there too.
 
 The script refuses an account that holds any file it did not make, and refuses to run with your normal settings folder. All test files are made up.
 
@@ -21,7 +21,7 @@ drivenorm login client_secret.json --write    # the same account
 drivenorm rules examples/live-test.toml --save
 python scripts/live_test.py make
 drivenorm learn
-python scripts/live_test.py snapshot before.json
+python scripts/live_test.py snapshot $DRIVENORM_HOME/before.json
 ```
 
 ## Round 1: what is approved is done, and nothing else
@@ -49,8 +49,8 @@ Leave the rows of Lookup #1 and Word File #2.docx on Pending.
 ```bash
 drivenorm preview
 drivenorm apply --confirm CODE
-python scripts/live_test.py snapshot round1.json
-python scripts/live_test.py compare before.json round1.json
+python scripts/live_test.py snapshot $DRIVENORM_HOME/round1.json
+python scripts/live_test.py compare $DRIVENORM_HOME/before.json $DRIVENORM_HOME/round1.json
 ```
 
 `compare` shows each text before and after. Besides the files above it may only name the review Sheet, as new. Of the Field Notes it must name none.
@@ -62,8 +62,8 @@ Lookup #1 has a formula that compares the text with the dash, so its result chan
 ```bash
 drivenorm preview
 drivenorm apply --confirm CODE
-python scripts/live_test.py snapshot round2.json
-python scripts/live_test.py compare round1.json round2.json
+python scripts/live_test.py snapshot $DRIVENORM_HOME/round2.json
+python scripts/live_test.py compare $DRIVENORM_HOME/round1.json $DRIVENORM_HOME/round2.json
 ```
 
 **8.** Passes if the row does **not** say "Applied and verified", and `compare` does not name Lookup #1, because the text was put back.

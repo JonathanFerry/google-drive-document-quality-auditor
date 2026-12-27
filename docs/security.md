@@ -64,7 +64,22 @@ CI checks them against the public vulnerability list, and `constraints.txt` fixe
 
 ## This repository
 
-It holds made-up data only. `scripts/leak_guard.py` refuses sign-ins, email addresses, links to Google files, scans and documents. CI runs it over every version of every file.
+It holds made-up data only. Three things keep it so:
+
+1. **The program saves outside.** Sign-ins, rules, scans and the baseline go to `~/.config/drivenorm`, and saving anything inside a git repository is refused.
+2. **Git leaves data files out.** `.gitignore` leaves out every JSON, CSV, text, TOML, Office and database file, whatever its name, except the made-up ones.
+3. **`scripts/leak_guard.py` checks the rest.** It lets through only the kinds of file that belong here, each in its place. In them it looks for sign-ins, email addresses, home folders, links to Google files and folders, their IDs, and data that only a report or a scan has. It also opens the made-up Office files and looks at who made them. It checks what git would commit and what is on the disk. CI runs it over every version of every file, also deleted ones, and over commits, branches and tags.
+
+On the owner's computer it can also look for the names of real files and folders:
+
+```bash
+python scripts/leak_guard.py --words-from-scan  # writes ~/.config/drivenorm/private-words.txt
+python scripts/leak_guard.py --history
+```
+
+That list never leaves the computer, so CI runs without it. The guard says in which line a problem is and of what kind, but not what it found.
+
+**What it can't find:** private text that is not on the list, names of fewer than 8 characters or of one word, a name that was reworded, and text inside pictures. It is a net under careful work, not a proof.
 
 ## Not for
 

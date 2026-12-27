@@ -1,30 +1,51 @@
-"""Refuse private data in the repository: sign-ins, email addresses, scans and documents.
+"""Refuse private data in the repository: sign-ins, addresses, reports, rules and documents.
 
-    python scripts/leak_guard.py            # the files git tracks
-    python scripts/leak_guard.py --history  # every version of every file, and the messages
+    python scripts/leak_guard.py             # the files git tracks
+    python scripts/leak_guard.py --history   # every version of every file on every branch and
+                                             # tag, and the messages and names of the commits
+    python scripts/leak_guard.py --folder X  # any folder, such as downloaded logs of CI
+    python scripts/leak_guard.py --words-from-scan  # make the list of private words
 
-It prints where a problem is and what kind, never the text itself. Extra words to look
-for, one per line, can be kept outside the repository in a file named by
-DRIVENORM_PRIVATE_WORDS.
+Only the kinds of file that belong here are let through, each in its place. So a report, a
+snapshot or a list of rules is refused whatever its name is. What is inside is checked too.
+
+It prints where a problem is and what kind, never the text itself, and never a file name that
+may be private. The private words are names of real files and folders. They come from the last
+scan on this computer and are kept next to it, outside the repository, in the file that
+DRIVENORM_PRIVATE_WORDS names or ~/.config/drivenorm/private-words.txt. CI has no such list.
 """
 
 from __future__ import annotations
 
 import argparse
+import html
 import io
+import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
+import unicodedata
 import zipfile
+from collections.abc import Iterator
+from contextlib import closing
+from functools import cache
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
 
-NAMES = re.compile(
-    r"(^|/)((client|token|credentials)[^/]*\.json|\.env[^/]*|my-rules\.toml|"
-    r"[^/]*\.(sqlite\w*|csv|docx?|xlsx?|pptx?|gdoc|gsheet|gslides|pdf|png|jpe?g|bundle))$",
-    re.I,
+from lxml import etree
+
+FIXTURES = re.compile(r"tests/data/\w+\.(docx|xlsx|pptx)")  # opened, and checked like any text
+BELONGS = re.compile(
+    r"(README|CHANGELOG|CONTRIBUTING)\.md|CITATION\.cff|LICENSE|NOTICE|MANIFEST\.in|\.gitignore|"
+    r"pyproject\.toml|constraints\.txt|\.github/dependabot\.yml|\.github/workflows/\w+\.yml|"
+    r"(drivenorm|benchmark|tests|scripts)/([\w/]+/)?\w+\.py|"
+    r"docs/[\w-]+\.md|docs/demo\.txt|docs/images/[\w-]+\.svg|"
+    r"benchmark/[\w-]+\.lock\.json|benchmark/results/[\w-]+\.json|"
+    r"examples/(live-test|rules)\.toml|examples/my-rules\.txt|" + FIXTURES.pattern
 )
-# Made-up Office files. They are opened, and what is inside is checked like any text.
-FIXTURES = re.compile(r"^tests/data/\w+\.(docx|xlsx|pptx)$")
 SECRETS = {
     "Google client secret": r"GOCSPX-[\w-]{20,}",
     "Google sign-in token": r"\bya29\.[\w-]{20,}|\b1//0[\w-]{30,}",
@@ -32,91 +53,315 @@ SECRETS = {
     "API key": r"\bsk-[\w-]{20,}|\bAIza[\w-]{30,}|\bAKIA[A-Z0-9]{16}\b",
     "GitHub token": r"\bgh[pousr]_\w{30,}|\bgithub_pat_\w{30,}",
     "private key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    "home folder": r"(?:/Users/|/home/|[A-Z]:\\Users\\)(?!runner\b)[A-Za-z][\w.-]+",
-    "link to a Google file": r"(?:docs|drive)\.google\.com/[\w/-]*/d/[\w-]{25,}",
+    "home folder": r"(?i:/Users/|/home/|\b[A-Z]:[\\/]+Users[\\/]+)(?!runner(?:admin)?(?![\w.-]))"
+    r"[^\W\d_][\w.-]+",
+    "link to a Google file": r"\b(?:docs|drive|sheets|slides)\.google\.com/[^\s\"'<>)]*?"
+    r"(?:/d/(?:e/)?|/?folders/|[?&]id=)[\w-]{25,}|"
+    r"googleapis\.com/[^\s\"'<>)]*?/(?:files|documents|spreadsheets|presentations)/[\w-]{25,}",
+    "folder of a Google account": r"\baccounts/[0-9a-f]{16}\b",
+    "table of a report": r"Finding ID\"?[,;\t]\"?File ID",
 }
-ADDRESS = re.compile(r"\b[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+# IDs of files, folders and shared drives. A hash or a made-up ID has no capital letters.
+DRIVE_ID = re.compile(r"(?<![A-Za-z0-9])(?:1[\w-]{32}|1[\w-]{43}|0B[\w-]{26}|0A[\w-]{17})(?![\w-])")
+# Keys that only a report, a scan, a sign-in or an answer of Google has.
+OF_A_DRIVE = {"file_id", "fileid", "folder_ids", "webviewlink", "driveid", "finding_id",
+              "baseline_id", "refresh_token", "client_secret", "ownedbyme", "permissionid",
+              "documentid", "spreadsheetid", "presentationid"}  # fmt: skip
+KEY = re.compile(rf'"({"|".join(sorted(OF_A_DRIVE))})"\s*:', re.I)
+ADDRESS = re.compile(r"\b[\w.+-]+@([\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,})")
 # Reserved for examples, and those in commit trailers.
 MADE_UP = re.compile(r"(^|\.)(example|test|example\.(com|org|net)|github\.com|anthropic\.com)$")
+# Elements and attributes of Office files that say who or what a file is about.
+ABOUT = {"creator", "lastModifiedBy", "Company", "Manager", "author", "title", "subject",
+         "keywords", "description", "category"}  # fmt: skip
+PROGRAMS = {"", "python-docx", "openpyxl", "python-pptx", "generated by python-docx",
+            "generated using python-pptx"}  # fmt: skip
+
+Problem = tuple[int, str]
 
 
 def git(*args: str) -> bytes:
     return subprocess.run(["git", *args], capture_output=True, check=True).stdout
 
 
-def text_problems(text: str, words: list[str]) -> list[tuple[int, str]]:
-    """Line numbers and kinds. Never the match."""
-    out = []
+def is_drive_id(text: str) -> bool:
+    return all(any(kind(c) for c in text) for kind in (str.isupper, str.islower, str.isdigit))
+
+
+def plain(text: str) -> str:
+    """The same words however they are spelled: another accent form, \u00e9 for é, &amp;, a
+    line break, or a name such as secret-plan."""
+    text = unicodedata.normalize("NFC", html.unescape(text)).casefold()
+    return re.sub(r"[\s_-]+", " ", text)
+
+
+def text_problems(text: str, words: list[str]) -> list[Problem]:
+    """Line numbers and kinds. Never the match. Line 0 stands for more than one line."""
+    whole = plain(text)
+    known = [w for w in map(_word, words) if w[0] in whole and w[1].search(whole)]
+    out: list[Problem] = []
+    met = set()
     for n, line in enumerate(text.splitlines(), start=1):
-        out += [(n, kind) for kind, p in SECRETS.items() if re.search(p, line)]
-        out += [(n, "email address") for m in ADDRESS.finditer(line) if not MADE_UP.search(m[1])]
-        out += [(n, "private word") for w in words if w.lower() in line.lower()]
+        clear = unquote(line.replace("\\/", "/"))  # as in a link inside a link, or in JSON
+        out += [(n, kind) for kind, p in SECRETS.items() if re.search(p, line + "\n" + clear)]
+        if any(is_drive_id(m[0]) for m in DRIVE_ID.finditer(line + "\n" + clear)):
+            out.append((n, "ID of a Google file"))
+        if any(not MADE_UP.search(m[1]) for m in ADDRESS.finditer(clear)):
+            out.append((n, "email address"))
+        said = plain(line) if known else ""
+        here = {w for w, pattern in known if pattern.search(said)}
+        out += [(n, "private word")] * len(here)
+        met |= here
+    return out + [(0, "private word")] * len({w for w, _ in known} - met)
+
+
+@cache
+def _word(word: str) -> tuple[str, re.Pattern[str]]:
+    word = plain(word).strip()
+    return word, re.compile(rf"(?<!\w){re.escape(word)}(?!\w)")
+
+
+def json_problems(text: str, words: list[str]) -> list[Problem]:
+    """A report or a snapshot stays one, whatever the file is called."""
+    try:
+        parts = list(_strings(json.loads(text.removeprefix("\ufeff"))))
+    except ValueError:
+        return []
+    except RecursionError:
+        return [(0, "JSON that is nested too deeply to be checked")]
+    # With its \\u0041 read as letters. What was found as it stands is not said twice.
+    inside = text_problems("\n".join(parts), words)
+    return [(0, kind) for kind in sorted({k for _, k in inside} - {k for _, k in text_problems(
+        text, words)})]  # fmt: skip
+
+
+def _strings(data: Any) -> Iterator[str]:
+    if isinstance(data, dict):
+        for key, value in data.items():
+            yield str(key)
+            yield from _strings(value)
+    elif isinstance(data, list):
+        for value in data:
+            yield from _strings(value)
+    elif isinstance(data, str):
+        yield data
+
+
+def problems(name: str, data: bytes, words: list[str]) -> list[Problem]:
+    if FIXTURES.fullmatch(name):
+        return _office_problems(data, words)
+    if b"\0" in data:
+        return [(0, "binary file")]
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", "replace")
+    out = text_problems(text, words) + json_problems(text, words)
+    if not name.endswith(".py") and KEY.search(text):
+        out.append((0, "data about the files of a Drive"))
+    if name.endswith(".svg") and re.search(r"<image|data:|<metadata", text):
+        out.append((0, "picture or description inside a drawing"))
     return out
 
 
-def problems(name: str, data: bytes, words: list[str]) -> list[tuple[int, str]]:
-    if FIXTURES.match(name):
+def _office_problems(data: bytes, words: list[str]) -> list[Problem]:
+    """Every part of a made-up Office file, with what it says about who made it."""
+    out: list[Problem] = []
+    try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            parts = [archive.read(i).decode("utf-8", "replace") for i in archive.infolist()]
-        return [p for part in parts for p in text_problems(part, words)]
-    if b"\0" in data[:8000]:
-        return [(0, "binary file")]
-    return text_problems(data.decode("utf-8", "replace"), words)
+            parts = {i.filename: archive.read(i) for i in archive.infolist() if not i.is_dir()}
+            if archive.comment or not data.startswith(b"PK"):
+                out.append((0, "text around an Office file"))
+    except (zipfile.BadZipFile, ValueError, OSError):
+        return [(0, "not an Office file")]
+    for name, part in parts.items():
+        out += text_problems(name, words)
+        if not name.endswith((".xml", ".rels")):
+            out.append((0, "picture or other file inside an Office file"))
+            continue
+        try:
+            top = etree.fromstring(part, etree.XMLParser(resolve_entities=False, no_network=True))
+        except etree.XMLSyntaxError:
+            out.append((0, "XML that cannot be read"))
+            continue
+        nodes = [e for e in top.iter() if isinstance(e.tag, str)]
+        values = [str(v) for e in nodes for v in e.attrib.values()]
+        # Letter by letter as in the file, and also joined, because Word splits a sentence.
+        held = ["".join(e.itertext()) for e in nodes if etree.QName(e).localname in ("p", "si")]
+        out += text_problems("\n".join([*top.itertext(), *values, *held]), words)
+        about = [(etree.QName(e).localname, e.text or "") for e in nodes]
+        about += [(etree.QName(k).localname, str(v)) for e in nodes for k, v in e.attrib.items()]
+        about += [("author", e.get("name", "")) for e in nodes if e.tag.endswith("}cmAuthor")]
+        if name == "docProps/custom.xml":
+            about += [("title", n) for e in nodes if (n := e.get("name")) != "PresentationFormat"
+                      and n is not None]  # fmt: skip
+        if any(k in ABOUT and v.strip() not in PROGRAMS for k, v in about):
+            out.append((0, "name of an author, or a title"))
+        if any(not isinstance(e.tag, str) for e in top.iter()):
+            out.append((0, "comment or entity in XML"))
+    return out
+
+
+# -- what there is to check --------------------------------------------------------------
+
+
+def _blob(sha: str) -> bytes:
+    return git("cat-file", "blob", sha)
+
+
+def _names(raw: bytes) -> list[str]:
+    return [n for n in raw.decode("utf-8", "replace").split("\0") if n]
 
 
 def tracked() -> list[tuple[str, bytes]]:
-    names = [n for n in git("ls-files", "-z").decode().split("\0") if n and os.path.isfile(n)]
+    """What git would commit, and what is on the disk in the same place if that differs."""
     out = []
-    for name in names:
-        with open(name, "rb") as source:
-            out.append((name, source.read()))
+    for entry in _names(git("ls-files", "-s", "-z")):
+        (mode, sha, _), name = entry.split("\t", 1)[0].split(), entry.split("\t", 1)[1]
+        if mode == "160000":  # another repository
+            continue
+        held = _blob(sha)
+        out.append((name, held))
+        path = Path(name)
+        if path.is_file() and not path.is_symlink() and path.read_bytes() != held:
+            out.append((name, path.read_bytes()))
     return out
+
+
+def links() -> list[str]:
+    """Symbolic links. None belongs here, and what they lead to is not looked at."""
+    entries = _names(git("ls-files", "-s", "-z"))
+    return [e.split("\t", 1)[1] for e in entries if e.startswith("120000")]
+
+
+def in_folder(top: Path) -> list[tuple[str, bytes]]:
+    files = sorted(p for p in top.rglob("*") if p.is_file())
+    return [(p.relative_to(top).as_posix(), p.read_bytes()) for p in files]
 
 
 def history() -> list[tuple[str, bytes]]:
-    """Every file version once, plus every commit's message and author."""
-    out, seen = [], set()
-    for line in git("rev-list", "--all", "--objects").decode().splitlines():
-        sha, _, name = line.partition(" ")
-        if name and sha not in seen and git("cat-file", "-t", sha).strip() == b"blob":
-            seen.add(sha)
-            out.append((name, git("cat-file", "blob", sha)))
+    """Every version of every file under each name it had, and all that a commit or a tag
+    says."""
+    pairs: dict[tuple[str, str], None] = {}
+    log = git("log", "--exclude=refs/notes/*", "--all", "-m", "--root", "--raw", "--no-renames",
+              "--no-abbrev", "--format=", "-z")  # fmt: skip
+    fields = [f.strip("\n") for f in log.decode("utf-8", "replace").split("\0")]
+    for about, name in zip(fields[::2], fields[1::2], strict=False):
+        _, mode, _, sha, *_ = about.split()
+        if mode not in ("000000", "160000"):
+            pairs[name, sha] = None
+    out = [(name, _blob(sha)) for name, sha in pairs]
+    seen = {sha for _, sha in pairs}
+    listed = "\n".join(x.split()[0] for x in git("rev-list", "--all", "--objects").decode(
+        "utf-8", "replace").splitlines() if re.match(r"[0-9a-f]{40}", x))  # fmt: skip
+    kinds = subprocess.run(["git", "cat-file", "--batch-check"], input=listed.encode(),
+                           capture_output=True, check=True).stdout.decode()  # fmt: skip
+    for sha, kind, _ in (x.split() for x in kinds.splitlines()):
+        if kind == "blob" and sha not in seen:  # of a note, or of a tag on a file
+            out.append((f"object {sha[:9]}", _blob(sha)))
     for sha in git("rev-list", "--all").decode().split():
-        shown = git("show", "-s", "--format=%an %ae%n%cn %ce%n%B", sha)
+        shown = git("show", "-s", "--format=%an %ae%n%cn %ce%n%B%n%N", sha)
         out.append((f"commit {sha[:9]}", shown))
-    return out
+    said = "%(refname:short) %(taggername) %(taggeremail)%0a%(contents)"
+    return [*out, (REFS, git("for-each-ref", f"--format={said}"))]
 
 
-def every_name() -> set[str]:
-    log = git("log", "--all", "-m", "--root", "--name-only", "--format=", "-z")
-    return {n.strip("\n") for n in log.decode("utf-8", "replace").split("\0") if n.strip("\n")}
+REFS = "names of branches and tags"
+OWN_LABELS = re.compile(r"(object|commit) [0-9a-f]{9}|" + REFS)
 
 
-def main() -> int:
+# -- the list of private words -----------------------------------------------------------
+
+
+def _home() -> Path:
+    return Path(os.environ.get("DRIVENORM_HOME") or Path.home() / ".config" / "drivenorm")
+
+
+def words_file() -> Path:
+    return Path(os.environ.get("DRIVENORM_PRIVATE_WORDS") or _home() / "private-words.txt")
+
+
+def telling(name: str) -> bool:
+    """Would this name point to a real file? "Notes" or "2025" would not."""
+    return len(name) >= 8 and len(re.findall(r"[^\W\d_]{2,}", name)) >= 2
+
+
+def read_words(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    return [w.strip() for w in path.read_text("utf-8-sig").splitlines() if w.strip()]
+
+
+def words_from_scan() -> int:
+    """Write down the names of the files and folders of the last scan on this computer. Lines
+    that a person added to the list stay."""
+    from drivenorm.files import write_private
+
+    target, names = words_file(), set[str]()
+    scans = sorted(_home().glob("accounts/*/drive.sqlite"))
+    if not scans:
+        print("There is no scan on this computer. Run drivenorm learn first")
+        return 1
+    for path in scans:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+            for table in ("files", "baseline"):
+                for (place,) in db.execute(f"SELECT path FROM {table}"):
+                    names |= {unicodedata.normalize("NFC", n).strip() for n in place.split("/")}
+    found, old = {n for n in names if telling(n)}, set(read_words(target))
+    write_private(target, "\n".join(sorted(old | found)) + "\n")
+    print(f"{len(found):,} names from the last scan, {len(old | found):,} words in the list")
+    return 0
+
+
+# -- the check ----------------------------------------------------------------------------
+
+
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Refuse private data in the repository.")
     p.add_argument("--history", action="store_true", help="also check every earlier version")
-    args = p.parse_args()
-    words: list[str] = []
-    if path := os.environ.get("DRIVENORM_PRIVATE_WORDS"):
-        with open(path, encoding="utf-8") as source:
-            words = [w.strip() for w in source if w.strip()]
-    found = 0
-    items = tracked() + (history() if args.history else [])
-    names = {n for n, _ in tracked()} | (every_name() if args.history else set())
-    for n, name in enumerate(sorted(names), start=1):
-        if NAMES.search(name) and not FIXTURES.match(name):
+    p.add_argument("--folder", type=Path, help="check the texts in this folder instead")
+    p.add_argument("--words-from-scan", action="store_true",
+                   help="make the list of private words from the last scan")  # fmt: skip
+    args = p.parse_args(argv)
+    if args.words_from_scan:
+        return words_from_scan()
+    words = read_words(words_file())
+    names: set[str] = set()
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
+    if args.folder:
+        items = in_folder(args.folder)
+    else:
+        bare = git("rev-parse", "--is-bare-repository").strip() == b"true"
+        if not bare:
+            os.chdir(git("rev-parse", "--show-toplevel").decode().strip())
+        items = [] if bare else tracked()
+        found_links = [] if bare else links()
+        items += history() if args.history else []
+        names = {n for n, _ in items if not OWN_LABELS.fullmatch(n)}
+    found, shown = 0, {}
+    if not args.folder and found_links:
+        found += len(found_links)
+        print(f"{len(found_links):,} symbolic links, which do not belong in this repository")
+    for n, name in enumerate(sorted(names | {n for n, _ in items}), start=1):
+        kinds = [kind for _, kind in text_problems(name, words)]
+        if name in names and not BELONGS.fullmatch(name):
+            kinds.append("a kind of file that does not belong in this repository")
+        # A name that is not one of those that belong here may be private, so it is not shown.
+        known = OWN_LABELS.fullmatch(name) or BELONGS.fullmatch(name)
+        shown[name] = name if known and not kinds else f"file {n} in A-Z order"
+        for kind in kinds:
             found += 1
-            print(f"{name}: a kind of file that must stay private")
-        for _, kind in text_problems(name, words):  # so the name itself is not shown
-            found += 1
-            print(f"file name {n} of {len(names)} in A-Z order: {kind}")
+            print(f"The name of {shown[name]}: {kind}")
     for name, data in items:
         for line, kind in problems(name, data, words):
             found += 1
-            print(f"{name}, line {line}: {kind}")
-    print(f"Checked {len(items)} files and versions: {found or 'no'} problems")
+            print(f"{shown[name]}, line {line}: {kind}")
+    listed = f"{len(words):,} private words" if words else "NO list of private words"
+    print(f"Checked {len(items):,} files and versions with {listed}: {found or 'no'} problems")
     return 1 if found else 0
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).parent.parent))
     sys.exit(main())

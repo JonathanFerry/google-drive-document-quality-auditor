@@ -397,7 +397,7 @@ def test_only_one_way_to_number_a_series_is_the_usual_one(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["Exam: Unit 1", "Boeing 737", "Plan 2026", "Windows 11", "Learning C#"]
+    "name", ["Quiz: Part 1", "Boeing 737", "Plan 2026", "Windows 11", "Learning C#"]
 )
 def test_an_ordinary_number_belongs_to_the_title(name):
     assert "name numbering" not in name_facts(name)

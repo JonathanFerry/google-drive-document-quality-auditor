@@ -8,14 +8,26 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from drivenorm.audit import LIMITS, STATUSES, Audit
 from drivenorm.baseline import Baseline
-from drivenorm.compare import KIND_NAMES, Finding, percent
+from drivenorm.compare import KIND_NAMES, LEARNED, Finding, percent
 from drivenorm.features import CHECKS, FEATURES, FOLDER, PRESENCE
 from drivenorm.files import write_private
-from drivenorm.store import PARTIAL, STALE, UNREADABLE, BaselineInfo
+from drivenorm.store import COMPLETE, PARTIAL, STALE, UNREADABLE, BaselineInfo, FileStatus
 
+# What a person sees in a Google Sheet report. There is nothing to decide in it: for that there
+# is the review Sheet of drivenorm review, which looks alike.
+FINDINGS, FILES = "FINDINGS", "FILES"
+VISIBLE = {
+    FINDINGS: ["File", "Issue", "Location", "Why flagged", "Suggested fix"],
+    FILES: ["File", "Findings", "Checked"],
+}
+WIDTHS = {FINDINGS: (220, 240, 260, 330, 330), FILES: (340, 90, 520)}
+MOST_IN_CELL = 40_000
+# The full evidence is in hidden tabs.
+ALL_FINDINGS, ALL_FILES, COVERAGE, ABOUT = "Findings details", "Files details", "Coverage", "About"
 COLUMNS = ["Level", "File", "Folder", "What", "Found", "Evidence", "Suggestion", "Judged by",
            "First place", "Example", "Link", "Finding ID", "File ID", "Modified"]  # fmt: skip
 RUN_COLUMNS = ["Report", "Created", "Every file checked", "Baseline", "Rules", "Version"]
@@ -26,6 +38,59 @@ TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00")
 SHOWN = 10  # common habits listed in the terminal
 # Characters that a terminal obeys, and marks that make text read in another order.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
+
+
+HIDING = re.compile("[\u200b-\u200c\u2060\ufeff\u00ad]")
+ISSUES = {
+    "dash": "{} in the text",
+    "quotes": "{} quotation marks",
+    "arrow": "Arrow: {}",
+    "hidden character": "Character that can't be seen: {}",
+    "box symbol": "Box symbol {}",
+    "placeholder": "Tag for something unfinished: {}",
+    "font": "Font: {}",
+    "font of empty cells": "Font of empty cells: {}",
+    "body text size": "Text size: {}",
+    "text size": "Text size: {}",
+    "line spacing": "Line spacing: {}",
+    "bullet": "Bullet symbol, {}",
+    "typed bullet": "Bullet typed by hand: {}",
+    "row height": "Row height: {}",
+    "tab name": "Name of the document tab: {}",
+    "several tab names": "Name of a document tab: {}",
+    "long heading": "Very long heading",
+    "heading without text": "Heading without words: {}",
+    "separator": "Dividing line that is no real one: {}",
+    "unresolved color": "Color that is not defined: {}",
+    "link without underline": "Link without an underline",
+    "yes/no text": "Column that could be checkboxes: {}",
+    "error cell": "Error in a cell: {}",
+    "narrow column": "Column narrower than its heading",
+    "unused grid": "{} after the data",
+    "import note": "Note left by an Excel import",
+    "import comment": "Comment left by an Excel import",
+    "file format": "{} file among Google files",
+    "location": "In another folder than expected",
+    "duplicate name": "Another file here has the same name",
+}
+
+
+def issue_of(check: str, value: str) -> str:
+    """A finding in words, without the names that the program uses for its checks."""
+    other = f"file name, {check.removeprefix('name ')}" if check.startswith("name ") else check
+    said = ISSUES.get(check, other + ": {}").format(value)
+    return said[:1].upper() + said[1:]
+
+
+def why_of(basis: str, evidence: str) -> str:
+    return (
+        f"Unusual here, which does not make it wrong: {evidence}" if basis == LEARNED else evidence
+    )
+
+
+def linked(url: str) -> dict[str, Any]:
+    """The look of a cell whose text opens this address."""
+    return {"userEnteredFormat": {"textFormat": {"link": {"uri": url}}}} if url else {}
 
 
 def row(f: Finding) -> list[str]:
@@ -98,6 +163,13 @@ def exact(text: str) -> str:
     return UNSEEN.sub(lambda m: f"\\u{ord(m[0]):04x}", text)
 
 
+def seen(text: str) -> str:
+    """Also marks that turn the reading order around or cannot be seen are shown."""
+    for pattern in (CONTROL, HIDING):
+        text = pattern.sub(lambda m: f"\\u{ord(m[0]):04x}", text)
+    return exact(text)
+
+
 def printable(text: str) -> str:
     """A file name can hold codes that clear the screen or hide text. Show them instead."""
     text = text.replace("\n", " ").replace("\t", " ")
@@ -144,7 +216,8 @@ def _plain(value: str) -> str:
 
 
 def tables(audit: Audit) -> dict[str, list[list[str]]]:
-    """The tabs of a Google Sheet report."""
+    """The tabs of a Google Sheet report. Those in VISIBLE are for reading, the others for
+    looking something up."""
     files = [
         [f.status, f.name, f.path.removesuffix(f.name).rstrip("/"), f.format, f.detail,
          f.modified, f.scanned_at, f.url, f.file_id]
@@ -154,13 +227,98 @@ def tables(audit: Audit) -> dict[str, list[list[str]]]:
         [c.status, c.name, c.folder, *(c.checks[check] for check in CHECKS), c.url, c.file_id]
         for c in audit.coverage
     ]
-    found = {
-        "Findings": [COLUMNS, *(row(f) for f in audit.findings)],
-        "Files": [FILE_COLUMNS, *files],
-        "Coverage": [COVERAGE_COLUMNS, *coverage],
-        "About": about(audit),
+    labels, shown = _labels(audit), _shown(audit)
+    many = Counter(f.file_id for f in shown)
+    said = {
+        FINDINGS: [VISIBLE[FINDINGS], *([labels[f.file_id], *_in_words(f)] for f in shown)],
+        FILES: [VISIBLE[FILES], *([labels[f.file_id], f"{many[f.file_id]}", _checked(f)]
+                                  for f in audit.files)],
+    }  # fmt: skip
+    details = {
+        ALL_FINDINGS: [COLUMNS, *(row(f) for f in audit.findings)],
+        ALL_FILES: [FILE_COLUMNS, *files],
+        COVERAGE: [COVERAGE_COLUMNS, *coverage],
+        ABOUT: about(audit),
     }
-    return {tab: [[exact(v) for v in r] for r in rows] for tab, rows in found.items()}
+    return {tab: [[_cell(seen(v)) for v in r] for r in rows] for tab, rows in said.items()} | {
+        tab: [[_cell(exact(v)) for v in r] for r in rows] for tab, rows in details.items()
+    }
+
+
+def _cell(text: str) -> str:
+    """Google takes no more than 50,000 characters. The whole text is in --json."""
+    return text if len(text) <= MOST_IN_CELL else text[:MOST_IN_CELL] + "… (cut off)"
+
+
+def links(audit: Audit) -> dict[str, list[str]]:
+    """What the file name in each row of a visible tab opens."""
+    return {FINDINGS: [f.url for f in _shown(audit)], FILES: [f.url for f in audit.files]}
+
+
+def _shown(audit: Audit) -> list[Finding]:
+    """Notes are no findings. What they say of a file as a whole is in the tab FILES."""
+    return [f for f in audit.findings if f.level != "info"]
+
+
+# For these, "Remove it" could be taken for removing a column or a cell.
+NOT_REMOVED = {
+    "narrow column": "Make it wider",
+    "yes/no text": "Turn it into checkboxes",
+    "error cell": "Correct the formula or the text",
+    "unresolved color": "Set one of Google's own colors",
+    "placeholder": "Fill it in or remove it",
+}
+
+
+def _in_words(f: Finding) -> list[str]:
+    """Issue, location, reason and suggestion."""
+    many = f.found.removeprefix(f.value) if f.value and f.found.startswith(f.value) else ""
+    many = "" if many == " (once)" else many
+    where = f.where[:1].upper() + f.where[1:]
+    if where and f.snippet:
+        where += f": “{f.snippet}”"
+    if where and many:
+        where = f"First place: {where}"
+    whole = "File name" if f.feature.startswith("name ") else "Whole file"
+    if f.feature == "location":
+        whole, many = f"Folder: {f.found}", ""
+    if f.feature == "unused grid":  # so many rows, not so many times
+        many = many.replace(" times", "")
+    advice = NOT_REMOVED.get(f.feature, f.advice) if f.advice == "Remove it" else f.advice
+    return [issue_of(f.feature, f.value or f.found) + many,
+            where or whole, why_of(f.basis, f.evidence),
+            advice or "This is for you to judge"]  # fmt: skip
+
+
+def _checked(f: FileStatus) -> str:
+    words = {
+        COMPLETE: "Yes",
+        PARTIAL: "Only in part",
+        STALE: "NO, it changed and could not be read",
+        UNREADABLE: "NO, it could not be read",
+    }
+    said = words.get(f.status, "Left out by your rules")
+    return f"{said}: {f.detail}" if f.detail else said
+
+
+def _labels(audit: Audit) -> dict[str, str]:
+    """The name of each file, with its folder if another one has the same name."""
+    names = Counter(f.name for f in audit.files)
+    folders = {
+        f.file_id: "this computer" if f.file_id.startswith("local:")
+        else f.path.removesuffix(f.name).rstrip("/") for f in audit.files
+    }  # fmt: skip
+    full = {
+        f.file_id: f"{f.name} (in {folders[f.file_id] or 'top of the Drive'}" for f in audit.files
+    }
+    same, number = Counter(full.values()), Counter[str]()
+    labels = {}
+    for f in audit.files:
+        said = full[f.file_id]
+        number[said] += 1
+        which = f", file {number[said]}" if same[said] > 1 else ""
+        labels[f.file_id] = f"{said}{which})" if names[f.name] > 1 else f.name
+    return labels
 
 
 def without_times(tab: str, rows: list[list[str]]) -> list[list[str]]:
@@ -171,9 +329,9 @@ def without_times(tab: str, rows: list[list[str]]) -> list[list[str]]:
     def hide(r: list[str], n: int) -> list[str]:
         return [*r[:n], "(time)", *r[n + 1 :]] if len(r) > n and TIME.fullmatch(r[n]) else r
 
-    if tab == "Files":
+    if tab == ALL_FILES:
         return [hide(r, FILE_COLUMNS.index("Read")) for r in rows]
-    if tab == "About":
+    if tab == ABOUT:
         return [hide(r, 1) if r[:1] == ["Created"] else r for r in rows]
     return rows
 
@@ -196,6 +354,9 @@ def about(audit: Audit) -> list[list[str]]:
         ),
         ["Baseline", f"{b.baseline_id}, {b.files:,} files, recorded {b.recorded}" if b else "none"],
     ]
+    if b and b.left_out:
+        said = f"{b.left_out:,} files that left your own My Drive since; first ID {b.first_id}"
+        lines.append(["Baseline without", said])
     if b and b.not_read:
         lines.append(["Baseline misses", f"{b.not_read:,} files that could not be read"])
     if b:
@@ -225,6 +386,9 @@ def describe_baseline(baseline: Baseline, info: BaselineInfo | None = None) -> s
         lines[0] += f", recorded {info.recorded[:10]} (ID {info.baseline_id})"
         if info.not_read:
             lines.append(f"  It is incomplete: {info.not_read:,} files could not be read")
+        if info.left_out:
+            lines.append(f"  {info.left_out:,} files were taken out since, because they are no "
+                         "longer in your own My Drive")  # fmt: skip
         if info.files > len(baseline):
             lines.append(f"  {info.files - len(baseline):,} more are exempt by your rules")
     lines += [f"  {n:,} × {fmt}" for fmt, n in baseline.formats.most_common() if n]

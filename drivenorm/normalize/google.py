@@ -175,7 +175,12 @@ def _change(writer: Drive, fid: str, look: Look, done: Callable[[Json], bool], b
             if attempt == ATTEMPTS:
                 return _late(writer, fid, done)
             lost = True
-    return details(writer, fid) or {}
+    try:
+        return details(writer, fid) or {}
+    except HttpError as error:  # this is not a refusal: the change was made
+        raise ConnectionLost("Google took a change and did not say how the file is now. Run "
+                             "drivenorm preview and apply again: that is looked at first"
+                             ) from error  # fmt: skip
 
 
 def _late(writer: Drive, fid: str, done: Callable[[Json], bool]) -> Json:
@@ -206,9 +211,9 @@ def edit(writer: Drive, meta: Json, model: Model, edits: Sequence[Edit], look: L
             batch = writer.slides.presentations().batchUpdate(presentationId=fid, body=body)
 
     def before() -> None:
-        _stop(writer, fid, look)
         if isinstance(model, Book) and not _still_say(writer, fid, texts):
             raise ValueError("someone changed one of these cells a moment ago")
+        _stop(writer, fid, look)  # last, because many cells take a while
 
     writer.execute(batch, once=True, before=before)
 
@@ -232,9 +237,9 @@ def undo_texts(writer: Drive, meta: Json, before: Book, edits: Sequence[Edit], l
     fid = meta["id"]
 
     def ready() -> None:
-        _stop(writer, fid, look)
         if not _still_say(writer, fid, before.texts(edits, after=True)):
             raise ValueError("someone changed one of these cells a moment ago")
+        _stop(writer, fid, look)
 
     for attempt in range(1, ATTEMPTS + 1):
         if attempt > 1:
@@ -274,9 +279,9 @@ def trash(writer: Drive, fid: str, look: Look) -> Json:
     return _change(writer, fid, look, lambda m: bool(m.get("trashed")), {"trashed": True})
 
 
-def restore(writer: Drive, fid: str) -> Json:
+def restore(writer: Drive, fid: str, look: Look) -> Json:
     """Only for what this tool put there a moment ago."""
-    return _change(writer, fid, lambda _: "", lambda m: not m.get("trashed"), {"trashed": False})
+    return _change(writer, fid, look, lambda m: not m.get("trashed"), {"trashed": False})
 
 
 def staged(writer: Drive, key: str) -> list[Json]:
@@ -304,9 +309,11 @@ def is_ours(meta: Json, key: str) -> bool:
                 and meta["name"].startswith(STAGED))  # fmt: skip
 
 
-def stage(writer: Drive, key: str, source: Json, name: str, target: str, data: bytes) -> Json:
+def stage(writer: Drive, key: str, source: Json, name: str, target: str, data: bytes,
+          look: Look) -> Json:  # fmt: skip
     """Hand the bytes of an Office file to Google, to be turned into a Google file next to
-    it. Its name says that it is not finished."""
+    it. Its name says that it is not finished. ``look`` is about the Office file: where that
+    is, the new one is made."""
     body = {
         "name": STAGED + name,
         "mimeType": target,
@@ -316,7 +323,9 @@ def stage(writer: Drive, key: str, source: Json, name: str, target: str, data: b
     } | {k: source[k] for k in ("description", "starred") if source.get(k)}
     media = MediaIoBaseUpload(io.BytesIO(data), mimetype=source["mimeType"], resumable=False)
     request = writer.drive.files().create(body=body, media_body=media, fields=FIELDS)
-    made: Json = writer.execute(request, once=True)
+    made: Json = writer.execute(
+        request, once=True, before=lambda: _stop(writer, source["id"], look)
+    )
     return made
 
 

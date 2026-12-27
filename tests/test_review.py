@@ -349,12 +349,12 @@ def test_a_report_that_someone_changed_is_left_alone_and_made_anew(google, capsy
     google.change("document-number-003", doc_json("One\u2014two."))
     run(capsys, "check", "--all", "--sheet")
     (first,) = google.made
-    del google.grids[first["id"]]["Findings"][1:]
+    del google.grids[first["id"]]["FINDINGS"][1:]
     code, said = run(capsys, "check", "--all", "--sheet")
     assert code == 0 and "already" not in said and len(google.made) == 2
-    assert google.grids[first["id"]]["Findings"][1:] == []
+    assert google.grids[first["id"]]["FINDINGS"][1:] == []
     new = next(m for m in google.made if m["id"] != first["id"])
-    assert new["webViewLink"] in said and len(google.grids[new["id"]]["Findings"]) == 2
+    assert new["webViewLink"] in said and len(google.grids[new["id"]]["FINDINGS"]) == 2
     assert "already" in run(capsys, "check", "--all", "--sheet")[1] and len(google.made) == 2
 
 

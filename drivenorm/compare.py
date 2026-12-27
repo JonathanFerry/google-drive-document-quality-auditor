@@ -322,7 +322,7 @@ class _File:
             self.at_home = f.in_drive and any(_is_folder(f, folder) for folder in wanted)
             if not self.at_home:
                 yield self.finding("fix", "location", here, "Your rule",
-                                   f"Put it in {' or '.join(wanted)}", RULE,
+                                   f"Put it in {' or '.join(map(self._folder, wanted))}", RULE,
                                    wanted=tuple(wanted))  # fmt: skip
             return
         if f.in_drive and not f.placed:
@@ -353,6 +353,12 @@ class _File:
                 evidence = f"{total - loose:,} of your {total:,} other files are in a folder"
                 yield self.finding("review", "location", here, evidence,
                                    "Consider moving it to a folder", LEARNED)  # fmt: skip
+
+    def _folder(self, wanted: str) -> str:
+        """A folder that a rule names by its ID is said by its name, if that is known."""
+        if not wanted.startswith(ID):
+            return wanted
+        return self.baseline.names.get(wanted.removeprefix(ID)) or "the folder that your rule names"
 
     def coverage(self, found: list[Finding]) -> Iterator[tuple[str, str]]:
         """What became of each check. "Nothing found" is only said of what was looked at."""

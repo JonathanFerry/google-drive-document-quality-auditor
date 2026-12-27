@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml/badge.svg)](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml)
 [![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](.github/workflows/tests.yml)
-[![release](https://img.shields.io/badge/release-v0.5.0-blue)](https://github.com/JonathanFerry/google-drive-document-quality-auditor/releases)
+[![release](https://img.shields.io/github/v/release/JonathanFerry/google-drive-document-quality-auditor)](https://github.com/JonathanFerry/google-drive-document-quality-auditor/releases/latest)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 A Python command-line tool that checks the documents in your Google Drive for consistency. It learns the conventions that your files already follow, takes any written rules you have, and reports each file that deviates, with the numbers behind the claim. Checking never changes a file. If you want, it also proposes corrections, makes exactly those you approve, and reads each file again to verify them.
@@ -68,7 +68,7 @@ flowchart TD
 - **Takes your rules in plain words**, such as `Replace em dash with -`. They outrank the baseline. Lines it does not understand are listed and never guessed at.
 - **Shows its evidence.** Every finding has the counts, the place in the file, a stable ID and whether it rests on your rule or on the baseline.
 - **Admits what it didn't check.** For every file and every check, the report says whether it complies, differs, could not be judged or was not read. An incomplete report says INCOMPLETE.
-- **Stays with your own files.** A file has to belong to you and be in your My Drive. That is looked up again right before a change, and no option turns it off.
+- **Stays with your own files.** A file has to belong to you and be in your My Drive. That is looked up again right before a change, and no option turns it off. A file that leaves your My Drive also stops counting for what is normal.
 - **Asks about each instance.** Two dashes in one sentence are two decisions. You can also approve or reject what remains of a whole file.
 - **Verifies what it changed.** The whole file is compared with what the approved change had to give, formula results included. If they differ, it says so and does not call it done. [The whole way](docs/normalization.md)
 - **Keeps a record.** A report has the baseline's ID, a hash of the rules, versions and settings, and the same input gives the same report ID. What was changed stays listed after the Sheet is gone.
@@ -96,9 +96,9 @@ You need a free Google Cloud project of your own ([setup](docs/usage.md#set-up-g
 
 ```bash
 drivenorm login client_secret.json
-drivenorm learn                     # record the baseline
-drivenorm check --all --csv out.csv # check everything
-drivenorm check ~/Downloads/a.docx  # check a file before you upload it
+drivenorm learn                           # record the baseline
+drivenorm check --all --csv ~/report.csv  # check everything
+drivenorm check ~/Downloads/a.docx        # check a file before you upload it
 ```
 
 To put files right as well:
@@ -125,10 +125,10 @@ A cell in the Sheet never changes a file by itself, "Pending" is never an approv
 
 ## Tests
 
-1,644 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+1,871 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 
-[Usage](docs/usage.md) · [Putting files right](docs/normalization.md) · [What is covered](docs/requirements.md) · [Method](docs/method.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Live test plan](docs/live-test.md) · [Security](docs/security.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [How to cite](CITATION.cff)
+[Usage](docs/usage.md) · [Putting files right](docs/normalization.md) · [What is covered](docs/requirements.md) · [Method](docs/method.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Live test plan](docs/live-test.md) · [Security](docs/security.md) · [Testing](docs/testing.md) · [Acceptance report](docs/acceptance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [How to cite](CITATION.cff)
 
 Licensed under [Apache-2.0](LICENSE).

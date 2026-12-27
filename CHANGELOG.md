@@ -12,19 +12,26 @@ An independent audit of 0.4.0 found that some results could be called verified w
 - The choices are now Pending, Approve, Reject, Manual review and Done manually.
 - **Only files that belong to you and are in your own My Drive are read or changed.** Files in folders of other people, in shared drives or without a folder are left out. The option `--shared` is gone.
 - A plain number in a name, such as "Report 12", no longer counts as the number of a series, unless your rules name that way of numbering.
+- **A file that leaves your My Drive stops counting for what is normal,** in every command. Only a certain answer from Google counts as leaving. A list with holes or an error stops the run and changes nothing.
+- **`check --sheet` shows two short tabs** like the review Sheet, with nothing to decide. The full record is in hidden tabs.
+- Reports, rules, scans and sign-ins are no longer saved inside a git repository.
+- While you are signed in, checking a file on your computer needs the network.
 - The package is called `google-drive-document-quality-auditor`, like the repository. The command is still `drivenorm`.
 
 ### Added
 - "Series - #1" and "Series#1" are ways of numbering that a rule can name.
 - `link without underline`: links that do not look like Google's own. By hand.
 - The Location opens the tab, cell, slide or heading, where Google has a link for that.
+- An [acceptance report](docs/acceptance.md): what was checked for this version, how to repeat it, and what is open.
+- The search for private data knows links to folders, IDs, and reports under any name, and can use a list of real names that stays on your computer.
 - A [plan](docs/live-test.md) and a script for a test against real Google, in an account of its own. The test has not been carried out.
 
 ### Fixed
 - Formula results are compared exactly. A result may differ only if the approved change has to cause just that.
 - Rows and columns that a color rule or a filter still uses are not deleted, and all structures of a spreadsheet are compared afterwards.
 - A converted file is checked again in every case, also when an interrupted run goes on.
-- Owner, folder and state of a file are looked up again right before every single request that changes it.
+- Owner, folder and state of a file are looked up again right before every single request that changes it, also for the folder a file is moved to, each step of a conversion, and what goes to or comes back from the trash.
+- The baseline ID, number of files and contents in a report always belong together, also after files were taken out.
 - An Office file that was saved while it was being converted is never put into the trash. If it disappears in the meantime, the converted file stays.
 - A line such as `Replace "#1" with "- 1" in names` no longer asks for plain numbers.
 - "Failed" now means that the file is certain to be as it was. If nobody can say, the row says "NOT VERIFIED".
