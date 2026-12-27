@@ -87,7 +87,11 @@ def narrow_columns(
         needs = max(
             text_width(p, style.get("fontSize", 10), style.get("bold", False)) for p in pieces
         )
-        if needs * 0.85 > widths[c]:  # the estimate can be that much too wide
+        room, side = widths[c], c + 1
+        if look.get("wrapStrategy", "OVERFLOW_CELL") == "OVERFLOW_CELL":
+            while side in widths and not rows[r].get(side, {}).get("formattedValue", "").strip():
+                room, side = room + widths[side], side + 1  # the text runs on over empty cells
+        if needs * 0.85 > room:  # the estimate can be that much too wide
             found.append((r, c, text, widths[c], needs))
     return found
 

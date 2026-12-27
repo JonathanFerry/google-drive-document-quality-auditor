@@ -11,7 +11,7 @@ authors:
     given-names: Jonathan
 repository-code: "https://github.com/JonathanFerry/google-drive-document-quality-auditor"
 license: Apache-2.0
-version: 0.3.0
+version: 0.4.0
 keywords:
   - document-conformance
   - data-integrity

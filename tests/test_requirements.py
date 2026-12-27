@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from drivenorm.features import CONDITIONAL_DEFAULTS
+from drivenorm.normalize.book import _without_import
 from tests.support import DOC, SHEET, SLIDES, run
 from tests.test_files import RULES, home, world  # noqa: F401
 from tests.test_normalize import BODY, apply, touched
@@ -208,7 +209,8 @@ WAYS = {
     "narrow column": Way(
         "narrow column", rule("narrow column", allowed=[]),
         lambda: sheet(column("Name", "a") | column("Place", "b", c=1)),
-        lambda: sheet(column("Name", "a") | column("Date of the last inspection", "b", c=1)),
+        lambda: sheet(column("Name", "a") | column("Date of the last inspection", "b", c=1)
+                      | column("Who", c=2)),
         [("Log!B1", "100 px for “Date of the last inspection”", "about 175 px")],
         lambda s: (s.widths["Log", 0], s.widths["Log", 1]), (100, 175), SHEET),
     "import note": Way(
@@ -531,6 +533,8 @@ LIST = {"dataValidation": {"condition": {"type": "ONE_OF_LIST"}}}
     (column("Ok", "TRUE", "FALSE", "TRUE"), "something else"),
     (column("Ok", "+", "-", "+"), "something else"),
     (column("Ok", "x", "X", "x"), "no single word"),
+    (column("X", "x", "x", "x"), "nothing above"),
+    (column("x", "x", "x"), "nothing above"),
     (column("Ok", "yes", None, "no", "yes"), "neither yes nor no"),
     (column("Ok", "n", "n", "n"), "no single word"),
     (column("Ok", "x", "x", "x", more=LIST), "a list of choices"),
@@ -576,6 +580,40 @@ KEPT = {
     "a formula names it": (grid() | formula("=SUM(A1:A9)"), {}, "Log!B1"),
     "a formula in text": (grid() | formula('=INDIRECT("A9")'), {}, "Log!B1"),
     "a count of rows": (grid() | formula("=ROWS(A:A)"), {}, "Log!B1"),
+    "an open area": (grid() | formula("=COUNTBLANK(A2:A)"), {}, "Log!B1"),
+    "a place in a column": (grid() | formula("=INDEX(a:a,15)"), {}, "Log!B1"),
+    "small letters": (grid() | formula("=log!a9"), {}, "Log!B1"),
+    "a formula that fills cells": (
+        grid() | formula('=ARRAYFORMULA(IF(A1:A3="","",1))'),
+        {},
+        "for its results",
+    ),
+    "a rule for a cell": (
+        grid()
+        | {
+            (0, 0): Cell(
+                "a",
+                more={
+                    "dataValidation": {
+                        "condition": {
+                            "type": "CUSTOM_FORMULA",
+                            "values": [{"userEnteredValue": "=COUNTIF(A$1:A$9,A1)=1"}],
+                        }
+                    }
+                },
+            )
+        },
+        {},
+        "the rule for Log!A1",
+    ),
+    "a pivot table": (
+        grid() | {(0, 0): Cell("a", more={"pivotTable": {"source": area()}})},
+        {},
+        "pivot table",
+    ),
+    "a color pattern": (grid(), {"bandedRanges": [{"range": area(endRowIndex=12)}]}, "pattern"),
+    "a group": (grid(), {"rowGroups": [{"range": {"startIndex": 2, "endIndex": 9}}]}, "a group"),
+    "merged cells": (grid(), {"merges": [area(endRowIndex=12, endColumnIndex=1)]}, "merged"),
     "a color": (grid() | {(11, 0): Cell(bg="#ff0000")}, {}, "have a color"),
 }
 
@@ -594,6 +632,7 @@ def test_spare_rows_that_something_needs(world, home, capsys, cells, more, why):
     (grid() | {(6, 0): Cell(note="Ask Ada")}, {}, 7),
     (grid() | formula("=SUM(A:A)"), {}, 3),                      # a whole column shrinks along
     (grid() | formula("=LOG10(A1)+A2"), {}, 3),                  # a function, not cell LOG10
+    (grid(), {"rowGroups": [{"range": {"startIndex": 1, "endIndex": 2}}]}, 3),
     (grid(), {"grid": {"frozenRowCount": 3}}, 4),                # one has to stay that moves
     (grid(), {"merges": [area(startRowIndex=1, endRowIndex=5, startColumnIndex=0,
                               endColumnIndex=1)]}, 5),
@@ -606,6 +645,17 @@ def test_how_many_rows_stay(world, home, capsys, cells, more, left):  # noqa: F8
     code, said = apply(capsys)
     assert code == 0, said
     assert world.content[ODD].size["Log"]["ROWS"] == left and world.content[ODD].text == before
+
+
+def test_a_formula_that_gives_something_else_afterwards_is_no_success(
+    world, home, capsys):  # noqa: F811 # fmt: skip
+    """Whatever the reason: the results are compared too."""
+    cells = grid() | {(0, 1): Cell(lambda b: b.size["Log"]["ROWS"], formula="=SUM(A:A)")}
+    text = rule("unused grid", allowed=[])
+    look_at(world, home, capsys, "unused grid", text, sheet(cells, 20, 3), SHEET)
+    world.decide("Approved")
+    code, said = apply(capsys)
+    assert code == 1 and "the result of a formula changed (Log!B1)" in said
 
 
 def test_a_tab_that_was_filled_in_the_meantime_keeps_its_rows(world, home, capsys):  # noqa: F811
@@ -648,6 +698,7 @@ def test_real_comments_of_an_import_are_for_the_person(world, home, capsys):  # 
     world.said[ODD] = [
         {"id": "1", "content": "Imported from Microsoft Excel: version 16 on 1/2/2020.\nSure?",
          "quotedFileContent": {"value": "Total"}},
+        {"id": "3", "content": "Imported from Microsoft Excel", "resolved": True},
         {"id": "2", "content": "Are you sure?"}]  # fmt: skip
     text = rule("import comment", allowed=[])
     book = sheet(column("a", "b"))
@@ -655,12 +706,24 @@ def test_real_comments_of_an_import_are_for_the_person(world, home, capsys):  # 
     assert row["Operation"] == HAND and "replies" in row["Please note"]
 
 
-def test_a_note_that_is_not_clear_is_for_the_person(world, home, capsys):  # noqa: F811
-    note = "Imported from Microsoft Excel by hand, which took a week"
+@pytest.mark.parametrize("note", [
+    "Imported from Microsoft Excel by hand, which took a week",
+    "This list was imported from Microsoft Excel on 3/4. Check it.",
+    "Not imported from Microsoft Excel.",
+    "Imported from Microsoft Excel on 3/4/2026, 555-1234",
+    "Imported from Microsoft Excel version Ada",
+])  # fmt: skip
+def test_a_note_that_is_not_clear_is_for_the_person(world, home, capsys, note):  # noqa: F811
     text = rule("import note", allowed=[])
     book = sheet(column("a", note=note))
     (row,) = look_at(world, home, capsys, "import note", text, book, SHEET)
     assert row["Operation"] == HAND and world.content[ODD].tabs["Log"][0, 0].note == note
+
+
+def test_lines_of_a_note_stay_lines():
+    note = "Ask Ada. Imported from Microsoft Excel on 3/4/2026 10:15 AM.\nCall Bob"
+    assert _without_import(note) == "Ask Ada.\nCall Bob"
+    assert _without_import("One\nImported from Microsoft Excel: version 16.\nTwo") == "One\nTwo"
 
 
 # --- names, without a rule of their own -------------------------------------------------------
@@ -685,7 +748,7 @@ def test_marks_that_are_common_here_are_no_finding(world, home, capsys):  # noqa
         world.add(f"another-file-no-{n}", f"Note {chr(65 + n)}*", doc("x"), "folder-Notes")
     (home / "rules.toml").write_text("", "utf-8")
     run(capsys, "learn")
-    assert "name marker" not in run(capsys, "check", "--all")[1]
+    assert "[review] name marker" not in run(capsys, "check", "--all")[1]
 
 
 def test_a_plain_number_is_not_taken_for_a_series(world, home, capsys):  # noqa: F811

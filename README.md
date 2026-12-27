@@ -57,7 +57,7 @@ The demo runs the real program on made-up files. [Its full output](docs/demo.txt
 - **Takes your rules in plain words**, such as `Replace em dash with -`. They outrank the baseline. Lines it does not understand are listed and never guessed at.
 - **Shows its evidence.** Every finding has the counts, the place in the file, a stable ID and whether it rests on your rule or on the baseline.
 - **Admits what it didn't check.** For every file and every check, the report says whether it complies, differs, could not be judged or was not read. An incomplete report says INCOMPLETE.
-- **Corrects what you approve.** Text, fonts, colors, names, folders, and Office files that become Google files. Each change is one row that you approve or reject. After writing, the file is read again and compared with what was approved. [The whole way](docs/normalization.md)
+- **Corrects what you approve.** Text, fonts, colors, names, folders, empty rows, and Office files that become Google files. Each change is one row that you approve or reject. After writing, the file is read again and compared with what was approved. [The whole way](docs/normalization.md)
 - **Can be traced.** A report records the baseline's ID, a hash of the rules, versions and settings. The same input gives the same report ID.
 - **Survives trouble.** Interrupted scans go on where they stopped. A baseline is replaced as a whole or not at all, and a lost reply does not lead to a second report. [Design](docs/architecture.md)
 
@@ -72,7 +72,7 @@ Measured on made-up Drives whose mistakes are known. The answer key is made with
 | Recall: mistakes that were flagged | 53.5% | **44.3%** (20% to 68%) |
 | Missed mistakes the report lists as "not judged" | 168 of 178 | 265 of 270 |
 
-Your own rules are another matter, because nothing about them has to be guessed. All 32 kinds were tried in all six formats: 5,059 of 5,059 broken values in a held-out set were reported, and nothing else.
+Your own rules are another matter, because nothing about them has to be guessed. 32 kinds were tried in all six formats: 5,059 of 5,059 broken values in a held-out set were reported, and nothing else.
 
 In words: a flag is right about seven times in eight, but more than half of the mistakes are missed, mostly in small collections and where a mistake is common. That is the price of not guessing. The report lists nearly all of those gaps, and also about a third of the correct properties, so "not judged" is not a warning. These files are synthetic and come from the same author as the tool, so expect other numbers on a real Drive. [Method, every number and the limits](docs/validation.md)
 
@@ -115,6 +115,6 @@ A cell in the Sheet never changes a file by itself, an empty one is never an app
 
 ## More
 
-[Usage](docs/usage.md) · [Putting files right](docs/normalization.md) · [Method](docs/method.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Security](docs/security.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [How to cite](CITATION.cff)
+[Usage](docs/usage.md) · [Putting files right](docs/normalization.md) · [What is covered](docs/requirements.md) · [Method](docs/method.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Security](docs/security.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [How to cite](CITATION.cff)
 
 Licensed under [Apache-2.0](LICENSE).

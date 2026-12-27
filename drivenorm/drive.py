@@ -491,9 +491,9 @@ class Drive:
         while True:
             answer = self.execute(self.drive.comments().list(
                 fileId=fid, pageSize=100, pageToken=token,
-                fields="nextPageToken,comments(content,quotedFileContent/value)"))  # fmt: skip
+                fields="nextPageToken,comments(content,resolved,quotedFileContent/value)"))  # fmt: skip
             for c in answer.get("comments", []):
-                if IMPORT_NOTE in c.get("content", "").lower():
+                if IMPORT_NOTE in c.get("content", "").lower() and not c.get("resolved"):
                     cell = c.get("quotedFileContent", {}).get("value", "")
                     found.append(f"on “{cell}”: {c['content']}" if cell else c["content"])
             token = answer.get("nextPageToken")

@@ -311,10 +311,16 @@ class Applier:
         """A formula looked up or compared a text that was changed. The text goes back."""
         texts = [i for i in ids if self.items[i].proposal.operation == TEXT]
         looks = [i for i in ids if i not in texts]
+        others = [e for i in looks for e in self.items[i].edits]
+        trimmed = f"the result of a formula changed ({', '.join(effects[:3])}). {HISTORY}"
+        if not texts:
+            raise Failed(trimmed)
         google.undo_texts(self.writer, meta, before,
                           [e for i in texts for e in self.items[i].edits])  # fmt: skip
         after = google.load(self.writer, meta)
-        if after.fingerprint != before.expected([e for i in looks for e in self.items[i].edits]):
+        if after.side_effects(before, others):
+            raise Failed(trimmed)
+        if after.fingerprint != before.expected(others):
             raise Failed(f"formulas gave other results, and the texts could not be put back. "
                          f"{HISTORY}")  # fmt: skip
         self._settle(meta, after, looks, outcome)

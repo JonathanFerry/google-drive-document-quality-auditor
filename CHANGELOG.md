@@ -2,6 +2,26 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## 0.4.0 - 2026-12-27
+
+More of what a person can want from their files, found and where it is safe corrected. [What is covered, and how well](docs/requirements.md)
+
+### Added
+- Checks for tab names in documents with several tabs, headings without words, dividing lines that are not real ones, bullets typed by hand, the color of bullets, theme colors that are not Google's, columns narrower than their heading, and comments of an Excel import.
+- `review` can turn a column of X or yes and no into checkboxes, delete empty rows and columns after the data, widen a column to its heading, set a heading without words to Normal text, and rename a tab. Each says what it can't see, and leaves unclear cases to you.
+- `use` in a rule says what to propose instead. A color without it gets the nearest color your rules allow.
+- `learn_since` leaves old files out of what is learned.
+- `==>`, `-->`, `<-` and `<->` are arrows too. More hidden characters are known. Marks in file names can be any sign, a tag in brackets, or words such as "Copy of".
+- Fonts you hardly use come first.
+
+### Changed
+- An import note loses only the sentence of the import. A note that is not clear is left to you. Before, a short note went as a whole.
+- Joiners in Persian, Hindi or emoji, and no-break spaces as French uses them, are no longer replaced.
+- A checkbox, a formula that shows nothing and a note count as used cells.
+
+### You need to do something
+- Run `drivenorm learn --refresh` once, because more is read from each file.
+
 ## 0.3.0 - 2026-12-27
 
 Until now this tool reported. Now it can also correct, one approved change at a time. [The whole way](docs/normalization.md)

@@ -47,7 +47,7 @@ stateDiagram-v2
 
 **The facts are dropped the moment a file becomes stale**, in the same transaction that takes over the new file list. If reading it again then fails, the report says "not checked". It cannot show the old findings as if they were current.
 
-Facts are reused only if all of these are the same: the file's modification time, its path, the folders it is in, the extraction version, and for spreadsheets the row limit. The current code has extraction version 4.
+Facts are reused only if all of these are the same: the file's modification time, its path, the folders it is in, the extraction version, and for spreadsheets the row limit. The current code has extraction version 5.
 
 ## The baseline
 

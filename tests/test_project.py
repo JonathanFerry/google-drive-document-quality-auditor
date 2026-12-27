@@ -146,7 +146,7 @@ def test_every_check_and_setting_is_documented():
     method = text("docs/method.md")
     assert not [name for name in CHECKS if f"`{name}`" not in method]
     for name, value in Settings().__dict__.items():
-        assert f"| `{name}` | {value} |" in method
+        assert f"| `{name}` | {value} |" in method, name
 
 
 def test_every_command_and_option_is_documented():
@@ -206,8 +206,13 @@ def test_the_published_numbers_for_rules_are_the_measured_ones():
 
 
 def test_every_check_is_in_the_benchmark_for_rules():
+    """No rule can be about the first two. The others came after the held-out set was locked,
+    and are only in test_requirements. The documents say so."""
+    later = {"several tab names", "heading without text", "separator", "typed bullet",
+             "unresolved color", "narrow column", "import comment", "bullet color"}  # fmt: skip
     known = set(rules_corpus.FAMILIES)
-    assert known == set(CHECKS) - {"file format", "duplicate name"}  # no rule can be about these
+    assert known == set(CHECKS) - {"file format", "duplicate name"} - later
+    assert all(f"`{name}`" in text("docs/validation.md") for name in later)
 
 
 def test_versions_agree():

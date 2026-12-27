@@ -87,7 +87,8 @@ UNSEEN = frozenset({*COLOR, "link color", "unresolved color", "separator", "bull
 NOTES = {
     "unused grid": "Pictures that float over the cells can't be seen by a program, nor can "
     "spreadsheets that read this one. Look first",
-    "yes/no text": "The cells keep what they hold, so formulas see the same as before",
+    "yes/no text": "The cells keep what they hold, so formulas see the same as before. Only the "
+    "rows from the first to the last answer get a checkbox",
     "narrow column": "The width is estimated, because Google does not tell how wide a text is",
 }
 MOST_SHOWN = 5000  # characters: nobody can approve what they do not see

@@ -22,6 +22,7 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | Changing files | A second stand-in keeps documents as letters with a look each, carries out Google's requests by its own rules, and refuses wrong positions and versions ([workspace.py](../tests/workspace.py)). On 180 made-up files, what the tool expects and what that stand-in makes of its requests have to be the same, letter by letter | `test_edits` |
 | The way from review to apply | Every step cut off, lost replies, files changed at the worst moment, edited Sheets, two runs at once, wrong permissions | `test_normalize`, `test_files` |
 | Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review` |
+| Each kind of requirement | Kept to, broken, approved, rejected, and the exceptions. [What is covered](requirements.md) | `test_requirements` |
 | Replacing characters | What becomes what, and what is left alone because it may mean something else | `test_words` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 

@@ -46,7 +46,7 @@ TAB_FIELDS = (
     "properties.defaultFormat.textFormat.fontFamily,"
     "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount,"
     "frozenRowCount,frozenColumnCount)),merges,protectedRanges.range,filterViews.range,"
-    "tables.range,rowGroups.range,columnGroups.range,charts.chartId,slicers.slicerId),"
+    "tables.range,rowGroups.range,columnGroups.range,bandedRanges.range,charts.chartId,slicers.slicerId),"
     "namedRanges(name,range)"
 )
 _LOOK = (
@@ -69,17 +69,35 @@ FIELD = {
     "cell color": "backgroundColorStyle",
 }
 Cell = tuple[str, int, int]  # tab ID, row, column
-# The sentence that Google's import writes, and nothing else on the same line.
+# The sentence that Google's import writes, in one line of a note. It has to be a sentence of
+# its own: "This list was imported from Microsoft Excel" is what a person says.
 METADATA = re.compile(
-    r"[ \t]*imported from microsoft excel(?:\s*:)?(?:\s*version [\w.]+)?"
-    r"(?:\s*(?:on|at) [\d/.:, -]*\d(?: ?[ap]m)?)?[ \t]*(?:\.(?=\s|$)|(?=\n|$))[ \t]*\n*",
+    r"(?:^|(?<=[.!?]))\s*imported from microsoft excel(?:\s*:)?(?:\s*version \d+(?:\.\d+)*)?"
+    r"(?:\s*on \d{1,4}[/.-]\d{1,2}(?:[/.-]\d{2,4})?"
+    r"(?:,?\s+(?:at )?\d{1,2}:\d\d(?::\d\d)?(?: ?[ap]m)?)?)?\s*(?:\.(?=\s|$)|$)\s*",
     re.I,
 )
 _REFERENCE = re.compile(
     r"(?:('(?:[^']|'')+'|[\w.]+)!)?(?<![\w$])\$?([A-Z]{1,3})?\$?(\d+)?"
-    r"(?::\$?([A-Z]{1,3})?\$?(\d+)?)?(?![\w(])"
+    r"(?::\$?([A-Z]{1,3})?\$?(\d+)?)?(?![\w(])",
+    re.I,
 )
 _BY_POSITION = re.compile(r"\b(INDIRECT|OFFSET|ROWS|COLUMNS|ADDRESS|CELL)\(", re.I)
+_CALLS = re.compile(r"([A-Z][\w.]*)\(", re.I)
+# These give the same for A2:A however many empty cells it ends with.
+_IGNORE_EMPTY = frozenset(
+    "SUM COUNT COUNTA MAX MIN AVERAGE VLOOKUP IF IFERROR ROUND AND OR NOT ABS".split()  # noqa: SIM905
+)
+# Everything else may fill more cells than its own, and need the empty ones for that.
+_ONE_CELL = _IGNORE_EMPTY | frozenset(
+    "SUMIF SUMIFS COUNTIF COUNTIFS COUNTBLANK COUNTUNIQUE AVERAGEIF AVERAGEIFS SUMPRODUCT MEDIAN "  # noqa: SIM905
+    "STDEV VAR MOD INT ROUNDUP ROUNDDOWN CEILING FLOOR SQRT POWER LOG LOG10 LN EXP PI PRODUCT "
+    "SUBTOTAL RANK LARGE SMALL PERCENTILE IFNA IFS SWITCH ISBLANK ISERROR ISNUMBER ISTEXT ISNA "
+    "TODAY NOW DATE DATEVALUE DATEDIF DAY MONTH YEAR WEEKDAY WEEKNUM EDATE EOMONTH NETWORKDAYS "
+    "WORKDAY TIME HOUR MINUTE CONCATENATE CONCAT JOIN TEXTJOIN TEXT LEFT RIGHT MID LEN TRIM UPPER "
+    "LOWER PROPER SUBSTITUTE REPLACE FIND SEARCH REGEXMATCH REGEXREPLACE VALUE HYPERLINK IMAGE "
+    "MATCH HLOOKUP ROW COLUMN COUNTBLANK CHAR CODE RAND RANDBETWEEN SPARKLINE INDEX".split()
+)
 
 
 class Book:
@@ -344,6 +362,8 @@ class Book:
             where = f"{self.where(area[0])}:{column_letter(c)}{bottom + 1}"
             now = f"{len(found)} cells say {value}"
             why, values = self._ticks(area)
+            if found[0] == cells[0]:  # "X" on top can be the name of the column, or "times"
+                why = "nothing above these cells says what they are about"
             content = f"{now} {[t for _, t in found]}"
             if why:
                 yield Spot(where, now, "", (), why, len(found), content)
@@ -407,8 +427,11 @@ class Book:
             size, seen, start = self._used(tab, side)
             if size - seen < 1 or seen == 0:
                 continue  # nothing to delete, or a tab with nothing in it at all
-            why = self._why_not_trim(tab, side, start) if start < size else (
-                "these cells are empty but have a color, a border, a note or a rule")  # fmt: skip
+            why = (
+                self._why_not_trim(tab, side, start)
+                if start < size
+                else (self._why_kept(tab, side))
+            )
             count = size - start if not why else size - seen
             what = value if count > 1 else value[:-1]
             if side == "ROWS":
@@ -423,6 +446,17 @@ class Book:
             edit = Edit("unused grid", f"{tab}|{side}|{start}|{size}", 0, 0, value, "")
             yield Spot(where, now, f"deleted: the tab ends after {start:,}", (edit,),
                        count=count, content=content)  # fmt: skip
+
+    def _why_kept(self, tab: str, side: str) -> str:
+        """Why not one of the empty rows or columns can go."""
+        last = self._used(tab, side)[0] - 1
+        if any(at[0] == tab and _index(at, side) == last and _matters(cell)
+               for at, cell in self.cells.items()):  # fmt: skip
+            return "these cells are empty but have a color, a border, a note or a rule"
+        way = "Row" if side == "ROWS" else "Column"
+        if any(m.get(f"end{way}Index", 0) > last for m in self.sheets[tab].get("merges", [])):
+            return "merged cells reach to the end"
+        return f"Google keeps one {way.lower()} after those that are frozen"
 
     def _used(self, tab: str, side: str) -> tuple[int, int, int]:
         """(rows there are, rows with content, rows to keep), or the same for columns"""
@@ -442,8 +476,8 @@ class Book:
 
     def _why_not_trim(self, tab: str, side: str, start: int) -> str:
         sheet, way = self.sheets[tab], "Row" if side == "ROWS" else "Column"
-        if tab in self.unread:
-            return "the tab is too long to be read to its end"
+        if self.unread:
+            return "a tab is too long to be read to its end, and could need these cells"
         if sheet.get("charts") or sheet.get("slicers"):
             return "a chart or slicer lies on this tab, and could lie over these cells"
 
@@ -452,9 +486,12 @@ class Book:
             return here and int(area.get(f"end{way}Index", start + 1)) > start
 
         for key, what in (("protectedRanges", "a protected area"), ("filterViews", "a filter view"),
-                          ("tables", "a table"), (f"{way.lower()}Groups", "a group")):  # fmt: skip
+                          ("tables", "a table"), ("bandedRanges", "a color pattern")):  # fmt: skip
             if any(beyond(thing.get("range", {})) for thing in sheet.get(key, [])):
                 return f"{what} reaches into these cells"
+        groups = sheet.get(f"{way.lower()}Groups", [])
+        if any(g.get("range", {}).get("endIndex", start + 1) > start for g in groups):
+            return "a group reaches into these cells"
         for name in self.named:
             if beyond(name.get("range", {})):
                 return f"the named range '{name.get('name')}' reaches into these cells"
@@ -467,20 +504,34 @@ class Book:
             formula = cell.get("userEnteredValue", {}).get("formulaValue", "")
             if formula and self._reaches(formula, at[0], tab, side, start):
                 return f"the formula in {self.where(at)} counts or names these cells"
+            if formula and at[0] == tab and _spills(formula):
+                return f"the formula in {self.where(at)} may need these cells for its results"
+            values = cell.get("dataValidation", {}).get("condition", {}).get("values", [])
+            if any(self._reaches(v.get("userEnteredValue", ""), at[0], tab, side, start)
+                   for v in values):  # fmt: skip
+                return f"the rule for {self.where(at)} names these cells"
+            source = cell.get("pivotTable", {}).get("source")
+            if source and beyond(source):
+                return f"the pivot table in {self.where(at)} reads these cells"
         return ""
 
     def _reaches(self, formula: str, own: str, tab: str, side: str, start: int) -> bool:
-        """Does this formula name a cell at or after ``start``? Open areas such as A2:A end
-        wherever the tab does."""
+        """Does this formula name a cell at or after ``start``, or could its result depend on
+        how many there are? Open areas such as A2:A end wherever the tab does."""
+        if not formula.startswith("="):
+            return False
         if _BY_POSITION.search(formula):
             return True
         bare = re.sub(r'"[^"]*"', '""', formula)
+        plain = {c.upper() for c in _CALLS.findall(bare)} <= _IGNORE_EMPTY and "{" not in bare
         for m in _REFERENCE.finditer(bare):
             if not (m[2] or m[3]) or (not (m[2] and m[3]) and not (m[4] or m[5])):
                 continue  # a word, a number, or nothing
             title = (m[1] or "").strip("'").replace("''", "'")
-            if (title or self.names[own]) != self.names[tab]:
+            if (title or self.names[own]).casefold() != self.names[tab].casefold():
                 continue
+            if not plain and not (m[5] if side == "ROWS" else m[4]) and ":" in m[0]:
+                return True
             if side == "ROWS":
                 ends = [int(r) - 1 for r in (m[3], m[5]) if r]
             else:
@@ -506,7 +557,7 @@ class Book:
             note = cell.get("note", "")
             if IMPORT_NOTE not in note.lower():
                 continue
-            left = METADATA.sub(_gap, note).strip()
+            left = _without_import(note)
             if IMPORT_NOTE not in left.lower():
                 edit = Edit("import note", _key(at), 0, 0, note, left)
                 yield Spot(self.where(at), note, left or "(no note)", (edit,), content=note)
@@ -608,7 +659,7 @@ class Book:
         that just shows a changed text gives the same as before, and one that compared it
         or looked it up does not."""
         same: dict[str, str] = {}
-        for e in edits:
+        for e in (e for e in edits if e.what == "text"):
             old, new = "".join(e.before.split()), "".join(e.after.split())
             one, other = same.get(old, old), same.get(new, new)
             same |= {k: min(one, other) for k, v in same.items() if v in (one, other)}
@@ -627,12 +678,13 @@ class Book:
         return found
 
     def results(self, edits: Iterable[Edit]) -> str:
-        edits = [e for e in edits if e.what == "text"]
+        edits = [e for e in edits if e.what in ("text", "unused grid")]
         return digest([[*at, r] for at, r in self._results(edits).items()]) if edits else ""
 
     def side_effects(self, before: Book, edits: Iterable[Edit]) -> list[str]:
-        """The cells whose formula gives another result because a text was changed."""
-        edits = [e for e in edits if e.what == "text"]
+        """The cells whose formula gives another result because a text was changed, or because
+        empty cells are gone."""
+        edits = [e for e in edits if e.what in ("text", "unused grid")]
         if not edits:
             return []
         old = before._results(edits)
@@ -701,10 +753,18 @@ class Book:
         return result
 
 
-def _gap(m: re.Match[str]) -> str:
-    """What stays between the sentences around it."""
-    before, after = m.string[: m.start()][-1:], m.string[m.end() :][:1]
-    return " " if before.strip() and after.strip() and "\n" not in m[0] else ""
+def _without_import(note: str) -> str:
+    lines = []
+    for line in note.split("\n"):
+        left = METADATA.sub(lambda m: " " if m.start() and m.end() < len(m.string) else "", line)
+        if left or left == line:
+            lines.append(left)
+    return "\n".join(lines).strip()
+
+
+def _spills(formula: str) -> bool:
+    bare = re.sub(r'"[^"]*"', '""', formula)
+    return "{" in bare or not {c.upper() for c in _CALLS.findall(bare)} <= _ONE_CELL
 
 
 def _index(at: Cell, side: str) -> int:
@@ -734,8 +794,11 @@ def _checkbox(values: str) -> Json:
 def _matters(cell: Json) -> bool:
     """Would anyone miss this cell? A font on an empty cell is not seen."""
     look = cell.get("userEnteredFormat", {})
-    fill = look.get("backgroundColorStyle")
-    colored = bool(fill) and from_google(fill) != "#ffffff"
+    shown = cell.get("effectiveFormat", {}).get("backgroundColorStyle")  # also a rule's color
+    fills = [f for f in (look.get("backgroundColorStyle"), shown) if f]
+    colored = any(
+        from_google(f) != "#ffffff" and f.get("themeColor") != "BACKGROUND" for f in fills
+    )
     keys = ("userEnteredValue", "note", "dataValidation", "pivotTable", "chipRuns")
     return (
         colored
@@ -751,7 +814,7 @@ def _is_error(cell: Json) -> bool:
 
 def _column(letters: str) -> int:
     n = 0
-    for letter in letters:
+    for letter in letters.upper():
         n = n * 26 + ord(letter) - 64
     return n - 1
 

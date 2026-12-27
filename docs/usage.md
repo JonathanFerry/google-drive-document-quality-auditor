@@ -69,6 +69,8 @@ Files named "Invoice: *" belong in "Records/Invoices"
 
 This is pattern matching on your own computer, not an AI model. A line has to start with a word such as Use, Replace, Remove or Change, give one instruction, and hold only words the program knows. Anything else, such as a limit ("unless", "except", "in headings"), is listed as not understood and never used. Always run it without `--save` first and read what each line became.
 
+If you say what to use instead, that is what `review` proposes: `Replace -> with →`. In a rules file it is the line `use = "→"`. A color without one gets the nearest color that your rules allow.
+
 For settings, exemptions and rules for one folder, write the [rules file](../examples/rules.toml) yourself. `drivenorm rules FILE.toml` checks it.
 
 ## When something goes wrong
