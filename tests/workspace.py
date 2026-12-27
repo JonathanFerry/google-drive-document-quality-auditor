@@ -429,6 +429,7 @@ class Cell:
     formula: str = ""
     more: dict = field(default_factory=dict)  # such as dataValidation or textFormatRuns
     typed: bool = False  # a text that looks like an error and is none
+    spilled: bool = False  # filled in by a formula in another cell
 
 
 class SimBook:
@@ -500,6 +501,8 @@ class SimBook:
             entered = {"formulaValue": cell.formula} if cell.formula else {kind: value}
             out |= {"userEnteredValue": entered, "effectiveValue": {kind: value},
                     "formattedValue": shown}  # fmt: skip
+            if cell.spilled:
+                del out["userEnteredValue"]
         if cell.note:
             out["note"] = cell.note
         text, whole = {}, {}
@@ -871,8 +874,11 @@ class Workspace(FakeGoogle):
             return super()._book(spreadsheetId, ranges, fields)
 
         def answer():
-            if ranges is None:
-                return held.book()
+            if ranges is None:  # only what was asked for
+                book = held.book()
+                book["sheets"] = [{k: v for k, v in s.items() if re.search(rf"\b{k}\b", fields)}
+                                  for s in book["sheets"]]  # fmt: skip
+                return book
             out = []
             for r in ranges:
                 title, cells = r.rsplit("!", 1)
