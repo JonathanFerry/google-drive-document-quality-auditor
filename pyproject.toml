@@ -42,8 +42,8 @@ dev = [
 ]
 
 [project.urls]
-Source = "https://github.com/JonathanFerry/drive-normalizer"
-Changelog = "https://github.com/JonathanFerry/drive-normalizer/blob/main/CHANGELOG.md"
+Source = "https://github.com/JonathanFerry/google-drive-document-quality-auditor"
+Changelog = "https://github.com/JonathanFerry/google-drive-document-quality-auditor/blob/main/CHANGELOG.md"
 
 [project.scripts]
 drivenorm = "drivenorm.cli:main"

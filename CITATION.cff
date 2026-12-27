@@ -8,7 +8,7 @@ type: software
 authors:
   - family-names: Ferry
     given-names: Jonathan
-repository-code: "https://github.com/JonathanFerry/drive-normalizer"
+repository-code: "https://github.com/JonathanFerry/google-drive-document-quality-auditor"
 license: Apache-2.0
 version: 0.2.0
 keywords:

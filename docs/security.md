@@ -59,4 +59,4 @@ This is a personal tool. It has not been validated for regulated use (GxP, 21 CF
 
 ## Reporting a problem
 
-Please use [GitHub's private vulnerability report](https://github.com/JonathanFerry/drive-normalizer/security/advisories/new), and do not include real documents.
+Please use [GitHub's private vulnerability report](https://github.com/JonathanFerry/google-drive-document-quality-auditor/security/advisories/new), and do not include real documents.

@@ -1,6 +1,6 @@
 # drive-normalizer
 
-[![tests](https://github.com/JonathanFerry/drive-normalizer/actions/workflows/tests.yml/badge.svg)](https://github.com/JonathanFerry/drive-normalizer/actions/workflows/tests.yml)
+[![tests](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml/badge.svg)](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml)
 
 Hundreds of documents, one house style, and a few files that don't follow it. Which ones, and how do you know?
 
@@ -39,7 +39,7 @@ Jonathan Ferry designed, directed and verified this project. [Claude Code](https
 No Google account needed. Python 3.11 or newer:
 
 ```bash
-git clone https://github.com/JonathanFerry/drive-normalizer.git && cd drive-normalizer
+git clone https://github.com/JonathanFerry/google-drive-document-quality-auditor.git && cd google-drive-document-quality-auditor
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e . -c constraints.txt
 drivenorm demo
