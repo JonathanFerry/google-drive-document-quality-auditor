@@ -78,9 +78,17 @@ def fingerprint(drives: Iterable[Drive]) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def run_tool(d: Drive, order: Callable[[list[Any]], None] = lambda _: None) -> dict[str, Any]:
-    """The tool's JSON report on one made-up Drive."""
+def run_tool(d: Drive, order: Callable[[list[Any]], None] = lambda _: None, *,
+             row_heights: bool = False) -> dict[str, Any]:  # fmt: skip
+    """The tool's JSON report on one made-up Drive.
+
+    ``row_heights``: when these two sets were first measured, the stand-in for Google left
+    out the row heights of Google Sheets, so a wrong height there counts as missed. That is
+    kept, because repairing it would change results that were published and, for the
+    held-out set, measured only once.
+    """
     google = FakeGoogle(d.spec.name)
+    google.row_heights = row_heights
     files = list(d.files)
     order(files)
     for f in files:

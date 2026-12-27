@@ -14,6 +14,7 @@ A common practice is never presented as a requirement. That is why the baseline 
 
 - "Only these values" (`allowed`) settles a feature. The baseline stays silent.
 - "Only these values" for a smaller part of the Drive replaces the rules for a larger part. For `Reports/*`, a rule with that path counts, not the general one. If two parts of equal size overlap, the rule written last counts.
+- **Rules that leave nothing are refused.** "Arial or Calibri" for all files, "no Arial" in `Finance` and "no Calibri" in `*/2026` leave no font for `Finance/2026`. When the rules are read, every kind of place where they meet is looked at, and such a place is named. A rule or exemption for that part settles it.
 - "Never these values" (`forbidden`) leaves the other values to the baseline, unless the most common value is itself forbidden. Then it is no measure for the rest.
 
 ## What is counted
@@ -67,7 +68,28 @@ So "no findings" means that nothing unusual was found among the checked features
 
 A hyphen counts as a dash only where it does a dash's work: between spaces, or in a range such as 3-5. "Well-known", 2026-01-31, 555-0100 and -5 do not count.
 
+## What became of each check
+
+"No finding" can mean several things, so every report says for each file and each check which one it is:
+
+| | Means |
+|---|---|
+| complies | It was looked at, and it is fine by your rule or like most of your files |
+| differs | It has a finding |
+| differs, but too common to report | Not like most files, but more than 10% do it |
+| not enough evidence | There is something to judge, but too few files or no clear habit to judge it by |
+| read in part | Nothing was found in what was read, and there was more |
+| nothing to check | The file has none, such as no bullets |
+| not for this type | Such as bullets in a spreadsheet |
+| exempt, not checked | By your rules, or because the file could not be read |
+
+Each file has a summary of these. Only "fully checked, no differences" means that nothing was left open.
+
 ## Exemptions
+
+A path is text, and two folders can have the same one. `path = "id:1AbC..."`, with the ID from the folder's link, means one folder or file, whatever it is called and wherever it is. It comes before every rule with a path in words. If a path in your rules fits several folders of one name, the report says so and gives their IDs.
+
+A name with a `/` in it looks like a folder in a path. Use the ID there too.
 
 ```toml
 [[exempt]]

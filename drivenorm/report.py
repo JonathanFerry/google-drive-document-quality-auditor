@@ -11,15 +11,18 @@ from pathlib import Path
 
 from drivenorm.audit import LIMITS, STATUSES, Audit
 from drivenorm.baseline import Baseline
-from drivenorm.compare import KIND_NAMES, NOTE, Finding, percent
-from drivenorm.features import FEATURES, FOLDER, PRESENCE
+from drivenorm.compare import KIND_NAMES, Finding, percent
+from drivenorm.features import CHECKS, FEATURES, FOLDER, PRESENCE
 from drivenorm.files import write_private
 from drivenorm.store import PARTIAL, STALE, UNREADABLE, BaselineInfo
 
 COLUMNS = ["Level", "File", "Folder", "What", "Found", "Evidence", "Suggestion", "Judged by",
            "First place", "Example", "Link", "Finding ID", "File ID", "Modified"]  # fmt: skip
-RUN_COLUMNS = ["Report", "Created", "Complete", "Baseline", "Rules", "Version"]
+RUN_COLUMNS = ["Report", "Created", "Every file checked", "Baseline", "Rules", "Version"]
 FILE_COLUMNS = ["Status", "File", "Folder", "Type", "Detail", "Modified", "Read", "Link", "File ID"]
+COVERAGE_COLUMNS = ["Coverage", "File", "Folder", *CHECKS, "Link", "File ID"]
+UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff\ufffe\uffff]")
+TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00")
 SHOWN = 10  # common habits listed in the terminal
 # Characters that a terminal obeys, and marks that make text read in another order.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
@@ -47,7 +50,8 @@ def summary(audit: Audit) -> str:
     if "exempt" in counts:
         lines.append(f"{counts['exempt']:,} exempt by your rules")
     if audit.unsupported:
-        lines.append(f"{audit.unsupported:,} of other types, such as PDFs, are not checked")
+        n = sum(audit.unsupported.values())
+        lines.append(f"{n:,} of other types, such as PDFs, are not checked")
     if audit.baseline and audit.baseline.not_read:
         lines.append(f"The baseline misses {audit.baseline.not_read:,} files that were not read")
     if audit.unjudged:
@@ -65,6 +69,7 @@ def summary(audit: Audit) -> str:
         lines.append(
             f"{len(audit.idle):,} of your rules fit no file: {', '.join(audit.idle[:SHOWN])}{more}"
         )
+    lines += audit.ambiguous
     base = f"baseline {audit.baseline.baseline_id}" if audit.baseline else "no baseline"
     lines.append(f"Report {audit.report_id} · {base} · rules {audit.rules}")
     return "\n".join(printable(line) for line in lines)
@@ -87,6 +92,12 @@ def to_text(findings: Sequence[Finding]) -> str:
     return "\n".join(printable(line) for line in lines).lstrip("\n")
 
 
+def exact(text: str) -> str:
+    """Text for a cell, in which every character can be seen and is stored as it is. A
+    file name with a line break or a bell in it stays different from one without."""
+    return UNSEEN.sub(lambda m: f"\\u{ord(m[0]):04x}", text)
+
+
 def printable(text: str) -> str:
     """A file name can hold codes that clear the screen or hide text. Show them instead."""
     text = text.replace("\n", " ").replace("\t", " ")
@@ -94,24 +105,26 @@ def printable(text: str) -> str:
 
 
 def to_csv(audit: Audit, path: Path) -> None:
-    """The findings, each with the run it came from. A file that was not checked has a row
-    too, so the gaps cannot get lost on the way to another program."""
+    """Three kinds of row, told apart by the first column: "run" says what was checked with
+    which result, also when there is nothing to report; "fix", "review" and "info" are
+    findings; "coverage" says how far each file was checked."""
     run = [audit.report_id, audit.created, "yes" if audit.complete else "no",
            audit.baseline.baseline_id if audit.baseline else "", audit.rules,
            _version(audit)]  # fmt: skip
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(COLUMNS + RUN_COLUMNS)
-    notes = [
-        Finding("(all files)", "", "info", what, ", ".join(found), "", "", NOTE)
-        for what, by_kind in (
-            ("not judged", audit.unjudged),
-            ("too common to report", audit.common),
-        )
-        for found in by_kind.values()
-        if len(audit.files) > 1
-    ]
-    writer.writerows([_plain(v) for v in row(f) + run] for f in [*audit.findings, *notes])
+    rows = [["run", "(all files)", "", what, found] for what, found in about(audit)[1:]]
+    rows += [row(f) for f in audit.findings]
+    for c in audit.coverage:
+        by_result: dict[str, list[str]] = {}
+        for check, result in c.checks.items():
+            by_result.setdefault(result, []).append(check)
+        said = "; ".join(f"{result}: {', '.join(which)}" for result, which in by_result.items())
+        line = ["coverage", c.name, c.folder, "coverage", c.status, said]
+        rows.append([*line, *[""] * 4, c.url, "", c.file_id])
+    width = len(COLUMNS)
+    writer.writerows([_plain(v) for v in r + [""] * (width - len(r)) + run] for r in rows)
     write_private(path, "\ufeff" + out.getvalue())  # the mark tells Excel that it is UTF-8
 
 
@@ -137,11 +150,32 @@ def tables(audit: Audit) -> dict[str, list[list[str]]]:
          f.modified, f.scanned_at, f.url, f.file_id]
         for f in audit.files
     ]  # fmt: skip
-    return {
+    coverage = [
+        [c.status, c.name, c.folder, *(c.checks[check] for check in CHECKS), c.url, c.file_id]
+        for c in audit.coverage
+    ]
+    found = {
         "Findings": [COLUMNS, *(row(f) for f in audit.findings)],
         "Files": [FILE_COLUMNS, *files],
+        "Coverage": [COVERAGE_COLUMNS, *coverage],
         "About": about(audit),
     }
+    return {tab: [[exact(v) for v in r] for r in rows] for tab, rows in found.items()}
+
+
+def without_times(tab: str, rows: list[list[str]]) -> list[list[str]]:
+    """The rows with the times of the run left out. The same check of the same files gives
+    the same report, however often it is run, and the report keeps the times of the first.
+    Only a real time is left out: anything else in its place is somebody's edit."""
+
+    def hide(r: list[str], n: int) -> list[str]:
+        return [*r[:n], "(time)", *r[n + 1 :]] if len(r) > n and TIME.fullmatch(r[n]) else r
+
+    if tab == "Files":
+        return [hide(r, FILE_COLUMNS.index("Read")) for r in rows]
+    if tab == "About":
+        return [hide(r, 1) if r[:1] == ["Created"] else r for r in rows]
+    return rows
 
 
 def about(audit: Audit) -> list[list[str]]:
@@ -151,9 +185,15 @@ def about(audit: Audit) -> list[list[str]]:
         ["Report", audit.report_id],
         ["Created", audit.created],
         ["Scope", audit.scope],
-        ["Complete", "yes" if audit.complete else "no: some files could not be checked"],
+        ["Result", audit.result],
+        ["Run finished", "yes"],
+        ["Every file checked", "yes" if audit.complete else "no: some files could not be read"],
+        ["Every file read in full", "yes" if audit.read_in_full else "no"],
         *([f"Files {s}", f"{n:,}: {STATUSES[s]}"] for s, n in audit.statuses.items()),
-        ["Files of other types", f"{audit.unsupported:,}: not checked"],
+        *(
+            [f"Not supported: {kind}", f"{n:,} file{'' if n == 1 else 's'}: not checked"]
+            for kind, n in audit.unsupported.items()
+        ),
         ["Baseline", f"{b.baseline_id}, {b.files:,} files, recorded {b.recorded}" if b else "none"],
     ]
     if b and b.not_read:
@@ -163,6 +203,7 @@ def about(audit: Audit) -> list[list[str]]:
     lines += [
         ["Rules", f"{audit.rules}, {audit.rule_count:,} in all"],
         *(["Rule that fits no file", idle] for idle in audit.idle),
+        *(["Rule that fits more folders", said] for said in audit.ambiguous),
         *([f"Setting {k}", f"{v}"] for k, v in audit.settings.items()),
         ["Rows read per tab", f"at most {audit.max_rows:,}"],
         *([f"Not judged in {KIND_NAMES[k]}", ", ".join(v)] for k, v in audit.unjudged.items()),
@@ -189,20 +230,21 @@ def describe_baseline(baseline: Baseline, info: BaselineInfo | None = None) -> s
     lines += [f"  {n:,} × {fmt}" for fmt, n in baseline.formats.most_common() if n]
 
     lines += ["", "Folders"]
-    folders = [f for f, n in baseline.folders.items() if n]
+    folders = [baseline.names.get(f, f) for f, n in baseline.folders.items() if n]
     deepest = max((f.count("/") + 1 for f in folders if f), default=0)
     lines.append(f"  {len([f for f in folders if f]):,} folders with files, up to {deepest} deep")
-    loose = baseline.folders[""]
+    loose = baseline.loose
     lines.append(f"  {loose:,} file{'' if loose == 1 else 's'} at the top of the Drive")
     for folder, _ in baseline.folders.most_common():
         norm = baseline.folder_norm(folder)
         if norm:
             said = f"{norm.files:,} of {norm.total:,} files named '{norm.value}'"
-            lines.append(f"  {folder or '(top)'}: {said}")
+            lines.append(f"  {baseline.folder_name(folder) or '(top)'}: {said}")
     for category in sorted(baseline.category_folders):
         home = baseline.home_of(category)
         if home:
-            said = f"{home.files:,} of {home.total:,} in {home.value or '(top)'}"
+            where = baseline.folder_name(home.value) or "(top)"
+            said = f"{home.files:,} of {home.total:,} in {where}"
             lines.append(f"  '{category}: …' files: {said}")
 
     for kind, name in KIND_NAMES.items():

@@ -145,7 +145,7 @@ def test_a_check_of_many_files_says_what_was_not_judged(google, capsys, tmp_path
     out = tmp_path / "a.csv"
     run(capsys, "check", "--all", "--csv", out)
     rows = list(csv.DictReader(io.StringIO(out.read_text("utf-8-sig"))))
-    (row,) = [r for r in rows if r["What"] == "not judged"]
+    (row,) = [r for r in rows if r["What"] == "Not judged in Google Docs"]
     assert row["File"] == "(all files)" and row["Found"] == "bullet, level 1, name style"
 
 

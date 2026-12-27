@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import sqlite3
 import sys
 import warnings
 from collections.abc import Sequence
@@ -137,7 +138,7 @@ class Session:
         rules = load_rules(rules_file())
         if not self.signed_in:
             return Baseline(rules)
-        return Baseline(rules, self.store.baseline(), self.store.paths())
+        return Baseline(rules, self.store.baseline(), self.store.places())
 
     def close(self) -> None:
         if self._store:
@@ -228,6 +229,7 @@ def read_link(session: Session, target: str, shared: bool) -> FileStatus:
         return FileStatus(
             meta["id"], meta["name"], meta["path"], fmt, UNREADABLE, str(error),
             meta.get("modifiedTime", ""), url=meta.get("webViewLink", ""),
+            folder_ids=tuple(meta["folder_ids"]),
         )  # fmt: skip
 
 
@@ -284,7 +286,7 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
     audit = run_audit(
         scope, files, baseline, info, max_rows=args.max_rows, duplicates=needs_scan,
         whole=args.all,
-        unsupported=session.store.unsupported if args.all else 0,
+        unsupported=session.store.unsupported if args.all else None,
     )  # fmt: skip
     if args.csv:
         report.to_csv(audit, args.csv)
@@ -296,7 +298,8 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
         norm = baseline.norm("sheet", "font")
         title = f"Drive check {datetime.now():%Y-%m-%d %H.%M}"
         font = norm.value if norm else "Arial"
-        link, new = publish(session.drive, audit, title, font, session.store.add_report)
+        with session.store.publishing():
+            link, new = publish(session.drive, audit, title, font, session.store.add_report)
         print("Saved" if new else "The same report was already saved:", link)
     if not (args.csv or args.json or args.sheet):
         print(report.to_text(audit.findings) + "\n")
@@ -349,6 +352,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run(args)
     except (DriveError, RulesError, StoreError, Unreadable) as error:
         print(f"drivenorm: {report.printable(str(error))}", file=sys.stderr)
+        return 2
+    except sqlite3.Error as error:  # a full disk, or another run that holds on to the store
+        print(f"drivenorm: The saved scan could not be used: {error}", file=sys.stderr)
         return 2
     except UnicodeDecodeError:
         print("drivenorm: That file is not a text file in UTF-8", file=sys.stderr)

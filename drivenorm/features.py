@@ -76,6 +76,10 @@ STRUCTURE = {
     "duplicate name": "Two files with the same name in the same folder",
 }
 CHECKS = FEATURES | STRUCTURE
+# Read from the file's name, whatever becomes of its content.
+NAME_CHECKS = frozenset({"dash in name", *(f for f in FEATURES if f.startswith("name "))})
+# An Office file has no document tabs, is supposed to end in .docx, and has no fixed grid.
+GOOGLE_ONLY = frozenset({"tab name", "name extension", "unused grid"})
 # These are read from the name, so a file that was read in part still shows them.
 NAME_PRESENCE = frozenset({"name extension", "name marker", "name spacing"})
 

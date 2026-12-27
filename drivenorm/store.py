@@ -12,9 +12,9 @@ import hashlib
 import json
 import os
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,10 +24,19 @@ from drivenorm.files import private_folder
 
 # Raise this when a reader starts to collect something else: every file is read
 # again, and a baseline from another version is refused.
-FACTS_VERSION = 3
-SCHEMA_VERSION = 2
+FACTS_VERSION = 4
+SCHEMA_VERSION = 3
+
+FILES_TABLE = (
+    "CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, name TEXT, path TEXT, format TEXT, "
+    "url TEXT, modified TEXT, settings TEXT, status TEXT, detail TEXT, scanned_at TEXT, "
+    "facts TEXT, folder_ids TEXT)"
+)
 
 COMPLETE, PARTIAL, UNREADABLE, STALE = "complete", "partial", "unreadable", "stale"
+
+
+DAMAGED = "The saved scan is damaged. Move the folder 'accounts' away and run drivenorm learn"
 
 
 class StoreError(RuntimeError):
@@ -47,7 +56,12 @@ class FileStatus:
     modified: str = ""
     scanned_at: str = ""
     url: str = ""
+    folder_ids: tuple[str, ...] = ()
     facts: FileFacts | None = None
+
+    @property
+    def ids(self) -> list[str]:
+        return [self.file_id, *self.folder_ids]
 
 
 @dataclass(frozen=True)
@@ -65,6 +79,20 @@ class BaselineInfo:
         return self.facts_version == FACTS_VERSION
 
 
+def _loaded(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except ValueError as error:
+        raise StoreError(DAMAGED) from error
+
+
+def _facts(raw: str) -> FileFacts:
+    try:
+        return FileFacts.from_json(raw)
+    except (ValueError, TypeError, LookupError, AttributeError) as error:
+        raise StoreError(DAMAGED) from error
+
+
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -77,7 +105,8 @@ def settings_key(kind: str, max_rows: int) -> str:
 def status_of(facts: FileFacts) -> FileStatus:
     return FileStatus(
         facts.file_id, facts.name, facts.path, facts.format, PARTIAL if facts.partial else COMPLETE,
-        "; ".join(facts.notes), facts.modified, now(), facts.url, facts,
+        "; ".join(facts.notes), facts.modified, now(), facts.url,
+        tuple(facts.folder_ids), facts,
     )  # fmt: skip
 
 
@@ -90,14 +119,17 @@ class Store:
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
         try:
             self.db = sqlite3.connect(path)
+        except sqlite3.Error as error:
+            raise StoreError(f"{path} cannot be opened ({error})") from error
+        try:
             self._prepare(account)
-        except sqlite3.DatabaseError as error:
+        except sqlite3.Error as error:
             self.db.close()
             raise StoreError(
                 f"{path} is damaged or in use ({error}). If it stays that way, move it away "
                 "and run drivenorm learn"
             ) from error
-        except StoreError:
+        except BaseException:
             self.db.close()
             raise
 
@@ -105,19 +137,21 @@ class Store:
         if self.db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
             raise StoreError(f"{self.path} is damaged. Move it away and run drivenorm learn")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, SCHEMA_VERSION):
+        if version not in (0, 2, SCHEMA_VERSION):
             raise StoreError(f"{self.path} was made by another version of drivenorm ({version})")
         with self.db:
-            self.db.execute(
-                "CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, name TEXT, path TEXT, "
-                "format TEXT, url TEXT, modified TEXT, settings TEXT, status TEXT, detail TEXT, "
-                "scanned_at TEXT, facts TEXT)"
-            )
+            # Python only opens a transaction for changes to rows, not to tables.
+            self.db.execute("BEGIN IMMEDIATE")
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            self.db.execute(FILES_TABLE)
             self.db.execute(
                 "CREATE TABLE IF NOT EXISTS baseline (id TEXT PRIMARY KEY, path TEXT, facts TEXT)"
             )
             self.db.execute("CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT)")
             self.db.execute("CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY)")
+            if version == 2:  # every file is read again anyway, because FACTS_VERSION rose
+                self.db.execute("DROP TABLE files")
+                self.db.execute(FILES_TABLE)
             self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             owner = self._get("account")
             if owner is None:
@@ -136,17 +170,30 @@ class Store:
         self.db.execute("INSERT OR REPLACE INTO info VALUES (?, ?)", (key, value))
 
     @contextmanager
-    def scanning(self) -> Iterator[None]:
-        """One scan at a time. The system lets go of the lock when a program ends or crashes."""
-        lock = sqlite3.connect(self.path.with_suffix(".lock"), timeout=0, isolation_level=None)
+    def _alone(self, suffix: str, busy: str) -> Iterator[None]:
+        """The system lets go of the lock when a program ends or crashes."""
+        lock = sqlite3.connect(self.path.with_suffix(suffix), timeout=0, isolation_level=None)
         try:
             try:
                 lock.execute("BEGIN EXCLUSIVE")
             except sqlite3.OperationalError as error:
-                raise StoreError("Another drivenorm scan of this Drive is still running") from error
+                raise StoreError(f"Another drivenorm {busy}") from error
             yield
         finally:
             lock.close()
+
+    @contextmanager
+    def scanning(self) -> Iterator[None]:
+        """One scan at a time."""
+        with self._alone(".lock", "scan of this Drive is still running"):
+            yield
+
+    @contextmanager
+    def publishing(self) -> Iterator[None]:
+        """One report at a time, or two runs could each find none and make one."""
+        with self._alone(".publish.lock", "report is still being saved, so that run is "
+                         "still running"):  # fmt: skip
+            yield
 
     # -- the scan --------------------------------------------------------------
 
@@ -163,25 +210,28 @@ class Store:
         with self.db:
             known = {
                 row[0]: row[1:]
-                for row in self.db.execute("SELECT id, modified, path, settings, status FROM files")
+                for row in self.db.execute(
+                    "SELECT id, modified, path, settings, folder_ids, status FROM files"
+                )
             }
             gone = known.keys() - {f["id"] for f in files}
             self.db.executemany("DELETE FROM files WHERE id = ?", [(i,) for i in gone])
             for f in files:
                 fmt, settings = key(f)
                 modified = f.get("modifiedTime", "")
+                folder_ids = json.dumps(f.get("folder_ids", []))
                 old = known.get(f["id"])
-                if old and old[3] in (COMPLETE, PARTIAL):
-                    if old[:3] == (modified, f["path"], settings):
+                if old and old[4] in (COMPLETE, PARTIAL):
+                    if old[:4] == (modified, f["path"], settings, folder_ids):
                         continue
                     status = STALE
                 else:
-                    status = STALE if old and old[3] == STALE else UNREADABLE
+                    status = STALE if old and old[4] == STALE else UNREADABLE
                 todo.append(f)
                 self.db.execute(
-                    "INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL)",
+                    "INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?)",
                     (f["id"], f["name"], f["path"], fmt, f.get("webViewLink", ""), modified,
-                     settings, status, "the scan stopped before this file"),
+                     settings, status, "the scan stopped before this file", folder_ids),
                 )  # fmt: skip
         return todo
 
@@ -189,37 +239,40 @@ class Store:
         s = status_of(facts)
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (s.file_id, s.name, s.path, s.format, s.url, s.modified,
                  settings_key(facts.kind, max_rows), s.status, s.detail, s.scanned_at,
-                 facts.to_json()),
+                 facts.to_json(), json.dumps(facts.folder_ids)),
             )  # fmt: skip
 
     def fail(self, file_id: str, reason: str) -> None:
         with self.db:
             self.db.execute("UPDATE files SET detail = ? WHERE id = ?", (reason, file_id))
 
-    def finish(self, unsupported: int) -> None:
+    def finish(self, unsupported: Mapping[str, int]) -> None:
         with self.db:
-            self._set("unsupported", str(unsupported))
+            self._set("unsupported", json.dumps(unsupported))
 
     @property
-    def unsupported(self) -> int:
-        """Files of other types, such as PDFs and photos, in the last finished scan."""
-        return int(self._get("unsupported") or 0)
+    def unsupported(self) -> dict[str, int]:
+        """How many files of each other type, such as PDFs, the last finished scan met."""
+        found = _loaded(self._get("unsupported") or "{}")
+        return found if isinstance(found, dict) else {}  # version 0.2 kept only a number
 
     def files(self) -> list[FileStatus]:
         rows = self.db.execute(
-            "SELECT id, name, path, format, status, detail, modified, scanned_at, url, facts "
-            "FROM files ORDER BY path, id"
+            "SELECT id, name, path, format, status, detail, modified, scanned_at, url, "
+            "folder_ids, facts FROM files ORDER BY path, id"
         )
         return [
-            replace(FileStatus(*row[:9]), facts=FileFacts.from_json(row[9]) if row[9] else None)
-            for row in rows
+            FileStatus(*r[:9], tuple(_loaded(r[9])), _facts(r[10]) if r[10] else None)  # type: ignore[call-arg]
+            for r in rows
         ]
 
-    def paths(self) -> dict[str, str]:
-        return dict(self.db.execute("SELECT id, path FROM files"))
+    def places(self) -> dict[str, tuple[str, list[str]]]:
+        """Where each file is now: its path, and the IDs of its folders."""
+        rows = self.db.execute("SELECT id, path, folder_ids FROM files")
+        return {fid: (path, _loaded(ids)) for fid, path, ids in rows}
 
     # -- the baseline ------------------------------------------------------------
 
@@ -247,11 +300,14 @@ class Store:
 
     def baseline_info(self) -> BaselineInfo | None:
         raw = self._get("baseline")
-        return BaselineInfo(**json.loads(raw)) if raw else None
+        try:
+            return BaselineInfo(**_loaded(raw)) if raw else None
+        except TypeError as error:
+            raise StoreError(DAMAGED) from error
 
     def baseline(self) -> list[FileFacts]:
         rows = self.db.execute("SELECT facts FROM baseline ORDER BY path, id")
-        return [FileFacts.from_json(row[0]) for row in rows]
+        return [_facts(row[0]) for row in rows]
 
     # -- reports made by this tool -----------------------------------------------
 

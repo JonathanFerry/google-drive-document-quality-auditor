@@ -52,7 +52,7 @@ The demo runs the real program on made-up files. [Its full output](docs/demo.txt
 - **Learns the conventions.** Fonts, sizes, dashes, quotes, bullets, colors, spacing, names and folders. No style is built in. [How it decides](docs/method.md)
 - **Takes your rules in plain words**, such as `Replace em dash with -`. They outrank the baseline. Lines it does not understand are listed and never guessed at.
 - **Shows its evidence.** Every finding has the counts, the place in the file, a stable ID and whether it rests on your rule or on the baseline.
-- **Admits what it didn't check.** Files that were unread, read in part or changed since, and habits it had too little data for, are listed. An incomplete report says INCOMPLETE.
+- **Admits what it didn't check.** For every file and every check, the report says whether it complies, differs, could not be judged or was not read. An incomplete report says INCOMPLETE.
 - **Can be traced.** A report records the baseline's ID, a hash of the rules, versions and settings. The same input gives the same report ID.
 - **Survives trouble.** Interrupted scans go on where they stopped. A baseline is replaced as a whole or not at all, and a lost reply does not lead to a second report. [Design](docs/architecture.md)
 
@@ -65,8 +65,9 @@ Measured on made-up Drives whose mistakes are known. The answer key is made with
 | Made-up Drives, files | 15, 656 | 16, 773 |
 | Precision: flags that were right | 91.5% | **87.0%** (95% interval 81% to 92%) |
 | Recall: mistakes that were flagged | 53.5% | **44.3%** (20% to 68%) |
-| Your own rules: precision, recall | 100%, 100% | 100%, 100% |
 | Missed mistakes the report lists as "not judged" | 168 of 178 | 265 of 270 |
+
+Your own rules are another matter, because nothing about them has to be guessed. All 32 kinds were tried in all six formats: 5,059 of 5,059 broken values in a held-out set were reported, and nothing else.
 
 In words: a flag is right about seven times in eight, but more than half of the mistakes are missed, mostly in small collections and where a mistake is common. That is the price of not guessing. The report lists nearly all of those gaps, and also about a third of the correct properties, so "not judged" is not a warning. These files are synthetic and come from the same author as the tool, so expect other numbers on a real Drive. [Method, every number and the limits](docs/validation.md)
 
@@ -93,7 +94,7 @@ drivenorm check ~/Downloads/a.docx  # check a file before you upload it
 
 ## Tests
 
-537 tests cover 97% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+584 tests cover 97% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 

@@ -44,7 +44,7 @@ stateDiagram-v2
 
 **The facts are dropped the moment a file becomes stale**, in the same transaction that takes over the new file list. If reading it again then fails, the report says "not checked". It cannot show the old findings as if they were current.
 
-Facts are reused only if all of these are the same: the file's modification time, its path, the extraction version, and for spreadsheets the row limit. The current code has extraction version 3.
+Facts are reused only if all of these are the same: the file's modification time, its path, the folders it is in, the extraction version, and for spreadsheets the row limit. The current code has extraction version 4.
 
 ## The baseline
 
@@ -56,7 +56,7 @@ Facts are reused only if all of these are the same: the file's modification time
 - Rules and exemptions are applied when it is used. Changing them needs no new scan.
 - Reports made by this tool are never part of it: each carries a mark, and the store remembers their IDs.
 
-Each Google account has its own database, named by a hash of the account's ID, and the database checks who it belongs to. Your rules are shared by all accounts on the computer, because they are yours, not the Drive's.
+Each Google account has its own database, named by a hash of the account's ID, and the database checks who it belongs to. A database that version 0.2.0 made is taken over. Your rules are shared by all accounts on the computer, because they are yours, not the Drive's.
 
 ## The record of an audit
 
@@ -65,11 +65,12 @@ Every output shows the same record. `--json` writes all of it:
 | Field | Purpose |
 |---|---|
 | `report_id` | Hash of everything below except times. The same input gives the same ID. |
-| `created`, `scope`, `complete` | When, what, and whether every file was read |
+| `created`, `scope`, `result` | When, what, and the outcome in one line |
+| `run_finished`, `every_file_checked`, `all_files_read_in_full` | Three different things. A run can finish without checking every file, and check every file without reading all of each |
 | `drivenorm_version`, `extraction_version`, `schema` | Which program, and how it reads |
 | `baseline` | ID, time, number of files, files it misses |
-| `ruleset` | Hash of the rules, their number, all settings, and paths in rules that fit no file |
-| `coverage` | How many files are complete, partial, stale, unreadable, exempt, or of another type |
+| `ruleset` | Hash of the rules, their number, all settings, and paths in rules that fit no file, or several folders of one name |
+| `coverage` | How many files have which status, how many are of which other type, and for each file what became of each check |
 | `not_judged`, `too_common_to_report`, `limits` | What the findings do not cover, in all. Each file also has its own list |
 | `files` | Per file: ID, status, reason, modification time, scan time |
 | `findings` | Per finding: `finding_id`, file ID, level, basis, value, evidence, place, example |
@@ -80,12 +81,12 @@ A `finding_id` stays the same for as long as the file has the same deviation, ev
 
 Making one takes several requests, and any reply can get lost.
 
-1. **Look first.** The file carries the report ID as a property. If a finished report with this ID exists and its findings are unchanged, its link is returned. If someone edited it, it is left alone and a new one is made.
+1. **Look first.** The file carries the report ID as a property. If a finished report with this ID exists and every cell is as it was written, its link is returned. The times in it stay those of the first run, and are the only cells left out of the comparison. If someone edited it, it is left alone and a new one is made.
 2. **Create once.** After an unclear error the Drive is searched for the ID before anything is made again.
-3. **Unfinished until proven.** Its name starts with "INCOMPLETE" until every cell is written and read back.
+3. **Unfinished until proven.** Its name starts with "INCOMPLETE" until every cell is written and read back. The comparison is exact. Google's answer differs from what was sent in one way only: it leaves out empty cells at the end of a row and empty rows at the end of a tab. That was checked on a real report of 26,717 cells.
 4. **Finish later.** The same check finds an unfinished report and completes it.
 
-What remains: if Google makes the file but does not list it within 12 seconds, a second one is made. The unfinished one keeps its name.
+**What cannot be promised:** that there is never a second report. Google has no way to say "make this file only once". One computer saves one report at a time. But if Google makes the file and does not list it within 12 seconds, or if two computers save the same report at the same moment, there can be two. An unfinished one keeps its name.
 
 ## Errors from Google
 

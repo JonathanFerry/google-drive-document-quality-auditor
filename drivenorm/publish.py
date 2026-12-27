@@ -5,7 +5,11 @@ A report is made in steps that can each fail, so:
     lost reply the Drive is searched for that ID before anything is made again.
   - It is called INCOMPLETE until every row has been written and read back.
   - Running the same check again finishes an unfinished report, or gives the link of
-    the finished one.
+    the finished one. Then the times in it are those of the first run.
+
+Google can make a file and lose the reply, and it cannot be told to make a file only once.
+So no promise is made that there is never a second report: one computer saves one report at
+a time and looks before it makes one, but two computers can both look and find none.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from drivenorm.drive import (
     Drive,
     DriveError,
 )
-from drivenorm.report import tables
+from drivenorm.report import tables, without_times
 
 Rows = list[list[str]]
 
@@ -69,27 +73,47 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
 def _find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
     """The reports with this ID, the oldest first."""
     q = f"trashed = false and properties has {{ key='{REPORT_KEY}' and value='{report_id}' }}"
-    request = drive.drive.files().list(q=q, fields=f"files({FIELDS})", pageSize=10)
-    files = drive.execute(request).get("files", [])
-    return sorted(files, key=lambda f: (f.get("createdTime", ""), f["id"]))
+    files: list[dict[str, Any]] = []
+    token = None
+    while True:
+        request = drive.drive.files().list(
+            q=q, fields=f"nextPageToken,files({FIELDS})", pageSize=100, pageToken=token
+        )
+        answer = drive.execute(request)
+        files += answer.get("files", [])
+        token = answer.get("nextPageToken")
+        if not token:
+            return sorted(files, key=lambda f: (f.get("createdTime", ""), f["id"]))
+
+
+def _stored(drive: Drive, fid: str, title: str) -> Rows | None:
+    """What a tab holds, or None when there is no such tab any more."""
+    request = drive.sheets.spreadsheets().values().get(spreadsheetId=fid, range=f"'{title}'")
+    try:
+        rows: Rows = drive.execute(request).get("values", [])
+        return rows
+    except HttpError as error:
+        if error.resp.status == 400:
+            return None
+        raise
+
+
+def _trimmed(rows: Rows) -> Rows:
+    """The one way in which Google's answer differs from what was sent: it leaves out empty
+    cells at the end of a row, and empty rows at the end of a tab. Every other character
+    comes back as it was, and is compared as it is."""
+    rows = [r[: max((n + 1 for n, v in enumerate(r) if v != ""), default=0)] for r in rows]
+    while rows and not rows[-1]:
+        rows = rows[:-1]
+    return rows
 
 
 def _same(drive: Drive, fid: str, title: str, rows: Rows) -> bool:
-    """Is every cell there? Spaces and control characters are left out, because Google may
-    store them in another way."""
-
-    def plain(rows: Rows) -> Rows:
-        rows = [["Created"] if r[:1] == ["Created"] else r for r in rows]  # it is another run
-        cells = [["".join(c for c in v if c.isprintable() and c != " ") for v in r] for r in rows]
-        return [r[: max((n + 1 for n, v in enumerate(r) if v), default=0)] for r in cells]
-
-    request = drive.sheets.spreadsheets().values().get(spreadsheetId=fid, range=f"'{title}'!A1:Z")
-    try:
-        return plain(drive.execute(request).get("values", [])) == plain(rows)
-    except HttpError as error:
-        if error.resp.status == 400:  # there is no such tab any more
-            return False
-        raise
+    """Is this tab the same report, whenever each was made?"""
+    stored = _stored(drive, fid, title)
+    if stored is None:
+        return False
+    return without_times(title, _trimmed(stored)) == without_times(title, _trimmed(rows))
 
 
 def _create(drive: Drive, report_id: str, name: str, known: set[str]) -> dict[str, Any]:
@@ -145,7 +169,7 @@ def _fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
     change([_grid(sheet_ids[t], rows) for t, rows in tabs.items()])
     for title, rows in tabs.items():
         values = api.values()
-        drive.execute(values.clear(spreadsheetId=fid, range=f"'{title}'!A1:Z", body={}))
+        drive.execute(values.clear(spreadsheetId=fid, range=f"'{title}'", body={}))
         for start in range(0, len(rows), BATCH):
             drive.execute(
                 values.update(
@@ -155,7 +179,7 @@ def _fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
                     body={"values": rows[start : start + BATCH]},
                 )
             )
-        if not _same(drive, fid, title, rows):
+        if _trimmed(_stored(drive, fid, title) or []) != _trimmed(rows):
             raise DriveError(
                 f"The report's tab '{title}' is not what was sent. "
                 "Run the same check again to finish it"

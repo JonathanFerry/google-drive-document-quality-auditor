@@ -2,6 +2,30 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## 0.2.1 - 2026-12-27
+
+An independent audit of version 0.2.0 found eight weak points. This version fixes them. [Each one and its test](docs/testing.md#defects-found-by-the-audit-of-020)
+
+### You need to do something
+- Run `drivenorm learn --refresh` once. Folders are now told apart by their IDs, so every file has to be read again. Your sign-in and the list of reports are taken over.
+- Programs that read `--json` or `--csv`: the JSON is `drivenorm-report/2`, and the CSV has rows of three kinds, told apart by the column Level.
+
+### Fixed
+- Rules that together leave nothing allowed somewhere are refused, also when they only meet through wildcards. The message names a place where it goes wrong, and why.
+- A report is compared character by character with what was sent. Spaces and hidden characters used to be ignored. Control characters are written as visible codes.
+- Checking unchanged files again finds the report that exists, even if a file was read again in the meantime. The search looks at every page, and one computer saves one report at a time.
+- Two folders with the same name no longer count as one, for duplicate names, naming habits and the usual place of a file.
+- A CSV without findings says what was checked, with which result.
+- A database that cannot be opened, a full disk or damaged contents give a plain message.
+- The advice of a rule takes the other rules into account: with two fonts allowed and one of them forbidden here, it names the other.
+- Word shading, which is how Google Docs exports a highlight, is read as a highlight.
+- A double space in a file name no longer hides its separator.
+
+### Added
+- Coverage per file and per check, in every kind of report: complies, differs, not enough evidence, read in part, nothing to check, exempt, not for this type, not checked.
+- `path = "id:..."` in a rule or exemption means one folder or file, whatever it is called. If a path fits two folders of one name, the report says so.
+- A benchmark for every kind of rule in all six formats. [Results](docs/validation.md#are-your-rules-carried-out)
+
 ## 0.2.0 - 2026-12-27
 
 An audit of version 0.1 found results that could be out of date, wrongly counted or overstated. This version fixes them. [Each defect and its test](docs/testing.md#defects-found-by-the-audit-of-01)
