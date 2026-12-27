@@ -87,6 +87,11 @@ SOMEONE = (
 )
 
 
+LEFT = (
+    "{}, so the unfinished converted file '{}' was left where it is. Move it to the trash yourself"
+)
+
+
 @dataclass
 class Choice:
     """The decisions, checked, before anything is done."""
@@ -315,11 +320,33 @@ class Applier:
                          UNSURE if sent else STALE)  # fmt: skip
         return meta
 
+    def _look(self, fid: str, sent: bool = False) -> Callable[[], None]:
+        """For right before each request that reads a file, and before each new attempt.
+        ``sent``: it is read to see what became of a change."""
+        still_open = google.still_open(self.writer, fid)
+
+        def look() -> None:
+            try:
+                still_open()
+            except google.Stopped as error:
+                if sent:
+                    raise Failed(f"the change was sent, and what became of it could not be "
+                                 f"checked: {error}. {HISTORY}", UNSURE) from error  # fmt: skip
+                raise Failed(str(error), DEPENDS) from error
+
+        return look
+
+    def _load(self, meta: Json, sent: bool = False) -> Model:
+        return google.load(self.writer, meta, self._look(meta["id"], sent))
+
+    def _comments(self, fid: str, resolved: bool = False, sent: bool = False) -> dict[str, str]:
+        return google.comments(self.writer, fid, resolved, self._look(fid, sent))
+
     # -- content ------------------------------------------------------------------------
 
     def _content(self, fid: str, ids: list[str]) -> None:
         meta = self._open(fid, "canEdit")
-        model = google.load(self.writer, meta)
+        model = self._load(meta)
         sent = [i for i in ids if self.items[i].outcome == SENT]
         if sent:  # by a run that did not get to look
             items = [self.items[i] for i in sent]
@@ -363,7 +390,7 @@ class Applier:
         expected = model.expected(edits)
         if expected == model.fingerprint and any(e.what not in SIZES for e in edits):
             raise Failed("the change would make no difference")
-        notes = {} if isinstance(model, Book) else google.comments(self.writer, meta["id"])
+        notes = {} if isinstance(model, Book) else self._comments(meta["id"])
         results = f" {model.foretold(edits)}" if isinstance(model, Book) else ""
         self._set_all(ids, SENT, expected=expected + results)
         lost = False  # an attempt that may still arrive
@@ -376,7 +403,7 @@ class Applier:
                 refused = isinstance(error, HttpError) and error.resp.status not in SERVER_ERRORS
                 if isinstance(error, DriveError) and not isinstance(error, ConnectionLost):
                     raise
-                after = google.load(self.writer, meta)
+                after = self._load(meta, sent=True)
                 if self._landed(after, [self.items[i] for i in ids]):
                     break
                 if after.fingerprint != model.fingerprint:
@@ -397,7 +424,7 @@ class Applier:
                 lost = True
                 model = after  # nothing was changed, so ask again
                 continue
-            after = google.load(self.writer, meta)
+            after = self._load(meta, sent=True)
             break
         self.touched[meta["id"]] = meta["id"]
         landed = self._landed(after, [self.items[i] for i in ids])
@@ -408,7 +435,7 @@ class Applier:
         if not landed:
             raise Failed(f"after the change the file is not exactly as expected. {HISTORY}",
                          UNSURE)  # fmt: skip
-        if not isinstance(after, Book) and google.comments(self.writer, meta["id"]) != notes:
+        if not isinstance(after, Book) and self._comments(meta["id"], sent=True) != notes:
             raise Failed(f"after the change its open comments are not the same. {HISTORY}",
                          UNSURE)  # fmt: skip
         self._settle(meta, after, ids, outcome)
@@ -434,7 +461,7 @@ class Applier:
             google.Stopped,
         ) as error:  # someone typed there, and that counts
             raise stays from error
-        after = google.load(self.writer, meta)
+        after = self._load(meta, sent=True)
         if after.fingerprint != before.expected(others):
             raise stays
         if isinstance(after, Book) and after.side_effects(before, others, always=True):
@@ -602,7 +629,7 @@ class Applier:
                           "that are left")  # fmt: skip
             return
         self._open(p.file_id, "canTrash")  # it may be in another folder by now
-        data, why, facts = self.planner.convertible(source, self.writer)
+        data, why, facts = self.planner.convertible(source, self.writer, self._look(p.file_id))
         if source.get("md5Checksum") != p.state:
             raise Failed(CHANGED, STALE)
         if why or facts is None:
@@ -614,9 +641,11 @@ class Applier:
             new = self._stage(item, source, name, data)
             staged = Conversion(item.id, p.file_id, new["id"], "staged")
             self.ledger.set_conversion(staged)
-            model = google.load(self.writer, new)
+            model = self._load(new)
             self.ledger.set_conversion(replace(staged, content=_seal(model)))
-            wrong = office.differences(facts, data, google.raw(self.writer, new), new)
+            wrong = office.differences(
+                facts, data, google.raw(self.writer, new, self._look(new["id"])), new
+            )
             if new.get("parents") != source.get("parents"):
                 wrong.append("the folder")
             if wrong:
@@ -695,8 +724,7 @@ class Applier:
                 return (f"the Office file is gone or in the trash, so '{now['name']}' was kept. To "
                         "use it, take 'CONVERTING' out of its name")  # fmt: skip
             why = self._why_not(now, "canTrash")
-            return why and (f"{why}, so the unfinished converted file '{now['name']}' was left "
-                            "where it is. Move it to the trash yourself")  # fmt: skip
+            return why and LEFT.format(why, now["name"])
 
         self._last(lambda: google.trash(self.writer, fid, look))
 
@@ -787,14 +815,18 @@ class Applier:
         if made:
             known.add(made.content.partition(" ")[0])
         try:
-            if google.load(self.writer, meta).fingerprint in known - {""}:
+            if self._load(meta).fingerprint in known - {""}:
                 return True
             source = None if read else google.details(self.writer, fid)
             if source is None:
                 return False
-            data = self.writer.execute(self.writer.drive.files().get_media(fileId=fid))
+            request = self.writer.drive.files().get_media(fileId=fid)
+            data = self.writer.execute(request, before=self._look(fid))
             facts = office.read(source, data, self.planner.drive.max_rows)
-            return not office.differences(facts, data, google.raw(self.writer, meta), meta)
+            now = google.raw(self.writer, meta, self._look(meta["id"]))
+            return not office.differences(facts, data, now, meta)
+        except Failed as error:  # one of the two left My Drive
+            raise Failed(LEFT.format(error, meta["name"])) from error
         except DriveError:
             raise
         except HttpError as error:
@@ -850,7 +882,7 @@ class Applier:
             why = "it is in another folder"
         elif new["name"] not in (name, STAGED + name):
             why = "it has another name"
-        if not why and _seal(google.load(self.writer, new)) != made.content:
+        if not why and _seal(self._load(new)) != made.content:
             why = "its content is not what was checked"
         if why:
             raise Failed(f"{SOMEONE.format(new['name'])} ({why})")
@@ -899,7 +931,12 @@ class Applier:
             self._drop(item, "gone before it was finished")
             raise Failed("the converted file is gone. The Office file was kept")
         why = self._why_not(source, "canTrash")
-        noted = google.comments(self.writer, p.file_id, resolved=True)
+        noted = {}
+        if not why:
+            try:
+                noted = self._comments(p.file_id, resolved=True)
+            except Failed as error:
+                why = str(error)
         if source.get("md5Checksum") != p.state or source.get("shared") or noted:
             why = why or CHANGED
         if new.get("parents") != source.get("parents"):

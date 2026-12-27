@@ -52,13 +52,20 @@ def details(drive: Drive, fid: str) -> Json | None:
         raise
 
 
+def outside(drive: Drive, meta: Json | None) -> str:
+    """Why this file must not even be read, or ""."""
+    if meta is None:
+        return "the file is gone or in the trash"
+    return drive.why_outside(meta).replace("it ", "the file ", 1)
+
+
 def why_not(drive: Drive, meta: Json | None, capability: str) -> str:
     """Why this file must be left alone, or ""."""
     if meta is None or meta.get("trashed"):
         return "the file is gone or in the trash"
-    why = drive.why_outside(meta)
+    why = outside(drive, meta)
     if why:
-        return why.replace("it ", "the file ", 1)
+        return why
     if any(r.get("readOnly") for r in meta.get("contentRestrictions", [])):
         return "the file is locked"
     if not meta.get("capabilities", {}).get(capability):
@@ -142,6 +149,12 @@ def _stop(writer: Drive, fid: str, look: Look) -> None:
     why = look(details(writer, fid))
     if why:
         raise Stopped(why)
+
+
+def still_open(drive: Drive, fid: str) -> Callable[[], None]:
+    """For right before each request that reads a file, and before each new attempt: is it still
+    in the person's own My Drive? If not, ``Stopped``."""
+    return lambda: _stop(drive, fid, lambda meta: outside(drive, meta))
 
 
 def _change(writer: Drive, fid: str, look: Look, done: Callable[[Json], bool], body: Json,
@@ -228,7 +241,8 @@ def _still_say(writer: Drive, fid: str, texts: dict[str, str]) -> bool:
     for n in range(0, len(places), LOOKED_UP):
         some = places[n : n + LOOKED_UP]
         answer = writer.execute(writer.sheets.spreadsheets().values().batchGet(
-            spreadsheetId=fid, ranges=some, valueRenderOption="FORMULA"))  # fmt: skip
+            spreadsheetId=fid, ranges=some, valueRenderOption="FORMULA"),
+            before=still_open(writer, fid))  # fmt: skip
         for place, held in zip(some, answer.get("valueRanges", []), strict=True):
             if held.get("values", [[""]])[0][0] != texts[place]:
                 return False

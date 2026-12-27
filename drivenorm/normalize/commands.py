@@ -441,7 +441,11 @@ def _spot_left(session: Session, item: Item, meta: Json, applier: Applier) -> st
     """Is this very place still as it was? Others with the same value may stay: each is told
     by what is known of it, and the one that nothing accounts for is this one."""
     p = item.proposal
-    model = google.load(session.drive, meta)
+
+    def look() -> None:
+        session.drive.still_mine(meta["id"])
+
+    model = google.load(session.drive, meta, look)
     spots = model.spots(p.check, p.value, p.wanted)
     others = {i.proposal.content for i in applier.items.values()
               if i.id != item.id and i.outcome != REPLACED

@@ -252,10 +252,11 @@ class Planner:
                 yield make.content(f, wanted, spot, found, content, converting=True)
 
     def convertible(
-        self, meta: Json, drive: Drive | None = None
+        self, meta: Json, drive: Drive | None = None, look: Callable[[], None] | None = None
     ) -> tuple[bytes, str, office.Texts | None]:
-        """(contents, why not, what was read) of an Office file."""
-        look = None if drive else self._look(meta["id"])
+        """(contents, why not, what was read) of an Office file. ``look`` is done right before
+        each request that reads it."""
+        look = look or self._look(meta["id"])
         drive = drive or self.drive
         why = why_not(drive, meta, "canTrash")
         if not why and meta.get("shared"):
