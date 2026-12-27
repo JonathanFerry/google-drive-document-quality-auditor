@@ -24,6 +24,7 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | Every defect found | A test that failed before the repair | `test_scope_review`, `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review`, `test_fifth_audit`, `test_sixth_review`, `test_sixth_writes` |
 | Which files count | Every way of leaving My Drive, unclear answers, and every request that changes a file | `test_scope` |
 | Waiting files, and this tool's own Sheets | A file leaves between the listing and its turn, in every way, for every kind of file and before each part of a spreadsheet. The Sheets leave before, during and at the end of a run | `test_queue_scope` |
+| What `review` reads | Each request for a document, spreadsheet, presentation or Office file, and for its comments, comes right after a look at owner and folders, also in a new attempt | `test_review_reads` |
 | Requests for this tool's own Sheets | Each one, to read or to write, comes right after a look at owner and folders. The Sheet leaves after the first, second and later requests | `test_own_sheets` |
 | Links in a report | What Google holds as the link of each cell after all requests: tab, heading, cell, slide, or the file | `test_own_sheets` |
 | Releases | Each required job missing, running, failed, skipped or cancelled, runs of other commits, no answer | `test_release` |
@@ -46,6 +47,12 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defect found after 0.5.2
+
+| Defect | Tests |
+|---|---|
+| `review` looked at owner and folders once, and not again before its other requests and new attempts. Of the 60 tests in `test_review_reads`, 53 fail with the code of 0.5.2 | `test_a_file_that_leaves_before_a_new_attempt_is_not_read`, `test_a_folder_that_leaves_between_two_reads`, `test_a_spreadsheet_that_leaves_before_its_cells_are_read` |
 
 ## Defects found by the audit of 0.5.1
 
