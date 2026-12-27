@@ -27,6 +27,7 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | Each kind of requirement | Kept to, broken, approved, rejected, and the exceptions. [What is covered](requirements.md) | `test_requirements` |
 | Replacing characters | What becomes what, and what is left alone because it may mean something else | `test_words` |
 | The plan for real Google | Carried out in the simulation, to see that its script and its steps work | `test_live_plan` |
+| Saving | The program waits until the disk has what was saved. The other tests don't wait, because Windows needs too long for it | `test_durability` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
 To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 142 of 160. Some of the remaining changes make no difference to any result.

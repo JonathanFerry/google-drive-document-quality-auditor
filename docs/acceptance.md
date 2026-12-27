@@ -37,7 +37,7 @@ pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 | **Privacy** | [below](#the-search-for-private-data) | passed, with one remark |
 | **CI** on Linux (Python 3.11 to 3.14), macOS and Windows, package, oldest dependencies, known vulnerabilities | [the runs](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml) | see there |
 
-**Tests:** 1,871, all passed, on macOS with Python 3.12 and 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package (two of them need a checkout and are skipped there). They cover 95.8% of the code, branches included. CI asks for 95%.
+**Tests:** 1,873, all passed, on macOS with Python 3.12 and 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package (two of them need a checkout and are skipped there). They cover 95.8% of the code, branches included. CI asks for 95%.
 
 **Interruptions:** a conversion with other changes was cut off at every single request (78 for Word, 84 for Excel): before and after Google acted, and with server errors and refusals. After that the decisions were kept, or changed. In 1,692 such runs with the final code every review could be finished, no file was lost, nothing was changed twice, nothing that had been rejected was in a finished file, and the baseline was whole. That was a check by hand and is not part of the test suite. PowerPoint was not in it.
 

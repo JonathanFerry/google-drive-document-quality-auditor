@@ -75,6 +75,7 @@ disallow_untyped_calls = false  # google-auth has types, but not for these calls
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 60
+markers = ["waits_for_the_disk: the databases save as they do for a person"]
 filterwarnings = ["error", "ignore::DeprecationWarning:google.*", "ignore::DeprecationWarning:httplib2.*"]
 
 [tool.coverage.run]
