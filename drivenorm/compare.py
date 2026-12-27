@@ -1,19 +1,33 @@
-"""Compare a file with a person's rules, then with the baseline of their Drive."""
+"""Compare a file with a person's rules, then with the baseline of their Drive.
+
+Only a rule can make something "to fix". What the baseline finds is unusual, which
+is not the same as wrong, so it is never more than "to review".
+"""
 
 from __future__ import annotations
 
-from collections import defaultdict
+import hashlib
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
-from fnmatch import fnmatchcase
+from dataclasses import dataclass, field
 
-from drivenorm.baseline import Baseline
+from drivenorm.baseline import Baseline, Norm
 from drivenorm.facts import FileFacts
-from drivenorm.features import COLOR, FOLDER, PRESENCE, learned_value
+from drivenorm.features import COLOR, FOLDER, PRESENCE, learned_value, tracks
+from drivenorm.rules import Rules, matches
 
 KIND_NAMES = {"doc": "Google Docs", "sheet": "Google Sheets", "slide": "Google Slides files"}
 SINGULAR = {"doc": "Google Doc", "sheet": "Google Sheet", "slide": "Google Slides file"}
 LEVELS = ("fix", "review", "info")
+RULE, LEARNED, NOTE = "your rule", "baseline", "note"
+# Why the baseline says nothing about something in a file.
+FEW = "too few comparable files"
+MIXED = "no clear habit"
+COMMON = "too common to be unusual"
+AGAINST = "your rule forbids the usual value"
+MISPLACED = "the file belongs in another folder"
+ELSEWHERE = "its folder is not in your Drive"
+TOP = "the top of the Drive"
 
 
 @dataclass(frozen=True)
@@ -29,6 +43,37 @@ class Finding:
     where: str = ""
     snippet: str = ""
     url: str = ""
+    file_id: str = ""
+    modified: str = ""
+    value: str = ""  # what was found, without the count
+
+    @property
+    def finding_id(self) -> str:
+        """The same in every run, as long as the file still has the same deviation."""
+        parts = (self.file_id or f"{self.folder}/{self.name}", self.feature, self.value, self.basis)
+        return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class Gap:
+    """Something in a file that was not judged. Silence would look like "nothing wrong"."""
+
+    track: str
+    why: str
+    value: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{self.track}: {self.value}" if self.value else self.track
+
+    def __str__(self) -> str:
+        return f"{self.label}: {self.why}"
+
+
+@dataclass
+class Verdict:
+    findings: list[Finding] = field(default_factory=list)
+    gaps: list[Gap] = field(default_factory=list)
 
 
 def percent(share: float) -> str:
@@ -42,6 +87,12 @@ def percent(share: float) -> str:
 
 def files(n: int, kind: str) -> str:
     return f"{n:,} {SINGULAR[kind] if n == 1 else KIND_NAMES[kind]}"
+
+
+def share(n: int, total: int, kind: str) -> str:
+    """'39 of 40 comparable Google Docs (98%)'. Comparable: not this file, not exempt,
+    read, and showing the feature. A share is never given without its numbers."""
+    return f"{n:,} of {total:,} comparable {KIND_NAMES[kind]} ({percent(n / total)})"
 
 
 BY_CHARACTER = {"font", "body text size", "text color", "highlight color"}
@@ -59,23 +110,27 @@ class _File:
 
     def __init__(self, facts: FileFacts, baseline: Baseline) -> None:
         self.facts, self.baseline, self.rules = facts, baseline, baseline.rules
+        self.gaps: list[Gap] = []
+
+    def exempt(self, check: str) -> bool:
+        return self.rules.exempt(self.facts.path, check)
 
     def finding(self, level: str, feature: str, found: str, evidence: str, advice: str,
                 basis: str, value: str = "") -> Finding:  # fmt: skip
         f = self.facts
         where, snippet = f.examples.get(feature, {}).get(value, ("", ""))
         return Finding(f.name, f.folder, level, feature, found, evidence, advice, basis, where,
-                       snippet, f.url)  # fmt: skip
+                       snippet, f.url, f.file_id, f.modified, value or found)  # fmt: skip
 
     def said(self, feature: str, value: str, n: int) -> str:
         return f"{value} ({amount(feature, self.facts.kind, n)})"
 
     def all(self) -> Iterator[Finding]:
-        if not self.facts.is_google:
+        if not self.facts.is_google and not self.exempt("file format"):
             yield self.format()
-        thin: list[str] = []
-        for feature in self.facts.counts:
-            if self.rules.exempt(self.facts.path, feature):
+        place = [] if self.exempt("location") else list(self.place())
+        for feature, values in self.facts.counts.items():
+            if self.exempt(feature):
                 continue
             rules = self.rules.find(self.facts.kind, self.facts.path, feature)
             if rules:
@@ -84,48 +139,48 @@ class _File:
             if any(r.allowed is not None for r in rules):
                 continue
             if feature in FOLDER:
-                yield from self.name_style()
-            elif self.baseline.total(self.facts.kind, feature) < self.rules.settings.min_files:
-                thin.append(feature)
-            else:
-                yield from self.by_baseline(feature)
-        yield from self.place()
-        if thin:
-            kind = KIND_NAMES[self.facts.kind]
-            few = f"Fewer than {self.rules.settings.min_files} other {kind} to compare with"
-            yield self.finding("info", "not enough to judge", ", ".join(sorted(thin)), few, "",
-                               "note")  # fmt: skip
+                if place:  # the names of a folder it is not at home in say nothing
+                    self.gaps.append(Gap(feature, MISPLACED))
+                else:
+                    yield from self.name_style()
+                continue
+            for track, part in tracks(feature, values).items():
+                yield from self.by_baseline(feature, track, part)
+        yield from place
         for note in self.facts.notes:
             yield self.finding("info", "not fully checked", note, "", "Check the rest yourself",
-                               "note")  # fmt: skip
+                               NOTE)  # fmt: skip
 
     def format(self) -> Finding:
         f = self.facts
         same = self.baseline.formats[f.format]
         google = self.baseline.formats[SINGULAR[f.kind].removesuffix(" file")]
         evidence = (
-            f"Your Drive has {same or 'no'} other {f.format} file{'' if same == 1 else 's'} "
+            f"Your baseline has {same or 'no'} other {f.format} file{'' if same == 1 else 's'} "
             f"and {files(google, f.kind)}"
         )
-        convert = google > same
-        advice = f"Convert it to a {SINGULAR[f.kind]}" if convert else ""
+        total, settings = google + same, self.rules.settings
+        convert = total >= settings.min_files and google / total >= settings.norm_share
+        advice = f"Consider converting it to a {SINGULAR[f.kind]}" if convert else ""
         return self.finding("review" if convert else "info", "file format", f.format, evidence,
-                            advice, "baseline")  # fmt: skip
+                            advice, LEARNED if convert else NOTE)  # fmt: skip
 
     def by_rule(self, feature: str) -> Iterator[Finding]:
         kind = self.facts.kind
         rules = self.rules.find(kind, self.facts.path, feature)
-        for value, n in self.facts.counts[feature].most_common():
+        for value, n in _by_count(self.facts.counts[feature]):
             broken = next((r for r in rules if r.breaks(value)), None)
             if not broken:
                 continue
-            total = self.baseline.total(kind, feature)
-            using = self.baseline.files_using[kind, feature][learned_value(feature, value)]
             evidence = "Your rule"
-            if total and feature not in COLOR and feature not in FOLDER:
-                evidence += f"; {using:,} of {files(total, kind)} also have this"
+            if feature not in COLOR and feature not in FOLDER:
+                (track,) = tracks(feature, {value: n})
+                total = self.baseline.total(kind, track)
+                using = self.baseline.using(kind, track, learned_value(feature, value))
+                if total:
+                    evidence += f"; {share(using, total, kind)} also have this"
             yield self.finding(broken.level, feature, self.said(feature, value, n), evidence,
-                               broken.advice or self.rule_advice(broken.allowed), "your rule",
+                               broken.advice or self.rule_advice(broken.allowed), RULE,
                                value)  # fmt: skip
 
     @staticmethod
@@ -134,92 +189,154 @@ class _File:
             return "Change it"
         return f"Use {' or '.join(allowed)}" if allowed else "Remove it"
 
-    def by_baseline(self, feature: str) -> Iterator[Finding]:
+    def by_baseline(self, feature: str, track: str, values: Counter[str]) -> Iterator[Finding]:
         kind = self.facts.kind
-        norm = self.baseline.norm(kind, feature)
-        if norm is None:
-            return  # this Drive has no single habit here
-        usual, share = norm
         rules = self.rules.find(kind, self.facts.path, feature)
-        if any(r.breaks(usual) for r in rules):
-            return  # the common habit is the wrong one, so it is no measure for the rest
-        total = files(self.baseline.total(kind, feature), kind)
-        rare = self.rules.settings.rare_share
-        for value, n in self.facts.counts[feature].most_common():
+        if all(any(r.breaks(value) for r in rules) for value in values):
+            return  # already reported
+        norm = self.baseline.norm(kind, track)
+        if norm is None:
+            self.gaps.append(self.no_norm(track, self.baseline.total(kind, track),
+                                          self.rules.settings.min_files))  # fmt: skip
+            return
+        if any(r.breaks(norm.value) for r in rules):
+            self.gaps.append(Gap(track, AGAINST))  # so it is no measure for the rest
+            return
+        most = share(norm.files, norm.total, kind)
+        for value, n in _by_count(values):
             if any(r.breaks(value) for r in rules):
                 continue  # already reported
-            learned = learned_value(feature, value)
             if feature in PRESENCE:
-                having = 1 - share
-                if having <= rare:
-                    evidence = f"{percent(share)} of your other {total} have none"
-                    yield self.finding("review", feature, self.said(feature, value, n), evidence,
-                                       "Remove or fix it, unless it is deliberate", "baseline",
+                if self.baseline.is_rare(norm.total - norm.files, norm.total):
+                    yield self.finding("review", feature, self.said(feature, value, n),
+                                       f"{most} have none",
+                                       "Remove or fix it, unless it is deliberate", LEARNED,
                                        value)  # fmt: skip
+                else:
+                    self.gaps.append(Gap(track, COMMON))
                 continue
-            used = self.baseline.share_using(kind, feature, learned)
-            if learned != usual and used <= rare:
-                evidence = (
-                    f"{percent(share)} of your other {total} mainly use {usual}; "
-                    f"{percent(used)} use {learned}"
-                )
-                yield self.finding("review", feature, self.said(feature, value, n), evidence,
-                                   f"Use {usual}, unless this is deliberate", "baseline",
+            learned = learned_value(feature, value)
+            used = self.baseline.using(kind, track, learned)
+            if learned == norm.value:
+                continue
+            if not self.baseline.is_rare(used, norm.total):
+                self.gaps.append(Gap(track, COMMON, learned))
+            else:
+                others = "none use" if not used else "1 uses" if used == 1 else f"{used:,} use"
+                evidence = f"{most} mainly use {norm.value}; {others}"
+                yield self.finding("review", feature, self.said(feature, value, n),
+                                   f"{evidence} {learned}",
+                                   f"Use {norm.value}, unless this is deliberate", LEARNED,
                                    value)  # fmt: skip
 
+    @staticmethod
+    def no_norm(track: str, total: int, needed: int) -> Gap:
+        return Gap(track, FEW if total < needed else MIXED)
+
+    def clear(self, track: str, norm: Norm | None, values: Counter[str]) -> Norm | None:
+        """The habit of a folder or category. When there is none, that is a gap."""
+        if norm is None:
+            needed = self.rules.settings.min_folder_files
+            self.gaps.append(self.no_norm(track, values.total(), needed))
+        return norm
+
     def name_style(self) -> Iterator[Finding]:
-        norm = self.baseline.folder_norm(self.facts.folder) if self.facts.in_drive else None
+        if not self.facts.placed:
+            self.gaps.append(Gap("name style", ELSEWHERE))
+            return
+        folder = self.facts.folder
+        norm = self.clear("name style", self.baseline.folder_norm(folder),
+                          self.baseline.folder_styles[folder])  # fmt: skip
         (style,) = self.facts.counts["name style"]
-        if norm and norm[0] != style:
-            usual, n, total = norm
-            evidence = f"{n:,} of the {total:,} other files in this folder are named '{usual}'"
+        if norm and norm.value != style:
+            evidence = (
+                f"{norm.files:,} of the {norm.total:,} other files in this folder are named "
+                f"'{norm.value}'"
+            )
             yield self.finding("review", "name style", style, evidence,
-                               f"Rename it to match '{usual}'", "baseline", style)  # fmt: skip
+                               f"Rename it to match '{norm.value}', unless this is deliberate",
+                               LEARNED, style)  # fmt: skip
 
     def place(self) -> Iterator[Finding]:
         f = self.facts
-        here = (f.folder or "the top of the Drive") if f.in_drive else "not in your Drive yet"
-        wanted = [p.folder for p in self.rules.places if fnmatchcase(f.name, p.name)]
+        here = (f.folder or TOP) if f.in_drive else "not in your Drive yet"
+        wanted = [p.folder for p in self.rules.places if matches(f.name, p.name)]
         if wanted:
-            if not (f.in_drive and any(fnmatchcase(f.folder, folder) for folder in wanted)):
+            if not (f.in_drive and any(matches(f.folder, folder) for folder in wanted)):
                 yield self.finding("fix", "location", here, "Your rule",
-                                   f"Put it in {' or '.join(wanted)}", "your rule")  # fmt: skip
+                                   f"Put it in {' or '.join(wanted)}", RULE)  # fmt: skip
             return
-        if self.rules.exempt(f.path, "name style"):
+        if f.in_drive and not f.placed:
+            self.gaps.append(Gap("location", ELSEWHERE))
             return
-        home = self.baseline.home_of(f.category) if f.category else None
-        if home and (home[0] != f.folder or not f.in_drive):
-            folder, n, total = home
-            where = folder or "the top of the Drive"
-            evidence = f"{n:,} of your {total:,} other '{f.category}: …' files are in {where}"
-            yield self.finding("review", "location", here, evidence, f"Put it in {where}",
-                               "baseline")  # fmt: skip
-        elif f.in_drive and not f.folder and len(self.baseline) >= self.rules.settings.min_files:
+        home = None
+        if f.category:
+            home = self.clear("location", self.baseline.home_of(f.category),
+                              self.baseline.category_folders[f.category])  # fmt: skip
+        if home and (home.value != f.folder or not f.in_drive):
+            where = home.value or TOP
+            evidence = (
+                f"{home.files:,} of your {home.total:,} other '{f.category}: …' files are in "
+                f"{where}"
+            )
+            yield self.finding("review", "location", here, evidence,
+                               f"Consider putting it in {where}", LEARNED)  # fmt: skip
+        elif f.in_drive and not f.folder:
             loose = self.baseline.folders[""]
             total = sum(self.baseline.folders.values())
-            if total and loose / total <= self.rules.settings.rare_share:
+            if total < self.rules.settings.min_files:
+                self.gaps.append(Gap("location", FEW))
+            elif not self.baseline.is_rare(loose, total):
+                self.gaps.append(Gap("location", COMMON, TOP))
+            else:
                 evidence = f"{total - loose:,} of your {total:,} other files are in a folder"
-                yield self.finding("review", "location", here, evidence, "Move it to a folder",
-                                   "baseline")  # fmt: skip
+                yield self.finding("review", "location", here, evidence,
+                                   "Consider moving it to a folder", LEARNED)  # fmt: skip
 
 
-def compare(facts: FileFacts, baseline: Baseline, *, thin: bool = True) -> list[Finding]:
-    """``thin=False`` leaves out "not enough to judge", which would repeat for every file."""
+def _by_count(values: Counter[str]) -> list[tuple[str, int]]:
+    """Most common first; ties in alphabetical order, so a report is the same every time."""
+    return sorted(values.items(), key=lambda pair: (-pair[1], pair[0]))
+
+
+def judge(facts: FileFacts, baseline: Baseline) -> Verdict:
+    if baseline.rules.exempt(facts.path):
+        return Verdict()
     with baseline.without(facts.file_id):
-        found = [
-            f for f in _File(facts, baseline).all() if thin or f.feature != "not enough to judge"
-        ]
-    return sorted(found, key=lambda f: LEVELS.index(f.level))
+        file = _File(facts, baseline)
+        found = sorted(file.all(), key=lambda f: LEVELS.index(f.level))
+    return Verdict(found, sorted(set(file.gaps), key=str))
 
 
-def duplicate_names(targets: Iterable[FileFacts]) -> list[Finding]:
-    """Files of one kind with the same name in the same folder."""
+def not_judged(facts: FileFacts, gaps: Iterable[Gap]) -> list[Finding]:
+    """The gaps of one file as notes, one for each reason."""
+    by_reason: defaultdict[str, list[str]] = defaultdict(list)
+    for gap in gaps:
+        by_reason[gap.why].append(gap.label)
+    return [
+        Finding(facts.name, facts.folder, "info", "not judged", ", ".join(labels),
+                why[0].upper() + why[1:], "", NOTE, url=facts.url, file_id=facts.file_id,
+                modified=facts.modified, value=why)
+        for why, labels in sorted(by_reason.items())
+    ]  # fmt: skip
+
+
+def compare(facts: FileFacts, baseline: Baseline) -> list[Finding]:
+    """The findings of one file, with what was not judged."""
+    verdict = judge(facts, baseline)
+    return verdict.findings + not_judged(facts, verdict.gaps)
+
+
+def duplicate_names(targets: Iterable[FileFacts], rules: Rules) -> list[Finding]:
+    """Files of one kind with the same name in the same folder of the Drive."""
     groups: defaultdict[tuple[str, str], list[FileFacts]] = defaultdict(list)
     for f in targets:
-        groups[f.path.casefold(), f.kind].append(f)
+        exempt = rules.exempt(f.path) or rules.exempt(f.path, "duplicate name")
+        if f.placed and not exempt:
+            groups[f.path.casefold(), f.kind].append(f)
     return [
         Finding(f.name, f.folder, "review", "duplicate name", f"{len(group)} files",
-                "They have the same name and folder", "Rename or remove the extra copies", "note",
-                url=f.url)
+                "They have the same name and folder", "Check whether each one is needed", NOTE,
+                url=f.url, file_id=f.file_id, modified=f.modified, value="duplicate")
         for group in groups.values() if len(group) > 1 for f in group
     ]  # fmt: skip

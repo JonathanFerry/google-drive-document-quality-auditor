@@ -48,6 +48,7 @@ class CellScan:
         note: str = "",
         error: bool = False,
         checkbox: bool = False,
+        number: bool = False,
     ) -> None:
         add, where = self.facts.add, self.where(row, column)
         if note and IMPORT_NOTE in note.lower():
@@ -68,7 +69,8 @@ class CellScan:
         if error:
             add("error cell", text.strip(), where=where, snippet=text)
         elif not checkbox:
-            scan_text(self.facts, text, where)
+            if not number:  # the "-" in -5 or 2026-01-31 is no habit of writing
+                scan_text(self.facts, text, where)
             self.columns[column].append((row, text.strip()))
 
     def _used(self, row: int, column: int) -> None:

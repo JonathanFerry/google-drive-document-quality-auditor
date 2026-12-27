@@ -1,0 +1,71 @@
+# Usage
+
+## Set up Google access (once, about 10 minutes)
+
+1. In a [Google Cloud project](https://console.cloud.google.com/apis/credentials) of your own, turn on the Drive, Docs, Sheets and Slides APIs.
+2. Make an OAuth client of the type "Desktop app" and download its file.
+3. Run `drivenorm login CLIENT_FILE`, and tick both boxes on Google's page.
+
+[What the two permissions allow](security.md#google-permissions)
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `login CLIENT_FILE` | Signs in to Google. |
+| `learn` | Reads your Drive and records the baseline. If a file could not be read, nothing is recorded, unless you add `--allow-incomplete`. |
+| `learn --refresh` | Replaces the baseline, for example after a cleanup. With unread files the old one stays, in the same way. |
+| `baseline` | Shows what counts as normal, in plain words. |
+| `rules FILE` | Shows what your list, or a `.toml` rules file, means. |
+| `rules FILE --save` | Uses those rules from now on. The earlier ones are kept as a dated copy, and their settings and exemptions stay in force. If a line was not understood, nothing is saved unless you add `--accept-partial`. |
+| `features` | Lists everything that is checked. |
+| `check TARGET...` | Checks Drive links, or `.docx`, `.xlsx` and `.pptx` files on this computer. |
+| `check --folder PATH` | Checks one folder and its subfolders. |
+| `check --all` | Checks all files you own. |
+| `demo` | Shows a report on made-up files. Needs no account. |
+
+`--csv` and `--json` never replace an existing file, so your notes in an earlier report are safe.
+
+Options of `check`:
+
+| Option | What it does |
+|---|---|
+| `--csv FILE` | One row per finding, for a spreadsheet program. |
+| `--json FILE` | The full record, for another program. [What is in it](architecture.md#the-record-of-an-audit) |
+| `--sheet` | A new Google Sheet with the tabs Findings, Files and About. |
+| `--shared` | Allows a link to a file that belongs to someone else. Without it, only your own files are read. |
+| `--max-rows N` | Reads the first N rows of each spreadsheet tab (default 5000). Also for `learn`. |
+
+The first `check` without a baseline records one.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, and every file was read. Findings do not change the code. |
+| 1 | Done, but incomplete: a file could not be read, or a line was not understood. |
+| 2 | Something for you to put right. The message says what. |
+| 3 | An unexpected answer from Google. |
+| 130 | Stopped with Ctrl-C. |
+
+## Rules in your own words
+
+One rule per line, in a text file ([example](../examples/my-rules.txt)):
+
+```text
+Use Georgia in Docs
+Replace em dash with -
+Files named "Invoice: *" belong in "Records/Invoices"
+```
+
+This is pattern matching on your own computer, not an AI model. A line has to start with a word such as Use, Replace, Remove or Change, give one instruction, and hold only words the program knows. Anything else, such as a limit ("unless", "except", "in headings"), is listed as not understood and never used. Always run it without `--save` first and read what each line became.
+
+For settings, exemptions and rules for one folder, write the [rules file](../examples/rules.toml) yourself. `drivenorm rules FILE.toml` checks it.
+
+## When something goes wrong
+
+- **Interrupted, offline or over Google's limits:** run the same command again. Files that were read are not read again.
+- **A report in Drive is called "INCOMPLETE - ...":** it was cut off. Run the same check again; if your files did not change in between, it finishes that report, and otherwise it makes a new one. You can delete the unfinished one.
+- **"Your baseline was recorded by another version":** run `drivenorm learn --refresh`.
+- **"The file is damaged or in use":** the message names the file. Move it away and run `drivenorm learn`. Only the scan is lost, and your rules are in another file.
+- **To start over or to remove everything:** delete `~/.config/drivenorm`, and remove the access under "Third-party apps" in your Google account.

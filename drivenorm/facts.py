@@ -7,6 +7,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 SNIPPET_LENGTH = 80
+# Your files can be in a folder that someone shared with you. That is not the top of yours,
+# and two such files need not be in the same folder.
+OUTSIDE = "(outside My Drive)"
 
 
 def clip(text: str, length: int = SNIPPET_LENGTH) -> str:
@@ -49,10 +52,20 @@ class FileFacts:
         return self.path.removesuffix(self.name).rstrip("/")
 
     @property
+    def placed(self) -> bool:
+        """Is it in a folder that can be compared with others?"""
+        return self.in_drive and not (self.path + "/").startswith(f"{OUTSIDE}/")
+
+    @property
     def category(self) -> str:
         """'Invoice' in 'Invoice: March'."""
         head, colon, _ = self.name.partition(": ")
         return head if colon else ""
+
+    @property
+    def partial(self) -> bool:
+        """Something in the file was not read, so "it has none" cannot be said of it."""
+        return bool(self.notes)
 
     @property
     def is_google(self) -> bool:

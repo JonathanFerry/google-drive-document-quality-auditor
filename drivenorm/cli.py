@@ -1,12 +1,18 @@
-"""Command line: login, learn, baseline, rules, features, check, demo."""
+"""Command line: login, learn, baseline, rules, features, check, demo.
+
+Exit codes: 0 done; 1 done, but something could not be read or understood; 2 something
+for you to put right; 3 an unexpected answer from Google; 130 stopped with Ctrl-C.
+"""
 
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
+import warnings
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -14,14 +20,23 @@ from googleapiclient.errors import HttpError
 
 import drivenorm
 from drivenorm import report
+from drivenorm.audit import run_audit
 from drivenorm.baseline import Baseline
-from drivenorm.compare import compare, duplicate_names
-from drivenorm.drive import GOOGLE_SHEET, Drive, DriveError, file_id, login
-from drivenorm.facts import FileFacts
-from drivenorm.features import FEATURES
-from drivenorm.readers.local import Unreadable, read_path
+from drivenorm.drive import Drive, DriveError, file_id, login, token_account
+from drivenorm.features import CHECKS
+from drivenorm.files import write_private
+from drivenorm.publish import publish
+from drivenorm.readers.local import Unreadable, new_facts, read_path
 from drivenorm.rules import RulesError, load_rules, parse_rules, to_toml
-from drivenorm.store import Store
+from drivenorm.scan import scan
+from drivenorm.store import (
+    UNREADABLE,
+    BaselineInfo,
+    FileStatus,
+    Store,
+    StoreError,
+    status_of,
+)
 from drivenorm.wishes import understand
 
 
@@ -38,6 +53,12 @@ def rules_file() -> Path:
     return home() / "rules.toml"
 
 
+def rows(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError("must be a whole number, 1 or more")
+    return int(text)
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="drivenorm", description=drivenorm.__doc__)
     p.add_argument("--version", action="version", version=drivenorm.__version__)
@@ -48,12 +69,16 @@ def parser() -> argparse.ArgumentParser:
 
     learn = commands.add_parser("learn", help="record how your Drive looks now, as the baseline")
     learn.add_argument("--refresh", action="store_true", help="replace the recorded baseline")
+    learn.add_argument("--allow-incomplete", action="store_true",
+                       help="record it even when some files could not be read")  # fmt: skip
 
     commands.add_parser("baseline", help="show the recorded baseline")
 
     c = commands.add_parser("rules", help="turn a list of your own rules into a rules file")
     c.add_argument("list_file", type=Path, help="a text file, one rule per line, or a .toml file")
     c.add_argument("--save", action="store_true", help="use these rules from now on")
+    c.add_argument("--accept-partial", action="store_true",
+                   help="save even though some lines were not understood")  # fmt: skip
 
     commands.add_parser("features", help="list everything that is checked")
 
@@ -61,52 +86,17 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("target", nargs="*", help="a Drive link, or a .docx, .xlsx or .pptx file")
     check.add_argument("--all", action="store_true", help="check your whole Drive")
     check.add_argument("--folder", metavar="PATH", help="check one folder, e.g. Reports/2025")
-    check.add_argument("--csv", type=Path, metavar="FILE", help="save the report as a CSV file")
+    check.add_argument("--shared", action="store_true",
+                       help="allow a link to a file that belongs to someone else")  # fmt: skip
+    check.add_argument("--csv", type=Path, metavar="FILE", help="save the findings as CSV")
+    check.add_argument("--json", type=Path, metavar="FILE", help="save the full record as JSON")
     check.add_argument("--sheet", action="store_true", help="save it as a new Google Sheet")
 
     commands.add_parser("demo", help="see a report on made-up files; needs no Google account")
     for c in (learn, check):
-        c.add_argument("--max-rows", type=int, default=5000, metavar="N",
+        c.add_argument("--max-rows", type=rows, default=5000, metavar="N",
                        help="rows to read from each spreadsheet tab (default: 5000)")  # fmt: skip
     return p
-
-
-# Files read at the same time. Spreadsheets are limited by Google, so they get
-# readers of their own and do not hold up the rest.
-READERS, SHEET_READERS = 6, 3
-
-
-def scan(drive: Drive, store: Store) -> int:
-    """Read new and changed files. Returns how many could not be read."""
-    files = drive.list_files()
-    store.keep_only(f["id"] for f in files)
-    todo = [f for f in files if not store.is_current(f["id"], f.get("modifiedTime", ""), f["path"])]
-    print(f"{len(files):,} files in your Drive, {len(todo):,} new or changed")
-    failed = 0
-    others, sheets = ThreadPoolExecutor(READERS), ThreadPoolExecutor(SHEET_READERS)
-    try:
-        for number, reading in enumerate(
-            as_completed(
-                [
-                    (sheets if f["mimeType"] == GOOGLE_SHEET else others).submit(drive.read, f)
-                    for f in todo
-                ]
-            ),
-            1,
-        ):
-            try:
-                store.save(reading.result())
-            except Unreadable as error:
-                failed += 1
-                print(f"  skipped: {error}", file=sys.stderr)
-            if number % 25 == 0 or number == len(todo):
-                print(f"  read {number:,} of {len(todo):,}", flush=True)
-    finally:  # after an error, do not start on the files still waiting
-        for pool in (others, sheets):
-            pool.shutdown(cancel_futures=True)
-    if failed:
-        print(f"{failed:,} could not be read, so they are not in the report")
-    return failed
 
 
 class Session:
@@ -114,34 +104,72 @@ class Session:
 
     def __init__(self, max_rows: int = 5000) -> None:
         self.max_rows = max_rows
-        self.store = Store(home() / "drive.sqlite")
         self._drive: Drive | None = None
+        self._store: Store | None = None
 
     @property
     def drive(self) -> Drive:
         self._drive = self._drive or Drive.connect(token_file(), self.max_rows)
         return self._drive
 
+    @property
+    def store(self) -> Store:
+        """Each Google account has a store of its own."""
+        if self._store is None:
+            account = token_account(token_file()) or self.drive.account
+            self._store = Store(home() / "accounts" / account / "drive.sqlite", account)
+        return self._store
+
+    @property
+    def signed_in(self) -> bool:
+        return token_file().exists()
+
+    def baseline_info(self) -> BaselineInfo | None:
+        info = self.store.baseline_info() if self.signed_in else None
+        if info and not info.current:
+            raise DriveError(
+                "Your baseline was recorded by another version of drivenorm, which read files "
+                "differently. Run: drivenorm learn --refresh"
+            )
+        return info
+
     def baseline(self) -> Baseline:
-        return Baseline(load_rules(rules_file()), self.store.baseline())
+        rules = load_rules(rules_file())
+        if not self.signed_in:
+            return Baseline(rules)
+        return Baseline(rules, self.store.baseline(), self.store.paths())
+
+    def close(self) -> None:
+        if self._store:
+            self._store.close()
 
 
-def run_learn(session: Session, refresh: bool) -> int:
-    recorded = session.store.recorded()
-    if recorded and not refresh:
-        print(f"Your baseline was recorded on {recorded}. To replace it: drivenorm learn --refresh")
+NONE_RECORDED = "no baseline was recorded"
+
+
+def run_learn(session: Session, refresh: bool, allow_incomplete: bool) -> int:
+    old = session.store.baseline_info()
+    if old and not refresh:
+        print(f"Your baseline was recorded on {old.recorded[:10]}. To replace it: "
+              "drivenorm learn --refresh")  # fmt: skip
         return 0
-    failed = scan(session.drive, session.store)
-    session.store.record_baseline()
-    print("\n" + report.describe_baseline(session.baseline(), session.store.recorded()))
-    return 1 if failed else 0
+    load_rules(rules_file())  # a mistake in the rules is better found before a long scan
+    missed = scan(session.drive, session.store, "yes" if allow_incomplete else "if complete")
+    if missed and not allow_incomplete:
+        said = f"your old baseline of {old.recorded[:10]} was kept" if old else NONE_RECORDED
+        print(f"\n{missed:,} files could not be read, so {said}. Run this again, or accept the "
+              "gaps with --allow-incomplete")  # fmt: skip
+        return 1
+    print("\n" + report.describe_baseline(session.baseline(), session.store.baseline_info()))
+    return 1 if missed else 0
 
 
-def run_rules(list_file: Path, save: bool) -> int:
+def run_rules(list_file: Path, save: bool, accept_partial: bool) -> int:
     if not list_file.is_file():
         raise RulesError(f"No such file: {list_file}")
-    text = list_file.read_text("utf-8")
+    text = list_file.read_text("utf-8-sig")
     unknown: list[str] = []
+    active = load_rules(rules_file()) if save and list_file.suffix.lower() != ".toml" else None
     if list_file.suffix.lower() == ".toml":
         parse_rules(text)
         toml = text
@@ -159,75 +187,121 @@ def run_rules(list_file: Path, save: bool) -> int:
             print("Not understood, so not used (see drivenorm features):")
             for line in unknown:
                 print(f"  {line}")
+        if active and (active.exemptions or active != type(active)(active.rules, active.places)):
+            result.rules.exemptions = active.exemptions
+            result.rules.settings = active.settings
+            print("Kept from your current rules: its settings and exemptions")
         toml = to_toml(result.rules)
         parse_rules(toml)
     if not save:
         print("\nNothing saved yet. To use these rules, run it again with --save")
         return 1 if unknown else 0
+    if unknown and not accept_partial:
+        print("\nNothing saved, because some lines were not understood. Change them, or save "
+              "the rest with --save --accept-partial")  # fmt: skip
+        return 1
     target = rules_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
-        backup = target.with_name(f"rules {datetime.now():%Y-%m-%d %H%M%S}.toml")
-        target.rename(backup)
+        backup = target.with_name(f"rules {datetime.now():%Y-%m-%d %H%M%S %f}.toml")
+        write_private(backup, target.read_text("utf-8"))
         print(f"\nYour earlier rules are kept in {backup}")
-    target.write_text(toml, "utf-8")
+    write_private(target, toml)
     print(f"\nSaved to {target}, where you can change them")
     return 1 if unknown else 0
+
+
+def read_target(path: Path, max_rows: int) -> FileStatus:
+    """A file on this computer. One that cannot be read is part of the report."""
+    try:
+        return status_of(read_path(path, max_rows))
+    except Unreadable as error:
+        facts = new_facts(path)  # refuses a file of another type, which is a typing mistake
+        return replace(status_of(facts), status=UNREADABLE, detail=str(error), facts=None)
+
+
+def read_link(session: Session, target: str, shared: bool) -> FileStatus:
+    meta = session.drive.get_file(target, shared)
+    try:
+        return status_of(session.drive.read(meta))
+    except Unreadable as error:
+        fmt, _ = session.drive.key(meta)
+        return FileStatus(
+            meta["id"], meta["name"], meta["path"], fmt, UNREADABLE, str(error),
+            meta.get("modifiedTime", ""), url=meta.get("webViewLink", ""),
+        )  # fmt: skip
 
 
 def run_check(session: Session, args: argparse.Namespace) -> int:
     if not (args.target or args.all or args.folder):
         raise DriveError("Say what to check: a link, a file, --folder PATH or --all")
-    store = session.store
-    # Mistakes in what was typed come before any sign-in message.
+    # Mistakes in what was typed or in the rules come before any sign-in message.
     local = [p for t in args.target if (p := Path(t).expanduser()).is_file()]
     remote = [t for t in args.target if not Path(t).expanduser().is_file()]
     for target in remote:
         file_id(target)
-    targets: list[FileFacts] = [read_path(p, args.max_rows) for p in local]
+    for path in (args.csv, args.json):
+        if path and path.exists():
+            raise DriveError(f"{path} already exists and is not replaced. Choose another name")
+    one, other = (str(p.resolve()).casefold() if p else "" for p in (args.csv, args.json))
+    if one and one == other:
+        raise DriveError("--csv and --json need two different files")
+    load_rules(rules_file())
+    files = [read_target(p, args.max_rows) for p in local]
 
     needs_scan = args.all or args.folder
-    first_time = not store.recorded()
-    failed = 0
-    if needs_scan or (first_time and (remote or token_file().exists())):
-        if first_time:
-            print("First run: recording how your Drive looks now, as the baseline")
-        failed = scan(session.drive, store)
-        if first_time:
-            store.record_baseline()
-        print()
+    info, missed = None, 0
+    if needs_scan or remote or session.signed_in:
+        info = session.baseline_info() if session.signed_in else None
+        first_time = info is None
+        if needs_scan or first_time:
+            if first_time:
+                print("First run: recording how your Drive looks now, as the baseline")
+            missed = scan(session.drive, session.store, "if complete" if first_time else "no")
+            if first_time:
+                info = session.store.baseline_info()
+            print()
+            if first_time and missed:
+                print(f"{missed:,} files could not be read, so {NONE_RECORDED}")
     baseline = session.baseline()
     if not len(baseline):
-        said = (
-            "only your rules apply" if baseline.rules.rules else "there is nothing to compare with"
-        )
-        print(f"No baseline yet, so {said}. Run: drivenorm login, then drivenorm learn\n")
+        said = "only your rules apply" if baseline.rules.rules else "nothing can be compared"
+        todo = "drivenorm learn" if session.signed_in else "drivenorm login, then drivenorm learn"
+        if missed:
+            todo += " --allow-incomplete, if those files can be left out"
+        print(f"No baseline yet, so {said}. Run: {todo}\n")
 
+    scope = "single files"
     if needs_scan:
-        prefix = "" if args.all else args.folder.strip("/") + "/"
-        scanned = [f for f in store.files() if f.path.startswith(prefix)]
+        folder = "" if args.all else args.folder.strip("/") + "/"
+        scope = "whole Drive" if args.all else f"folder {folder.rstrip('/')}"
+        scanned = [f for f in session.store.files() if f.path.startswith(folder)]
         if not scanned:
             raise DriveError(f"No files that can be checked in {args.folder or 'your Drive'}")
-        targets += scanned
-    targets += [session.drive.read(session.drive.get_file(t)) for t in remote]
+        files += scanned
+    files += [read_link(session, t, args.shared) for t in remote]
+    files = list({f.file_id: f for f in files}.values())
 
-    findings = [
-        finding for facts in targets for finding in compare(facts, baseline, thin=len(targets) == 1)
-    ]
-    if needs_scan:
-        findings += duplicate_names(targets)
+    audit = run_audit(
+        scope, files, baseline, info, max_rows=args.max_rows, duplicates=needs_scan,
+        whole=args.all,
+        unsupported=session.store.unsupported if args.all else 0,
+    )  # fmt: skip
     if args.csv:
-        report.to_csv(findings, args.csv)
+        report.to_csv(audit, args.csv)
         print(f"Saved {args.csv}")
+    if args.json:
+        report.to_json(audit, args.json)
+        print(f"Saved {args.json}")
     if args.sheet:
         norm = baseline.norm("sheet", "font")
         title = f"Drive check {datetime.now():%Y-%m-%d %H.%M}"
-        font = norm[0] if norm else "Arial"
-        print("Saved", report.to_google_sheet(session.drive.sheets, findings, title, font))
-    if not (args.csv or args.sheet):
-        print(report.to_text(findings) + "\n")
-    print(report.summary(findings, len(targets)))
-    return 1 if failed else 0
+        font = norm.value if norm else "Arial"
+        link, new = publish(session.drive, audit, title, font, session.store.add_report)
+        print("Saved" if new else "The same report was already saved:", link)
+    if not (args.csv or args.json or args.sheet):
+        print(report.to_text(audit.findings) + "\n")
+    print(report.summary(audit))
+    return 0 if audit.complete and (info or not missed) else 1
 
 
 def run(args: argparse.Namespace) -> int:
@@ -238,10 +312,10 @@ def run(args: argparse.Namespace) -> int:
         print("Signed in. Next: drivenorm learn")
         return 0
     if args.command == "rules":
-        return run_rules(args.list_file, args.save)
+        return run_rules(args.list_file, args.save, args.accept_partial)
     if args.command == "features":
-        width = max(map(len, FEATURES))
-        for name, meaning in FEATURES.items():
+        width = max(map(len, CHECKS))
+        for name, meaning in CHECKS.items():
             print(f"{name:<{width}}  {meaning}")
         return 0
     if args.command == "demo":
@@ -252,24 +326,37 @@ def run(args: argparse.Namespace) -> int:
     session = Session(getattr(args, "max_rows", 5000))
     try:
         if args.command == "learn":
-            return run_learn(session, args.refresh)
+            return run_learn(session, args.refresh, args.allow_incomplete)
         if args.command == "baseline":
-            recorded = session.store.recorded()
-            if not recorded:
+            info = session.store.baseline_info()
+            if not info:
                 raise DriveError("No baseline yet. Run: drivenorm learn")
-            print(report.describe_baseline(session.baseline(), recorded))
+            print(report.describe_baseline(session.baseline(), info))
             return 0
         return run_check(session, args)
     finally:
-        session.store.close()
+        session.close()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # a Windows console may not know ● or →
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    # It warns about parts of a file that it skips, none of which are checked here.
+    warnings.filterwarnings("ignore", module="openpyxl")
     args = parser().parse_args(argv)
     try:
         return run(args)
-    except (DriveError, RulesError, Unreadable) as error:
-        print(f"drivenorm: {error}", file=sys.stderr)
+    except (DriveError, RulesError, StoreError, Unreadable) as error:
+        print(f"drivenorm: {report.printable(str(error))}", file=sys.stderr)
+        return 2
+    except UnicodeDecodeError:
+        print("drivenorm: That file is not a text file in UTF-8", file=sys.stderr)
+        return 2
+    except OSError as error:  # a full disk, a folder that cannot be written to
+        path = error.filename2 or error.filename
+        reason = f"{path}: {error.strerror}" if path else error
+        print(f"drivenorm: {reason}", file=sys.stderr)
         return 2
     except HttpError as error:
         print(f"drivenorm: Google answered {error.resp.status}: {error.reason}", file=sys.stderr)

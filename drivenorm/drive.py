@@ -2,33 +2,38 @@
 
 The two permissions asked for are "see all files" and "manage the files this
 tool made". Neither allows a change to any other file, so a mistake in this
-code cannot edit, move or delete one.
+code cannot edit, move or delete one. Everything here reads; publish.py writes.
 """
 
 from __future__ import annotations
 
-import os
+import hashlib
+import http.client
+import json
 import random
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from pathlib import Path
 from typing import Any
 
 import google_auth_httplib2
 import httplib2
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from httplib2.decode import DecodeLimitError, DecodeRatioError
+from oauthlib.oauth2 import OAuth2Error
 
-from drivenorm.facts import FileFacts
+from drivenorm.facts import OUTSIDE, FileFacts
+from drivenorm.files import write_private
 from drivenorm.readers import gdoc, gsheet, gslides
-from drivenorm.readers.local import Unreadable, read_office
+from drivenorm.readers.local import MAX_BYTES, Unreadable, read_office
+from drivenorm.store import settings_key
 from drivenorm.text import scan_name
 
 SCOPES = [
@@ -46,49 +51,89 @@ FORMATS = {
     OFFICE + "spreadsheetml.sheet": ("sheet", "Excel"),
     OFFICE + "presentationml.presentation": ("slide", "PowerPoint"),
 }
-FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size"
-MAX_OFFICE_BYTES = 50_000_000
+FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size,ownedByMe,trashed,properties"
+REPORT_KEY = "drivenormReport"  # a property on every report this tool makes
+APIS = (("drive", "v3"), ("docs", "v1"), ("sheets", "v4"), ("slides", "v1"))
+ACCOUNT_KEY = "drivenorm_account"
 # A sheet full of repeats compresses more than 100 to 1, which httplib2 takes for an
 # attack above 10 MB. These answers come from Google, so only a size cap is kept.
-MAX_ANSWER_BYTES = 1 << 30
+MAX_ANSWER_BYTES = 200_000_000
 MAX_CELLS_AT_ONCE = 100_000
+MAX_CELLS_PER_FILE = 2_000_000
 # Google allows 60 Sheets reads a minute. Keeping to that beats being turned away.
 SECONDS_PER_SHEETS_READ = 1.05
-RETRY_STATUS = {429, 500, 502, 503, 504}
+
+SERVER_ERRORS = {500, 502, 503, 504}
 # How Google says that an API is switched off. The wording differs by API.
 API_OFF = ("accessNotConfigured", "SERVICE_DISABLED", "has not been used in project")
-RETRY_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
+RATE_LIMITS = ("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED")
+USED_UP = ("dailyLimitExceeded", "storageQuotaExceeded")
+LOST = (OSError, httplib2.ServerNotFoundError, http.client.HTTPException, TransportError)
+ATTEMPTS = {"rate": 10, "server": 5, "lost": 7}
 
 Json = dict[str, Any]
 
 
 class DriveError(RuntimeError):
-    """Something the person has to put right, said in plain words."""
+    """Something the person has to put right, said in plain words. It stops the run."""
+
+
+class ConnectionLost(DriveError):
+    """No answer came. What was asked may or may not have been done."""
 
 
 def login(client_file: Path, token_file: Path) -> None:
-    flow = InstalledAppFlow.from_client_secrets_file(str(client_file), SCOPES)
-    save_token(flow.run_local_server(port=0), token_file)
+    try:
+        flow = InstalledAppFlow.from_client_secrets_file(str(client_file), SCOPES)
+    except ValueError as error:
+        raise DriveError(f"{client_file} is not an OAuth client file of a desktop app") from error
+    try:
+        credentials = flow.run_local_server(port=0)
+    except OAuth2Error as error:
+        raise DriveError("The sign-in was not finished. Run drivenorm login again") from error
+    except Warning as error:  # how the library says that a box was left unticked
+        raise DriveError("Tick both boxes on Google's page, then sign in again") from error
+    if set(credentials.granted_scopes or SCOPES) != set(SCOPES):
+        raise DriveError("Tick both boxes on Google's page, then sign in again")
+    save_token(credentials, token_file)
 
 
-def save_token(credentials: Credentials, token_file: Path) -> None:
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    # Created private, rather than made private afterwards.
-    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as out:
-        out.write(credentials.to_json())
+def save_token(credentials: Credentials, token_file: Path, account: str = "") -> None:
+    data = json.loads(credentials.to_json())
+    if account:
+        data[ACCOUNT_KEY] = account
+    write_private(token_file, json.dumps(data))
+
+
+def read_token(token_file: Path) -> Json:
+    if not token_file.exists():
+        raise DriveError("Not signed in to Google yet. Run: drivenorm login CLIENT_FILE")
+    try:
+        data = json.loads(token_file.read_text("utf-8"))
+        scopes = set(data["scopes"])
+    except (ValueError, KeyError, TypeError) as error:
+        raise DriveError("The saved sign-in is damaged. Run drivenorm login again") from error
+    if scopes != set(SCOPES):
+        raise DriveError("The saved sign-in has other permissions. Run drivenorm login again")
+    return dict(data)
+
+
+def token_account(token_file: Path) -> str:
+    """The account the saved sign-in belongs to, or "" when it was never used."""
+    return str(read_token(token_file).get(ACCOUNT_KEY, ""))
 
 
 def load_credentials(token_file: Path) -> Credentials:
-    if not token_file.exists():
-        raise DriveError("Not signed in to Google yet. Run: drivenorm login CLIENT_FILE")
-    credentials = Credentials.from_authorized_user_file(str(token_file), SCOPES)
+    data = read_token(token_file)
+    credentials: Credentials = Credentials.from_authorized_user_info(data, SCOPES)
     if not credentials.valid:
         try:
             credentials.refresh(Request())
         except RefreshError as error:
             raise DriveError("The Google sign-in has expired. Run drivenorm login again") from error
-        save_token(credentials, token_file)
+        except TransportError as error:
+            raise ConnectionLost("Google could not be reached. Try again later") from error
+        save_token(credentials, token_file, data.get(ACCOUNT_KEY, ""))
     return credentials
 
 
@@ -98,31 +143,68 @@ def new_http() -> httplib2.Http:
     )
 
 
+def is_rate_limit(error: HttpError) -> bool:
+    return error.resp.status == 429 or (
+        error.resp.status == 403 and any(r in str(error) for r in RATE_LIMITS)
+    )
+
+
 def execute(
     request: Any,
-    sleep: Callable[[float], None] = time.sleep,
-    attempts: int = 10,
+    sleep: Callable[[float], None] | None = None,
+    *,
+    once: bool = False,
     **options: Any,
 ) -> Any:
-    """Run a request, waiting longer after each 'too many requests', server error or
-    lost connection. Every request but the report is a read, so repeating it is safe."""
-    for attempt in range(attempts):
+    """Run a request. What may pass is tried again, waiting longer each time.
+
+    Too many requests, server errors and lost connections may pass. Everything else is
+    an answer. ``once`` is for a request that must not be carried out twice: after an error
+    that leaves this open, it is for the caller to look what happened.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        least = 0
         try:
             return request.execute(**options)
-        except (OSError, httplib2.ServerNotFoundError) as error:
-            if attempt == attempts - 1:
-                raise DriveError(
+        except RefreshError as error:
+            raise DriveError("The Google sign-in has expired. Run drivenorm login again") from error
+        except LOST as error:
+            if once or attempt >= ATTEMPTS["lost"]:
+                raise ConnectionLost(
                     "The connection to Google was lost. Run this again to go on from here"
                 ) from error
-            sleep(min(2**attempt, 60) * random.uniform(0.75, 1.25))
         except HttpError as error:
-            busy = error.resp.status in RETRY_STATUS or (
-                error.resp.status == 403 and any(r in str(error) for r in RETRY_REASONS)
-            )
-            if not busy or attempt == attempts - 1:
+            _stop_for_good(error)
+            limited = is_rate_limit(error)
+            if not limited and error.resp.status not in SERVER_ERRORS:
                 raise
-            sleep(min(2**attempt, 60) * random.uniform(0.75, 1.25))
-    raise AssertionError("unreachable")
+            if (once and not limited) or attempt >= ATTEMPTS["rate" if limited else "server"]:
+                if limited:
+                    raise DriveError(
+                        "Google is limiting requests. Run this again later to go on from here"
+                    ) from error
+                raise
+            asked = str(error.resp.get("retry-after", ""))
+            if asked.isdecimal():
+                least = min(int(asked), 120)
+        wait = min(2 ** (attempt - 1), 60) * random.uniform(0.75, 1.25)
+        (sleep or time.sleep)(max(wait, least))
+
+
+def _stop_for_good(error: HttpError) -> None:
+    """Errors that every other file would meet too."""
+    text = str(error)
+    if error.resp.status == 401:
+        raise DriveError("Google no longer accepts the sign-in. Run drivenorm login again")
+    if error.resp.status == 403 and any(r in text for r in API_OFF):
+        raise DriveError(
+            "Turn on the Drive, Docs, Sheets and Slides APIs in your Google Cloud project, "
+            "then run this again"
+        )
+    if error.resp.status in (403, 429) and any(r in text for r in USED_UP):
+        raise DriveError("The daily limit or the storage of this Google account is used up")
 
 
 def file_id(target: str) -> str:
@@ -157,40 +239,53 @@ class Drive:
         self.drive, self.docs, self.sheets, self.slides = drive, docs, sheets, slides
         self.max_rows = max_rows
         self.credentials: Credentials | None = None
+        self.account = ""
+        self.unsupported = 0  # files of other types in the last listing
         self._local = threading.local()
         self._sheets_pace = Pace(0)
         self.known: dict[str, Json] = {}  # folders seen so far
+        self._root: str | None = None  # the ID of the top folder
 
     @classmethod
     def connect(cls, token_file: Path, max_rows: int) -> Drive:
+        """Sign in, and make sure that the sign-in still belongs to the same account."""
         credentials = load_credentials(token_file)
-        services = [
-            build(name, version, credentials=credentials, cache_discovery=False)
-            for name, version in (
-                ("drive", "v3"),
-                ("docs", "v1"),
-                ("sheets", "v4"),
-                ("slides", "v1"),
-            )
-        ]
-        drive = cls(*services, max_rows=max_rows)
+        services = {
+            name: build(name, version, credentials=credentials, cache_discovery=False)
+            for name, version in APIS
+        }
+        drive = cls(**services, max_rows=max_rows)
         drive.credentials = credentials
         drive._sheets_pace = Pace(SECONDS_PER_SHEETS_READ)
+        user = drive.execute(drive.drive.about().get(fields="user/permissionId"))["user"]
+        # A code for the account, not its address: it ends up in a folder name.
+        drive.account = hashlib.sha256(user["permissionId"].encode()).hexdigest()[:16]
+        data = read_token(token_file)
+        if data.get(ACCOUNT_KEY) != drive.account:
+            if data.get(ACCOUNT_KEY):
+                raise DriveError("The saved sign-in changed accounts. Run drivenorm login again")
+            write_private(token_file, json.dumps(data | {ACCOUNT_KEY: drive.account}))
         return drive
 
-    def execute(self, request: Any) -> Any:
+    def execute(self, request: Any, once: bool = False) -> Any:
         """Each thread needs a connection of its own: httplib2 cannot share one."""
         if self.credentials is None:
-            return execute(request)
+            return execute(request, once=once)
         if not hasattr(self._local, "http"):
             self._local.http = google_auth_httplib2.AuthorizedHttp(
                 self.credentials, http=new_http()
             )
-        return execute(request, http=self._local.http)
+        return execute(request, once=once, http=self._local.http)
 
-    def list_files(self) -> list[Json]:
-        """Every readable file the person owns, with its path added."""
-        found: list[Json] = []
+    def key(self, meta: Json) -> tuple[str, str]:
+        """(format, the settings it is read with)"""
+        kind, fmt = FORMATS[meta["mimeType"]]
+        return fmt, settings_key(kind, self.max_rows)
+
+    def list_files(self, not_these: Set[str] = frozenset()) -> list[Json]:
+        """Every readable file the person owns, with its path added. Reports that this
+        tool made are left out: they describe the Drive and are no part of its habits."""
+        found: dict[str, Json] = {}
         token = None
         while True:
             answer = self.execute(
@@ -203,19 +298,39 @@ class Drive:
             )
             if answer.get("incompleteSearch"):
                 raise DriveError("Google returned only part of the file list. Try again")
-            found += answer.get("files", [])
+            found |= {f["id"]: f for f in answer.get("files", [])}
             token = answer.get("nextPageToken")
             if not token:
                 break
-        self.known |= {f["id"]: f for f in found if f["mimeType"] == FOLDER}
-        files = [f for f in found if f["mimeType"] in FORMATS]
+        self.known |= {i: f for i, f in found.items() if f["mimeType"] == FOLDER}
+        mine = [f for i, f in found.items() if i not in not_these and not is_report(f)]
+        files = [f for f in mine if f["mimeType"] in FORMATS]
+        self.unsupported = len([f for f in mine if f["mimeType"] not in {*FORMATS, FOLDER}])
         for f in files:
             f["path"] = self.path(f)
         return files
 
-    def get_file(self, target: str) -> Json:
+    def get_file(self, target: str, shared: bool = False) -> Json:
+        """One file by its link, within the same limits as a scan of the whole Drive.
+
+        ``shared``: the person said that someone else's file is fine this time.
+        """
         meta = self._meta(file_id(target))
-        meta["path"] = self.path(meta)
+        name = meta["name"]
+        if meta["mimeType"] == FOLDER:
+            raise DriveError(f"{name} is a folder. Use --folder with its path")
+        if meta["mimeType"] not in FORMATS:
+            raise DriveError(f"{name}: not a Google or Office document")
+        if is_report(meta):
+            raise DriveError(f"{name} is a report made by drivenorm, so it is not checked")
+        if meta.get("trashed"):
+            raise DriveError(f"{name} is in the trash")
+        meta["mine"] = meta.get("ownedByMe", False)
+        if not meta["mine"] and not shared:
+            raise DriveError(
+                f"{name} belongs to someone else. To check it all the same, add --shared"
+            )
+        meta["path"] = self.path(meta) if meta["mine"] else name
         return meta
 
     def _meta(self, fid: str) -> Json:
@@ -229,84 +344,119 @@ class Drive:
 
     def path(self, meta: Json) -> str:
         names = [meta["name"]]
-        parents = meta.get("parents")
+        if self._root is None:
+            self._root = self._meta("root")["id"]
         seen: set[str] = set()
-        while parents and parents[0] not in seen:
-            seen.add(parents[0])
-            if parents[0] not in self.known:
-                try:
-                    self.known[parents[0]] = self._meta(parents[0])
-                except DriveError:
-                    break  # someone else's folder
-            parent = self.known[parents[0]]
-            parents = parent.get("parents")
-            if parents:  # the top folder has no parent, and its name says nothing
-                names.append(parent["name"])
+        while (parent := next(iter(meta.get("parents", [])), None)) != self._root:
+            if parent is None or parent in seen or not (above := self._folder(parent)):
+                names.append(OUTSIDE)
+                break
+            seen.add(parent)
+            meta = above
+            names.append(meta["name"])
         return "/".join(reversed(names))
 
+    def _folder(self, fid: str) -> Json | None:
+        """None for a folder of someone else that this account cannot open."""
+        if fid not in self.known:
+            try:
+                self.known[fid] = self._meta(fid)
+            except DriveError as error:
+                if isinstance(error.__cause__, HttpError) and "No file" in str(error):
+                    return None
+                raise
+        return self.known[fid]
+
     def read(self, meta: Json) -> FileFacts:
-        if meta["mimeType"] not in FORMATS:
-            raise Unreadable(
-                f"{meta['name']}: not a Google Doc, Sheet or Slides file, or .docx, .xlsx or .pptx"
-            )
         kind, fmt = FORMATS[meta["mimeType"]]
         facts = FileFacts(
             meta["id"], meta["name"], kind, fmt, path=meta["path"],
             url=meta.get("webViewLink", ""), modified=meta.get("modifiedTime", ""),
+            in_drive=meta.get("mine", True),
         )  # fmt: skip
         try:
-            if fmt == "Google Doc":
+            if facts.is_google:
                 scan_name(facts)
-                request = self.docs.documents().get(documentId=meta["id"], includeTabsContent=True)
+            if fmt == "Google Doc":
+                request = self.docs.documents().get(
+                    documentId=meta["id"],
+                    includeTabsContent=True,
+                    # The text as it stands. By default, suggested deletions count as text.
+                    suggestionsViewMode="PREVIEW_WITHOUT_SUGGESTIONS",
+                )
                 return gdoc.read(self.execute(request), facts)
             if fmt == "Google Sheet":
-                scan_name(facts)
                 return self._read_sheet(meta["id"], facts)
             if fmt == "Google Slides":
-                scan_name(facts)
                 decks = self.slides.presentations()
                 request = decks.get(presentationId=meta["id"], fields=gslides.FIELDS)
                 return gslides.read(self.execute(request), facts)
-            if int(meta.get("size", 0)) > MAX_OFFICE_BYTES:
-                raise Unreadable(f"{meta['name']}: larger than {MAX_OFFICE_BYTES // 10**6} MB")
+            if int(meta.get("size", 0)) > MAX_BYTES:
+                raise Unreadable(f"{meta['name']}: larger than {MAX_BYTES // 10**6} MB")
             data = self.execute(self.drive.files().get_media(fileId=meta["id"]))
             return read_office(data, facts, self.max_rows)
         except (DecodeLimitError, DecodeRatioError) as error:
             raise Unreadable(f"{meta['name']}: Google's answer is too large") from error
         except HttpError as error:
-            if error.resp.status == 403 and any(r in str(error) for r in API_OFF):
-                raise DriveError(
-                    "Turn on the Drive, Docs, Sheets and Slides APIs in your Google Cloud project,"
-                    " then run this again"
-                ) from error
             raise Unreadable(f"{meta['name']}: Google answered {error.resp.status}") from error
+        except Unreadable:
+            raise
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as error:
+            # A shape nobody thought of. It must not cost the person the other files.
+            why = f"the program failed on this file ({type(error).__name__})"
+            raise Unreadable(f"{meta['name']}: {why}") from error
 
     def _read_sheet(self, fid: str, facts: FileFacts) -> FileFacts:
         api = self.sheets.spreadsheets()
         self._sheets_pace.wait()
         book = self.execute(api.get(spreadsheetId=fid, fields=gsheet.TAB_FIELDS))
-        # Google allows few Sheets reads per minute, so small tabs share a request.
-        batches: list[list[str]] = []
-        room = 0
-        for sheet in book.get("sheets", []):
-            props = sheet["properties"]
-            grid = props.get("gridProperties", {})
-            if props.get("sheetType", "GRID") != "GRID" or not grid.get("rowCount"):
-                continue
-            rows = min(grid["rowCount"], self.max_rows)
-            cells = rows * grid.get("columnCount", 1)
-            if not batches or cells > room:
-                batches.append([])
-                room = MAX_CELLS_AT_ONCE
-            room -= cells
-            quoted = props["title"].replace("'", "''")
-            batches[-1].append(f"'{quoted}'!1:{rows}")
-        tabs = {}
+        batches, tabs = plan_reads(book, self.max_rows)
         for ranges in batches:
             self._sheets_pace.wait()
             answer = self.execute(
                 api.get(spreadsheetId=fid, ranges=ranges, fields=gsheet.CELL_FIELDS)
             )
             for sheet in answer["sheets"]:
-                tabs[sheet["properties"]["title"]] = (sheet.get("data") or [{}])[0]
+                for part in sheet.get("data", []):
+                    tab = tabs[sheet["properties"]["title"]]
+                    # Google leaves out empty rows at the end of a part.
+                    missing = part.get("startRow", 0) - len(tab["rowData"])
+                    tab["rowData"] += [{}] * missing + part.get("rowData", [])
+                    tab["rowMetadata"] += part.get("rowMetadata", [])
         return gsheet.read(book, tabs, facts, self.max_rows)
+
+
+def is_report(meta: Json) -> bool:
+    return REPORT_KEY in meta.get("properties", {})
+
+
+def plan_reads(book: Json, max_rows: int) -> tuple[list[list[str]], dict[str, Json]]:
+    """Which cells to ask for in which request, and a place for each tab's answer.
+
+    Google allows few Sheets reads per minute, so small tabs share a request. A big tab
+    is split, and a file that is too big altogether is read in part, which its report
+    then says.
+    """
+    batches: list[list[str]] = []
+    tabs: dict[str, Json] = {}
+    room, left = 0, MAX_CELLS_PER_FILE
+    for sheet in book.get("sheets", []):
+        props = sheet["properties"]
+        grid = props.get("gridProperties", {})
+        if props.get("sheetType", "GRID") != "GRID" or not grid.get("rowCount"):
+            continue
+        columns = max(grid.get("columnCount", 1), 1)
+        rows = min(grid["rowCount"], max_rows, left // columns)
+        left -= rows * columns
+        tabs[props["title"]] = {"rowData": [], "rowMetadata": [], "rowsRead": rows}
+        quoted = props["title"].replace("'", "''")
+        step = max(MAX_CELLS_AT_ONCE // columns, 1)
+        for first in range(1, rows + 1, step):
+            last = min(first + step - 1, rows)
+            cells = (last - first + 1) * columns
+            if not batches or cells > room:
+                batches.append([])
+                room = MAX_CELLS_AT_ONCE
+            room -= cells
+            batches[-1].append(f"'{quoted}'!{first}:{last}")
+    return batches, tabs

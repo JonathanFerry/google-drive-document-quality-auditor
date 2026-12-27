@@ -17,17 +17,19 @@ HIDDEN = {
 }
 
 # Every pattern is matched against one paragraph or one cell at a time.
+_VALUE = r"\d+(?:[.:,]\d+)*"
 PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
     "dash": [
         ("em dash", re.compile("\u2014")),
         ("en dash", re.compile("\u2013")),
         ("minus sign", re.compile("\u2212")),
         ("non-breaking hyphen", re.compile("\u2011")),
-        ("hyphen", re.compile("-(?!>)")),
+        # Only a hyphen that does a dash's work: between spaces, or in a range. See _used.
+        ("hyphen", re.compile(rf"(?<=\S )-(?= )|(?<![\w.:,/-]){_VALUE}-{_VALUE}(?![\w/-]|[.,]\d)")),
     ],
     "quotes": [
         ("curly", re.compile("[\u2018\u2019\u201c\u201d]")),
-        ("straight", re.compile("[\"']")),
+        ("straight", re.compile("(?<!\\d)[\"']")),  # 6' and 5" are feet and inches
     ],
     "hidden character": [(label, re.compile(char)) for char, label in HIDDEN.items()],
     "arrow": [
@@ -41,10 +43,31 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
 }
 
 
+def _used(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
+    """Every match, but of two numbers with a hyphen only those that are a range, such as
+    3-5 or 9:30-5. Not 2026-01, 978-3 or a phone number."""
+
+    def counts(match: re.Match[str]) -> bool:
+        first, hyphen, last = match[0].partition("-")
+        if not (first and hyphen):
+            return True
+        if ":" in match[0]:  # hours, and 9:30-5:00 is a range too
+            return True
+        first, last = first.replace(",", ""), last.replace(",", "")
+        if max(first.count("."), last.count(".")) > 1 or re.match(r"0\d", last):
+            return False
+        if re.fullmatch(r"\d{4}-\d\d", f"{first}-{last}"):  # 1990-95, but 2010-12 may be a month
+            return int(last) > max(12, int(first[2:]))
+        phone = len(first) == 3 and len(last) == 4 and not first.endswith("0")
+        return float(first) < float(last) and not phone
+
+    return [m for m in pattern.finditer(text) if counts(m)]
+
+
 def scan_text(facts: FileFacts, text: str, where: str) -> None:
     for feature, patterns in PATTERNS.items():
         for value, pattern in patterns:
-            found = list(pattern.finditer(text))
+            found = _used(pattern, text)
             if found:
                 facts.add(
                     feature,
@@ -55,10 +78,11 @@ def scan_text(facts: FileFacts, text: str, where: str) -> None:
                 )
 
 
+_NUMBER = r"(?!(?:19|20)\d\d\b)\d+"  # a year is part of the title
 _NUMBERING = [
     ("#1", re.compile(r" #\d+(\.\d+)?$")),
-    ("- 1", re.compile(r" [-\u2013\u2014] \d+$")),
-    ("(1)", re.compile(r" ?\(\d+\)$")),
+    ("- 1", re.compile(rf" [-\u2013\u2014] {_NUMBER}$")),
+    ("(1)", re.compile(rf" ?\({_NUMBER}\)$")),
     ("1", re.compile(r"[^\d.:/-] \d{1,3}$")),
 ]
 _EXTENSION = re.compile(r"\.(docx?|xlsx?|pptx?)$", re.I)
@@ -92,7 +116,7 @@ def scan_name(facts: FileFacts) -> None:
         separator = "dash"
         add("name separator", "dash with spaces")
     for label, pattern in PATTERNS["dash"]:
-        if pattern.search(name):
+        if _used(pattern, name):
             add("dash in name", label)
     style = {"colon": "Category: Title", "dash": "Category - Title", "": "Title"}[separator]
     add("name style", f"{style} {numbering}".strip())

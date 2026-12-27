@@ -1,0 +1,102 @@
+# Testing
+
+```bash
+pip install -e '.[dev]' -c constraints.txt
+pytest                          # everything, a few seconds
+pytest --cov                    # with branch coverage
+python -m benchmark.run --check # the development benchmark
+```
+
+No test needs an account, a sign-in or the network. Google is replaced at the edge by an in-memory Drive that can be told to fail ([support.py](../tests/support.py)). Everything between it and the printed report is the real program.
+
+## Strategy
+
+| What | How | Files |
+|---|---|---|
+| The counting | Small collections on both sides of every limit: 9 and 10 files, 59% and 60%, 10% and 11% | `test_statistics` |
+| Failures | Errors at every step: lost replies, limits, crashes, a full disk, damaged databases, two runs at once | `test_reliability` |
+| The formats | Office files written by LibreOffice, not by the library that reads them, and the same content in both formats, which must give the same facts | `test_readers` |
+| Hostile input | Zip bombs, XML entities, stray cells, formulas, codes for the terminal | `test_readers`, `test_wording` |
+| The words | What findings and summaries claim, letter by letter | `test_wording` |
+| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review` |
+| The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
+
+To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 142 of 160. Some of the remaining changes make no difference to any result.
+
+CI adds the oldest supported versions of the dependencies, known vulnerabilities, the built package in a clean environment, the tests from the source distribution, and a search for private data in every version of every file.
+
+## What the tests can't show
+
+- **Google itself.** The fake Drive answers the way Google's documentation and earlier real runs say. Reading was also tried on a real Drive of about 1,100 files. Writing the report as a Google Sheet has, in this version, only been tested against the fake.
+- **How often it is right on real files.** See [validation](validation.md) for made-up ones.
+- **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
+
+Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by the audit of 0.1
+
+Each was reproduced first: 42 of the 52 cases in `test_audit_regressions` failed on version 0.1. The other ten are controls that had to stay as they were.
+
+| Defect | Cause | Tests |
+|---|---|---|
+| Findings from an old copy were shown as current when a changed file could not be read | old facts were kept until the new ones arrived | `test_a_changed_file_that_cannot_be_read_is_not_reported_from_the_old_copy` |
+| A refresh with failed files, or cut off, replaced the baseline with part of one | it was written file by file | `test_a_refresh_that_misses_a_file_keeps_the_old_baseline`, `test_a_refresh_that_is_cut_off_keeps_the_old_baseline` |
+| Shares had the wrong denominator | exempt files and files that could not show the feature were counted | `test_exempt_files_do_not_dilute_a_share`, `test_the_evidence_counts_only_files_that_can_say_something` |
+| Another `--max-rows`, or a new version, used the old scan | the settings were not part of the cache key | `test_other_reading_settings_do_not_reuse_the_cache`, `test_facts_from_another_extraction_version_are_read_again` |
+| An exempt file still got findings | some checks did not ask | `test_a_full_exemption_covers_every_check`, `test_an_exemption_for_one_check_leaves_the_others` |
+| Correct bullets on level 2 were called unusual | all levels were one habit | `test_each_bullet_level_has_its_own_habit`, `test_a_correct_second_level_is_not_called_unusual` |
+| Wrong settings and rules that could never match were accepted | little was checked | `test_wrong_settings_and_rules_are_refused`, `test_max_rows_must_be_a_whole_number_above_zero` |
+| A second Google account saw the first one's baseline | one database for all | `test_another_account_does_not_see_the_first_ones_baseline` |
+| A link to someone else's file was read without a word | ownership was checked only in scans | `test_a_link_to_someone_elses_file_needs_a_clear_yes` |
+| A partly understood list replaced the rules in use | saving did not depend on it | `test_a_list_that_is_partly_understood_does_not_replace_rules`, `test_a_new_list_keeps_settings_and_exemptions` |
+| Reports became part of the Drive they describe | they looked like any spreadsheet | `test_reports_do_not_become_part_of_the_drive_they_describe` |
+| A lost reply led to two reports, and a cut-off report looked finished | nothing marked a report or its state | `test_a_report_whose_creation_reply_is_lost_is_not_made_twice`, `test_an_interrupted_report_says_so_and_is_finished_later`, `test_the_same_report_is_not_saved_twice` |
+
+## Defects found while repairing
+
+| Defect | Tests |
+|---|---|
+| "Never use Arial" became "only Arial", and "Keep em dashes" became "never em dash" | `test_a_line_that_is_not_plainly_understood_is_said_to_be`, `test_a_line_keeps_its_direction` |
+| Files that had been read were thrown away when a scan stopped | `test_an_error_that_every_file_would_meet_stops_the_scan_and_the_next_goes_on` |
+| Google's own waiting time was ignored | `test_waits_grow_and_respect_what_google_asks_for` |
+| Headers that Word does not show were counted, "List Bullet 2" was read as level 1 | `test_word_headers_count_only_when_they_are_used`, `test_a_document_gives_the_same_facts_in_both_formats` |
+| Text in insertions, text boxes and footnotes was not read | `test_word_insertions_count_and_deletions_do_not`, `test_word_content_controls_and_text_boxes_are_read_once`, `test_word_footnotes` |
+| One cell at the far corner of a sheet used up the memory | `test_one_stray_cell_does_not_make_a_huge_sheet` |
+| Hyphens in dates, and marks for feet and inches, were counted | `test_only_a_hyphen_used_as_a_dash_says_something_about_dashes`, `test_feet_and_inches_are_not_quotes` |
+| A mistake in more than 10% of the files was passed over in silence | `test_a_mistake_that_many_files_share_is_listed` |
+
+## Defects found by an independent review
+
+Before release, a separate reviewer (AI, working only from the code and the requirements) tried to break the new version. It listed 19 points, some with several defects. In `test_review`, 71 of the 85 cases failed on the code it saw, and the rest are controls. The most serious:
+
+| Defect | Tests |
+|---|---|
+| "Always use em dashes" and "Use Georgia except in Sheets" became the opposite | `test_a_line_that_is_not_plainly_understood_is_said_to_be`, `test_a_reversed_rule_is_not_saved` |
+| `--csv contract.docx` replaced the Word file | `test_a_report_never_replaces_another_file` |
+| Another scan could shrink the baseline just before it was recorded | `test_the_baseline_is_recorded_while_other_scans_are_locked_out` |
+| A first scan in which 18 of 20 files failed became the baseline | `test_a_first_run_that_mostly_failed_is_no_baseline` |
+| Rules that could never match were accepted, and `[2024]` in a folder name acted as a wildcard | `test_a_rule_for_a_kind_of_file_that_never_has_it_is_refused`, `test_only_a_star_is_a_wildcard`, `test_a_pattern_that_fits_no_file_is_pointed_out` |
+| The same habit was reported and also listed as "too common to report" | `test_what_is_reported_is_not_also_called_too_common`, `test_each_file_says_what_was_not_judged_and_why` |
+| Files in someone else's folder were said to be at the top of the Drive | `test_a_file_in_someone_elses_folder_is_not_at_the_top` |
+| A report whose rows had been deleted was handed out as finished | `test_a_report_that_someone_changed_is_left_alone_and_made_anew` |
+| Moved text in Word was counted twice, and uncalculated formulas were passed over | `test_moved_text_in_word_is_counted_once`, `test_a_formula_that_was_never_calculated_is_noted` |
+| A spreadsheet of 2 MB could have taken several GB of memory. It is now capped at about 1.4 GB | `test_much_xml_is_refused_before_it_fills_the_memory` |
+| The benchmark counted a miss as disclosed if any file of that kind had a gap | it now looks at the file itself |
+
+## Found by the first scan of a real Drive with this version
+
+"8-8:30" in a document stopped the whole scan, and "12.5-14" would have. The tests, two reviews and the benchmark had missed it. `test_no_pair_of_numbers_stops_the_reading` now tries about 97,000 pairs, and a file that the program fails on is listed as unread instead of ending the scan (`test_a_file_the_program_fails_on_does_not_stop_the_others`). This was repaired after the held-out run. The results of both sets stayed exactly the same.
+
+## Defects found by a second review
+
+A second reviewer then tried to break the repairs, and listed 17 more points. In `test_second_review`, 80 of its 92 cases failed on the code it saw. The most serious:
+
+| Defect | Tests |
+|---|---|
+| "Files named X do not belong in Y" became "belong in Y", and "Prefer Georgia to Arial" became "only Arial". A search for words that limit a line can never be complete, so now every word has to be known | `test_what_is_not_fully_understood_is_not_used`, `test_one_unknown_word_is_enough_to_refuse_a_line`, `test_ordinary_lines_are_understood` |
+| A check of many files did not say what was not judged, except in `--json` and the Sheet | `test_a_check_of_many_files_says_what_was_not_judged`, `test_names_that_could_not_be_compared_leave_a_gap` |
+| All folders of other people were taken for one folder | `test_folders_outside_the_drive_are_not_taken_for_one_folder` |
+| Some overlapping rules were wrongly refused, and others left no font that could pass | `test_only_the_closest_larger_part_can_contradict`, `test_of_two_equal_parts_the_last_rule_counts` |
+| Equations, exact line spacing and some charts were passed over without a note | `test_word_charts_and_equations_are_noted`, `test_exact_line_spacing_is_a_value_of_its_own`, `test_excel_charts_are_noted_wherever_they_are` |
+| An earlier CSV report was replaced, with any notes in it | `test_no_existing_file_is_replaced_not_even_a_report` |
+| A gap about another part of a name counted as disclosing a miss in the benchmark | scoring now looks at the check |
