@@ -2,7 +2,7 @@
 
 ```bash
 pip install -e '.[dev]' -c constraints.txt
-pytest                          # everything, a few seconds
+pytest -n auto                  # everything, less than a minute
 pytest --cov                    # with branch coverage
 python -m benchmark.run --check # the development benchmark
 python -m benchmark.rules_run --check
