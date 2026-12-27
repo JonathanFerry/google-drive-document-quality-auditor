@@ -15,12 +15,13 @@ from googleapiclient.errors import HttpError
 
 from drivenorm.baseline import Baseline
 from drivenorm.compare import LEARNED, NOTE, RULE, Finding
-from drivenorm.drive import FOLDER, Drive, Json
+from drivenorm.drive import FOLDER, GOOGLE_SHEET, Drive, Json
 from drivenorm.facts import OUTSIDE
 from drivenorm.features import NAME_CHECKS, PRESENCE
 from drivenorm.normalize import office
+from drivenorm.normalize.book import Book
 from drivenorm.normalize.google import comments, details, load, namesakes, why_not
-from drivenorm.normalize.models import Spot, TextModel, clipped, digest
+from drivenorm.normalize.models import Spot, TextModel, clipped, digest, telling
 from drivenorm.normalize.proposal import (
     CONVERT,
     LOOK,
@@ -31,6 +32,7 @@ from drivenorm.normalize.proposal import (
     Item,
     Proposal,
 )
+from drivenorm.normalize.review import exact
 from drivenorm.normalize.words import TEXT_CHECKS, new_name
 from drivenorm.readers.local import Unreadable
 from drivenorm.rules import ID, matches
@@ -78,7 +80,7 @@ SHARED = "Shared with others, who will see the change"
 class Plan:
     items: list[Item] = field(default_factory=list)
     skipped: int = 0  # rejected before, and nothing has changed since
-    unread: list[str] = field(default_factory=list)
+    unread: dict[str, str] = field(default_factory=dict)  # file ID: its path, and why
 
 
 class Planner:
@@ -103,7 +105,7 @@ class Planner:
                     ) as error:  # fmt: skip
                 why = f"Google answered {error.resp.status}" if isinstance(error, HttpError) else (
                     str(error) or type(error).__name__)  # fmt: skip
-                result.unread.append(f"{status.path}: {why}")
+                result.unread[status.file_id] = f"{status.path}: {why}"
                 continue
             for p in proposals:
                 if p.rejection in self.rejected:
@@ -158,10 +160,8 @@ class Planner:
             spots = model.spots(f.feature, f.value, wanted)
             if not spots:
                 yield make.by_hand(f, "the exact place could not be found")
-            seen: Counter[str] = Counter()
-            for spot in spots:
-                seen[spot.content] += 1
-                yield make.content(f, wanted, _commented(spot, notes), state, seen[spot.content])
+            for spot, content in zip(spots, telling(spots), strict=True):
+                yield make.content(f, wanted, _commented(spot, notes), state, content)
 
     def _office(self, make: _Maker, convert: Finding | None, findings: list[Finding]
                 ) -> Iterator[Proposal]:  # fmt: skip
@@ -178,17 +178,24 @@ class Planner:
             yield from (make.by_hand(f, first) for f in findings)
             return
         target = office.TARGETS[meta["mimeType"]]
+        # Only a look that is compared after the conversion can be changed along with it.
+        later = [f for f in findings if f.feature not in {*TEXT_CHECKS, *office.LOOKS}]
+        note = office.ALWAYS_LOST
+        if later:
+            said = ", ".join(sorted({f.feature for f in later}))
+            note += f" Review the new file again for: {said}."
         yield make.whole([convert], CONVERT, meta["name"], google_name(meta["name"]), found,
-                         wanted=target, note=office.ALWAYS_LOST)  # fmt: skip
+                         wanted=target, note=note)  # fmt: skip
         for f in findings:
+            if f in later:
+                continue
             wanted, why = one_answer(f)
             if why:
                 yield make.by_hand(f, why)
                 continue
-            seen: Counter[str] = Counter()
-            for spot in office.spots(facts, f.feature, f.value, wanted):
-                seen[spot.content] += 1
-                yield make.content(f, wanted, spot, found, seen[spot.content], converting=True)
+            spots = office.spots(facts, f.feature, f.value, wanted)
+            for spot, content in zip(spots, telling(spots), strict=True):
+                yield make.content(f, wanted, spot, found, content, converting=True)
 
     def convertible(
         self, meta: Json, drive: Drive | None = None
@@ -198,13 +205,13 @@ class Planner:
         why = why_not(meta, "canTrash")
         if not why and meta.get("shared"):
             why = "it is shared, and the Google file would not be shared with the same people"
-        if not why and comments(drive, meta["id"]):
-            why = "it has comments, which would be lost"
+        if not why and comments(drive, meta["id"], resolved=True):
+            why = "it has comments, open or resolved, which would be lost"
         if why:
             return b"", why, None
         data = drive.execute(drive.drive.files().get_media(fileId=meta["id"]))
         facts = office.read(meta, data, self.drive.max_rows)
-        lost = office.risks(facts, data)
+        lost = office.risks(facts, data) or office.unreadable(facts, data)
         if lost:
             why = f"a conversion could lose or change this: {', '.join(lost)}"
         if hashlib.md5(data, usedforsecurity=False).hexdigest() != meta.get("md5Checksum"):
@@ -341,6 +348,8 @@ class _Maker:
 
     def __init__(self, status: FileStatus, meta: Json, planner: Planner) -> None:
         self.status, self.meta, self.rules = status, meta, planner.baseline.rules
+        self._drive = planner.drive
+        self._model: TextModel | Book | None = None
 
     def _policy(self, f: Finding) -> str:
         """The rules or the habit behind a finding. Another one may lead to another answer."""
@@ -366,23 +375,38 @@ class _Maker:
         return Proposal(**(data | more))  # type: ignore[arg-type]
 
     def by_hand(self, f: Finding, why: str) -> Proposal:
-        return self._make(f, MANUAL, note=why, wanted=" or ".join(f.wanted or ()))
+        return self._make(f, MANUAL, note=why, wanted=" or ".join(f.wanted or ()),
+                          content=digest([f.value, f.found, f.where, f.snippet, self._others(f)])
+                          )  # fmt: skip
 
-    def content(self, f: Finding, wanted: str, spot: Spot, state: str, nth: int, *,
+    def _others(self, f: Finding) -> list[str]:
+        """A finding names only its first place. A rejection is about all of them."""
+        if self.meta["mimeType"] in office.TARGETS:
+            return [self.meta.get("md5Checksum", "")] if f.feature in WHY_BY_HAND else []
+        if f.feature not in ("placeholder", "error cell", "long heading"):
+            return []
+        if self._model is None:
+            self._model = load(self._drive, self.meta)
+        return self._model.matching(f.feature, f.value)
+
+    def content(self, f: Finding, wanted: str, spot: Spot, state: str, content: str, *,
                 converting: bool = False) -> Proposal:  # fmt: skip
         said = {"wanted": wanted, "where": spot.where, "now": spot.now, "count": spot.count,
-                "state": state, "content": digest([spot.content, nth])}  # fmt: skip
+                "state": state, "content": content}  # fmt: skip
         if f.feature == "hidden character":  # or the text would look the same as before
             char = next(c for c, label in HIDDEN.items() if label == f.value)
             said["now"] = spot.now.replace(char, f"[{f.value}]")
         reason = spot.reason
-        if max(len(spot.now), len(spot.then)) > MOST_SHOWN:
+        if max(len(exact(str(said["now"]))), len(exact(spot.then))) > MOST_SHOWN:
             reason, said["now"] = "the text is too long to show it all here", clipped(spot.now, 0)
         if reason:
             return self._make(f, MANUAL, note=reason, **said)
         notes = [SHARED] if self.meta.get("shared") else []
         if converting:
             notes.append("Done in the converted file, so only if you approve the conversion too")
+        if f.feature in TEXT_CHECKS and self.meta["mimeType"] == GOOGLE_SHEET:
+            notes.append("Not checked: filters, color rules and other spreadsheets that look for "
+                         "this text")  # fmt: skip
         if f.feature == "tab name":
             notes.append("Links to this tab keep working")
         return self._make(

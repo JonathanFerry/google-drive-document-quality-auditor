@@ -13,13 +13,16 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
+from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from drivenorm.colors import from_google
 from drivenorm.normalize.words import TEXT_CHECKS, Change, changed, replacements
-from drivenorm.readers import gdoc, gslides
+from drivenorm.readers import LONG_HEADING, gdoc, gslides
+from drivenorm.text import PATTERNS
 
 Json = dict[str, Any]
 SHOWN = 160  # characters of a paragraph shown before and after a change
@@ -136,9 +139,59 @@ def clashes(edits: Sequence[tuple[str, Edit]]) -> set[str]:
 # -- documents and presentations ---------------------------------------------------------
 
 
+UNSURE = "what belongs here is not certain enough for a program"
+MOST_PLACES = 2000  # characters
+MARK = "[…]"
+MONOSPACED = re.compile(r"\b(Mono|Code|Courier|Consolas|Inconsolata|Menlo|Monaco|Cousine)\b")
+
+
+def enough(places: Iterable[str]) -> str:
+    """All places, or as many as a person would ever read."""
+    said = ""
+    places = list(places)
+    for n, place in enumerate(places):
+        if len(said) + len(place) > MOST_PLACES:
+            return f"{said} and {len(places) - n:,} more"
+        said += (", " if said else "") + place
+    return said
+
+
 def _places(places: Sequence[str]) -> str:
-    where = list(dict.fromkeys(places))
-    return ", ".join(where[:3]) + (f" and {len(where) - 3:,} more" if len(where) > 3 else "")
+    """Every place, with neighbors as "paragraph 3 to 9"."""
+    found: list[tuple[str, int, int]] = []
+    for place in dict.fromkeys(places):
+        label, _, last = place.rpartition(" ")
+        n = int(last) if last.isdigit() else -1
+        if n >= 0 and found and found[-1][0] == label and found[-1][2] == n - 1:
+            found[-1] = (label, found[-1][1], n)
+        else:
+            found.append((label if n >= 0 else place, n, n))
+    return enough(
+        label if first < 0 else f"{label} {first}" + (f" to {last}" if last > first else "")
+        for label, first, last in found
+    )
+
+
+def starts(text: str) -> str:
+    """The first words, to recognize a place by."""
+    text = " ".join(text.split())
+    return f" (“{text[:40]}{'…' if len(text) > 40 else ''}”)" if text else ""
+
+
+def telling(spots: Sequence[Spot]) -> list[str]:
+    """What a rejection of each spot is remembered by: its text and, if the same text is
+    there more than once, which of how many. With another number of them nobody can say
+    which is which, so then all are proposed again."""
+    total, seen = Counter(s.content for s in spots), Counter[str]()
+    result = []
+    for s in spots:
+        seen[s.content] += 1
+        result.append(told(s.content, total[s.content], seen[s.content]))
+    return result
+
+
+def told(content: str, total: int, nth: int) -> str:
+    return digest([content, total, nth])
 
 
 class Unit(NamedTuple):
@@ -241,7 +294,7 @@ class TextModel:
             sure, unsure = replacements(check, value, wanted, p.text)
             fine = [] if p.fixed else [c for c in sure if self._can_replace(p, c)]
             if fine:
-                now, then = shown(p.text, fine)
+                now, then = shown(*self._with_marks(p, fine))
                 edits = tuple(
                     Edit("text", p.at, p.index[c.start], p.index[c.end - 1] + 1,
                          p.text[c.start : c.end], c.new)
@@ -250,14 +303,27 @@ class TextModel:
                 yield Spot(p.where, now, then, edits, count=len(fine), content=p.text)
             left = [c.start for c in sure if c not in fine] + [start for start, _ in unsure]
             if left:
-                why = p.fixed or "more than one replacement is possible here"
+                why = p.fixed or UNSURE
                 yield Spot(p.where, clipped(p.text, min(left)), "", (), why, len(left), p.text)
 
+    @staticmethod
+    def _with_marks(p: Paragraph, changes: list[Change]) -> tuple[str, list[Change]]:
+        """For showing: a picture, a date chip and the like are not text, but they are there."""
+        text, moved = p.text, changes
+        for i in range(len(p.text) - 1, 0, -1):
+            if p.index[i] - p.index[i - 1] > units(p.text[i - 1]):
+                text = text[:i] + MARK + text[i:]
+                moved = [Change(c.start + len(MARK), c.end + len(MARK), c.new)
+                         if c.start >= i else c for c in moved]  # fmt: skip
+        return text, moved
+
     def _can_replace(self, p: Paragraph, change: Change) -> bool:
-        """Its characters stand next to each other, and not at the edge of a link: new
-        text there might fall outside the link."""
+        """Its characters stand next to each other, and not in code or at the edge of a
+        link: new text there might fall outside the link."""
         places = p.index[change.start : change.end]
         if places[-1] - places[0] != units(p.text[change.start : change.end - 1]):
+            return False
+        if MONOSPACED.search(self.values(p, places[0])["font"]):
             return False
         box = self.boxes[p.at]
         looks = [box[i] for i in range(max(places[0] - 1, 0), min(places[-1] + 2, len(box)))]
@@ -268,7 +334,7 @@ class TextModel:
         edits: list[Edit] = []
         places: list[str] = []
         left: list[str] = []
-        text = ""
+        text = first = ""
         for p in self.paragraphs:
             if check == "line spacing":
                 key = f"{p.at} {p.index[0]}"
@@ -277,6 +343,7 @@ class TextModel:
                     edits.append(Edit(check, p.at, p.index[0], end, value, wanted))
                     places.append(p.where)
                     text += p.text
+                    first = first or p.text
                 continue
             for start, end in p.runs if p.look and not p.fixed else ():
                 if self.values(p, start).get(check) == value:
@@ -286,14 +353,24 @@ class TextModel:
                     edits.append(Edit(check, p.at, start, end, value, wanted))
                     places.append(p.where)
                     text += "".join(u.char for u in self.boxes[p.at][start:end])
+                    first = first or text
         spots = []
         if edits:
-            spots.append(Spot(_places(places), value, wanted, tuple(edits), count=len(edits),
+            where = _places(places) + starts(first)
+            spots.append(Spot(where, value, wanted, tuple(edits), count=len(edits),
                               content=text))  # fmt: skip
         if left:
             why = "the color comes from the style of its paragraph"
-            spots.append(Spot(_places(left), value, "", (), why, len(left), value))
+            spots.append(Spot(_places(left), value, "", (), why, len(left),
+                              f"{value} {left}"))  # fmt: skip
         return spots
+
+    def matching(self, check: str, value: str) -> list[str]:
+        """Every text that has something for a person to put right."""
+        if check == "long heading":
+            return [p.text for p in self.paragraphs if not p.normal and len(p.text) > LONG_HEADING]
+        pattern = next((p for label, p in PATTERNS.get(check, []) if label == value), None)
+        return [p.text for p in self.paragraphs if pattern and pattern.search(p.text)]
 
     def _still_colored(self, unit: Unit, check: str, value: str) -> bool:
         """Without a color of its own, would the text still have one?"""
@@ -480,26 +557,26 @@ class Doc(TextModel):
         self._context: dict[str, int] = {}
         self._content(tab.get("body", {}).get("content", []), f"{tab_id}|", prefix + "paragraph")
         for part in ("headers", "footers", "footnotes"):
-            for segment, section in tab.get(part, {}).items():
-                label = f"{prefix}{part[:-1]} paragraph"
+            for n, (segment, section) in enumerate(tab.get(part, {}).items(), 1):
+                label = f"{prefix}{part[:-1]} {n}, paragraph"
                 self._content(section.get("content", []), f"{tab_id}|{segment}", label)
 
     def _content(self, content: list[Json], at: str, label: str, generated: bool = False
                  ) -> None:  # fmt: skip
-        number = 0
+        number = tables = 0
         for element in content:
             if "paragraph" in element:
                 number += 1
                 self._paragraph(element["paragraph"], at, f"{label} {number}", generated)
-            for row in element.get("table", {}).get("tableRows", []):
-                for cell in row.get("tableCells", []):
-                    table = f"{label.removesuffix('paragraph')}table paragraph"
-                    if label.endswith("table paragraph"):
-                        table = label
+            tables += "table" in element
+            for r, row in enumerate(element.get("table", {}).get("tableRows", []), 1):
+                for c, cell in enumerate(row.get("tableCells", []), 1):
+                    inside = label.removesuffix("paragraph")
+                    table = f"{inside}table {tables}, row {r}, column {c}, paragraph"
                     self._content(cell.get("content", []), at, table, generated)
             if "tableOfContents" in element:
                 inner = element["tableOfContents"].get("content", [])
-                self._content(inner, at, "contents", True)  # it follows from the headings
+                self._content(inner, at, "contents paragraph", True)  # it follows from the headings
 
     def _paragraph(self, paragraph: Json, at: str, where: str, generated: bool) -> None:
         style = paragraph.get("paragraphStyle", {})
@@ -597,8 +674,8 @@ class Deck(TextModel):
         self.markers: list[Any] = []
         for number, slide in enumerate(deck.get("slides", []), 1):
             where = f"slide {number}"
-            for element in gslides._elements(slide.get("pageElements", [])):
-                self._element(element, where)
+            for n, element in enumerate(gslides._elements(slide.get("pageElements", [])), 1):
+                self._element(element, f"{where}, box {n}")
             page = slide.get("slideProperties", {}).get("notesPage", {})
             notes = page.get("notesProperties", {}).get("speakerNotesObjectId")
             for element in page.get("pageElements", []):
@@ -621,7 +698,12 @@ class Deck(TextModel):
             self._text(shape.get("text", {}), shape, fid, where, fixed=fixed)
         for r, row in enumerate(element.get("table", {}).get("tableRows", [])):
             for c, cell in enumerate(row.get("tableCells", [])):
-                self._text(cell.get("text", {}), {}, f"{fid}|{r}|{c}", f"{where}, table")
+                self._text(
+                    cell.get("text", {}),
+                    {},
+                    f"{fid}|{r}|{c}",
+                    f"{where}, row {r + 1}, column {c + 1}",
+                )
         art = element.get("wordArt", {}).get("renderedText", "")
         if art.strip():
             self.paragraphs.append(
@@ -632,7 +714,7 @@ class Deck(TextModel):
     def _text(self, text: Json, shape: Json, at: str, where: str, *, look: bool = True,
               fixed: str = "") -> None:  # fmt: skip
         p: Paragraph | None = None
-        context = 0
+        context = number = 0
         for e in text.get("textElements", []):
             start, end = e.get("startIndex", 0), e.get("endIndex", 0)
             if "paragraphMarker" in e:
@@ -642,7 +724,8 @@ class Deck(TextModel):
                 self.markers.append(marker)
                 context = len(self.contexts)
                 self.contexts.append(list(self._reader._inherited(shape, level)))
-                p = Paragraph(at, where, "", [], [], False, look, fixed)
+                number += 1
+                p = Paragraph(at, f"{where}, paragraph {number}", "", [], [], False, look, fixed)
                 self.paragraphs.append(p)
             elif "textRun" in e and p is not None:
                 run = e["textRun"]

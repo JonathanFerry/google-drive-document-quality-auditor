@@ -27,6 +27,7 @@ FIELDS = (
 )
 STAGED = "CONVERTING - "
 RECHECKS = 3
+LOOKED_UP = 100  # cells in one request
 
 
 def details(drive: Drive, fid: str) -> Json | None:
@@ -80,8 +81,8 @@ def raw(drive: Drive, meta: Json) -> Json | Book:
         raise ValueError("Google's answer is too large") from error
 
 
-def comments(drive: Drive, fid: str) -> dict[str, str]:
-    """The open comments: ID and the text each one is about."""
+def comments(drive: Drive, fid: str, resolved: bool = False) -> dict[str, str]:
+    """The open comments, or all of them: ID and the text each one is about."""
     found: dict[str, str] = {}
     token = None
     while True:
@@ -91,7 +92,7 @@ def comments(drive: Drive, fid: str) -> dict[str, str]:
         )  # fmt: skip
         answer = drive.execute(request)
         for c in answer.get("comments", []):
-            if not c.get("resolved"):
+            if resolved or not c.get("resolved"):
                 quoted = c.get("quotedFileContent", {}).get("value", "")
                 found[c["id"]] = html.unescape(quoted).strip()
         token = answer.get("nextPageToken")
@@ -116,6 +117,8 @@ def edit(writer: Drive, meta: Json, model: Model, edits: Sequence[Edit]) -> None
     fid, requests = meta["id"], model.requests(edits)
     body: Json = {"requests": requests}
     if isinstance(model, Book):
+        if _typed_since(writer, fid, model, edits):
+            raise ValueError("someone changed one of these cells a moment ago")
         batch = writer.sheets.spreadsheets().batchUpdate(spreadsheetId=fid, body=body)
     else:
         if not model.revision:
@@ -126,6 +129,20 @@ def edit(writer: Drive, meta: Json, model: Model, edits: Sequence[Edit]) -> None
         else:
             batch = writer.slides.presentations().batchUpdate(presentationId=fid, body=body)
     writer.execute(batch, once=True)
+
+
+def _typed_since(writer: Drive, fid: str, model: Book, edits: Sequence[Edit]) -> bool:
+    """A last look at just the cells that get another text, right before they do."""
+    texts = model.texts(edits)
+    places = list(texts)
+    for n in range(0, len(places), LOOKED_UP):
+        some = places[n : n + LOOKED_UP]
+        answer = writer.execute(writer.sheets.spreadsheets().values().batchGet(
+            spreadsheetId=fid, ranges=some, valueRenderOption="FORMULA"))  # fmt: skip
+        for place, held in zip(some, answer.get("valueRanges", []), strict=True):
+            if held.get("values", [[""]])[0][0] != texts[place]:
+                return True
+    return False
 
 
 def undo_texts(writer: Drive, meta: Json, before: Book, edits: Iterable[Edit]) -> None:

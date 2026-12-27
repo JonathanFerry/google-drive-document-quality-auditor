@@ -104,3 +104,27 @@ def test_a_name(name, check, value, wanted, after):
     new, done = new_name(name, [(check, value, wanted)], google=True)
     assert (new if done else ASK) == after
     assert done or new == name
+
+
+@pytest.mark.parametrize(
+    ("check", "value", "wanted", "text"),
+    [
+        ("dash", "en dash", "hyphen", "https://example.org/Michelson\u2013Morley"),
+        ("dash", "em dash", "hyphen", "write to a\u2014b@example.org"),
+        ("dash", "hyphen", "en dash", "x = 10 - 5"),
+        ("dash", "em dash", "hyphen", "\u201cBut I\u2014\u201d she said"),
+        ("dash", "em dash", "hyphen", "Wait\u2014!"),
+        ("dash", "em dash", "hyphen", "(\u2014)"),
+        ("quotes", "straight", "curly", 'a "Top 10" list'),
+        ("quotes", "straight", "curly", 'say:"hello"'),
+        ("quotes", "straight", "curly", '{"a": "b"}'),
+        ("arrow", "typed ->", "→", "p->next"),
+    ],
+)
+def test_a_character_that_may_mean_something_else_is_left(check, value, wanted, text):
+    assert fixed(check, value, wanted, text) is ASK
+
+
+def test_a_number_that_belongs_to_the_name_is_left():
+    assert new_name("Boeing 737", [("name numbering", "1", "#1")], google=True) == (
+        "Boeing 737", set())  # fmt: skip

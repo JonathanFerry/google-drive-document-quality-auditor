@@ -87,7 +87,13 @@ class Proposal:
         """What its group is called."""
         if self.operation in (TEXT, LOOK):
             return f"{self.check}: {self.value} → {self.wanted or 'none'}"
-        return OPERATIONS[self.operation]
+        if self.operation == RENAME:
+            return f"{OPERATIONS[RENAME]} ({self.value})"
+        if self.operation == MOVE:
+            return f"{OPERATIONS[MOVE]} to {self.then}"
+        if self.operation == CONVERT:
+            return f"{OPERATIONS[CONVERT]}, and move the {self.format} file to the trash"
+        return f"{self.check}: {self.value}"
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -139,13 +145,15 @@ class Group:
 
 
 def groups(items: list[Item]) -> list[Group]:
-    """All changes of one kind, and all changes of one file, for each round of proposals."""
+    """All changes of one kind, and all changes of one file, for each round of proposals.
+    A conversion is not one of "all changes of this file": it replaces the file."""
     found: dict[tuple[int, str, str, str], list[Item]] = {}
     for item in items:
         p = item.proposal
         if p.automatic:
             label = f"{p.change} ({p.basis})"
             found.setdefault((item.batch, "change", label, ""), []).append(item)
+        if p.automatic and p.operation != CONVERT:
             path = f"{p.folder}/{p.name}".strip("/")
             found.setdefault((item.batch, "file", path, p.file_id), []).append(item)
     return [

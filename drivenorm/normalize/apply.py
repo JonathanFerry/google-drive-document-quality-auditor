@@ -14,12 +14,12 @@ from dataclasses import dataclass, field, replace
 
 from googleapiclient.errors import HttpError
 
-from drivenorm.drive import SERVER_ERRORS, ConnectionLost, Drive, Json
+from drivenorm.drive import SERVER_ERRORS, ConnectionLost, Drive, DriveError, Json
 from drivenorm.normalize import google, office
 from drivenorm.normalize.book import Book
 from drivenorm.normalize.google import Model
 from drivenorm.normalize.ledger import Conversion, Ledger, Review
-from drivenorm.normalize.models import clashes, digest, shifted
+from drivenorm.normalize.models import clashes, digest, shifted, telling
 from drivenorm.normalize.plan import Planner, google_name, moving_changes_access
 from drivenorm.normalize.proposal import (
     APPROVED,
@@ -43,6 +43,7 @@ from drivenorm.normalize.proposal import (
     Item,
 )
 from drivenorm.normalize.review import Answers
+from drivenorm.readers.local import Unreadable
 
 ATTEMPTS = 3
 HISTORY = "To go back, open the file in Google and choose File > Version history"
@@ -56,6 +57,12 @@ class Failed(Exception):
     def __init__(self, why: str, outcome: str = FAILED) -> None:
         super().__init__(why)
         self.outcome = outcome
+
+
+SOMEONE = (
+    "someone changed the converted file '{}' before it was finished. Keep the one you want, and "
+    "move the other to the trash"
+)
 
 
 @dataclass
@@ -132,7 +139,12 @@ class Applier:
             self._file(fid, ids)
         for item in list(self.items.values()):
             if item.decision == DONE and not item.resolved:
-                left = still_there(item)
+                try:
+                    left = still_there(item)
+                except ConnectionLost:
+                    raise
+                except (DriveError, Unreadable, HttpError, ValueError, LookupError) as error:
+                    left = f"it could not be checked: {error}"
                 self._set(item, PENDING if left else BY_HAND, left)
         return list(self.items.values())
 
@@ -198,6 +210,11 @@ class Applier:
             self._fail(ids, f"Google answered {error.resp.status}", FAILED)
         except ValueError as error:
             self._fail(ids, str(error), FAILED)
+        except DriveError:
+            raise
+        except Exception as error:  # one odd file must not keep the others waiting for good
+            self._fail(ids, f"an unexpected problem ({type(error).__name__}: {error}). {HISTORY}",
+                       FAILED)  # fmt: skip
 
     def _fail(self, ids: Sequence[str], why: str, outcome: str) -> None:
         self._set_all([i for i in ids if not self.items[i].resolved], outcome, why)
@@ -275,11 +292,12 @@ class Applier:
             after = google.load(self.writer, meta)
             break
         self.touched[meta["id"]] = meta["id"]
-        if isinstance(model, Book) and isinstance(after, Book):
+        landed = self._landed(after, [self.items[i] for i in ids])
+        if landed and isinstance(model, Book) and isinstance(after, Book):
             effects = after.side_effects(model, edits)
             if effects:
                 return self._take_back(meta, model, ids, effects, outcome)
-        if not self._landed(after, [self.items[i] for i in ids]):
+        if not landed:
             raise Failed(f"after the change the file is not exactly as expected. {HISTORY}")
         if not isinstance(after, Book) and google.comments(self.writer, meta["id"]) != notes:
             raise Failed(f"after the change its open comments are not the same. {HISTORY}")
@@ -341,14 +359,27 @@ class Applier:
                 raise Failed("the file has another name by now", STALE)
             self._free(meta.get("parents", []), p.then)
             self._set(item, SENT)
-            google.rename(self.writer, p.file_id, p.then)
-            meta = google.details(self.writer, p.file_id) or {}
+            meta = self._try(lambda: google.rename(self.writer, p.file_id, p.then), p.file_id,
+                             lambda m: m.get("name") == p.then)  # fmt: skip
         elif item.outcome != SENT:
             raise Failed("the file has this name already", STALE)
         if meta.get("name") != p.then:
             raise Failed("Google did not take the new name")
         self.touched[p.file_id] = p.file_id
         self._set(item, VERIFIED)
+
+    def _try(self, work: Callable[[], None], fid: str, done: Callable[[Json], bool]) -> Json:
+        """A request that is sent again after a lost answer can be refused because the first
+        one was carried out. So the file is what counts."""
+        refused: HttpError | None = None
+        try:
+            work()
+        except HttpError as error:
+            refused = error
+        meta = google.details(self.writer, fid) or {}
+        if refused and not done(meta):
+            raise refused
+        return meta
 
     def _free(self, folders: Sequence[str], name: str, but: str = "") -> None:
         for folder in folders:
@@ -367,8 +398,8 @@ class Applier:
                 raise Failed(why, STALE)
             self._free([p.wanted], meta["name"])
             self._set(item, SENT)
-            google.move(self.writer, p.file_id, p.state, p.wanted)
-            meta = google.details(self.writer, p.file_id) or {}
+            meta = self._try(lambda: google.move(self.writer, p.file_id, p.state, p.wanted),
+                             p.file_id, lambda m: m.get("parents") == [p.wanted])  # fmt: skip
         elif item.outcome != SENT:
             raise Failed("the file is in this folder already", STALE)
         if meta.get("parents") != [p.wanted]:
@@ -384,14 +415,30 @@ class Applier:
         Whatever goes wrong before that, the Office file stays, and the other one goes."""
         p, ids = item.proposal, [item.id, *extras]
         made = self.ledger.conversion(item.id)
-        if made and made.state == "verified":
-            self._finish(item, extras, made)
-            return
+        if made and made.state == "finished" and item.outcome != SENT:
+            self.ledger.drop_conversion(item.id)  # the person took that one back
+            made = None
         source = google.details(self.writer, p.file_id)
+        if made and made.state in ("verified", "finished"):
+            missing = [i for i in extras if self.items[i].outcome != SENT]
+            if source is None or source.get("trashed"):  # it cannot be made anew
+                self._finish(item, [i for i in extras if i not in missing], made)
+                self._set_all(missing, FAILED, "the file was a Google file already when this was "
+                              "approved")  # fmt: skip
+                return
+            if not missing and self._same_place(made, source):
+                self._finish(item, extras, made)
+                return
         why = google.why_not(source, "canTrash")
-        if why or source is None:
+        if source is None or source.get("trashed"):
+            if made:
+                why += (
+                    f". The converted file, not checked, is '{google.STAGED}{google_name(p.name)}'"
+                )
             raise Failed(why, STALE)
         self._discard(item)
+        if why:
+            raise Failed(why, STALE)
         data, why, facts = self.planner.convertible(source, self.writer)
         if source.get("md5Checksum") != p.state:
             raise Failed(CHANGED, STALE)
@@ -402,19 +449,22 @@ class Applier:
         self._set_all(ids, SENT)
         try:
             new = self._stage(item, source, name, data)
-            self.ledger.set_conversion(Conversion(item.id, p.file_id, new["id"], "staged"))
+            staged = Conversion(item.id, p.file_id, new["id"], "staged")
+            self.ledger.set_conversion(staged)
+            model = google.load(self.writer, new)
+            self.ledger.set_conversion(replace(staged, content=model.fingerprint))
             wrong = office.differences(facts, data, google.raw(self.writer, new), new)
             if new.get("parents") != source.get("parents"):
                 wrong.append("the folder")
             if wrong:
                 raise Failed(f"Google's version is not the same: {', '.join(wrong)}")
-            model = google.load(self.writer, new)
-            self._place(model, extras)
-            to_do = [i for i in extras if self.items[i].edits]
-            if to_do:
-                model = self._send_staged(new, model, to_do)
-        except (Failed, ValueError, HttpError) as error:
-            self._discard(item)
+            if extras:
+                self._place(model, extras)
+                model = self._send_staged(new, model, extras)
+        except DriveError:
+            raise
+        except Exception as error:  # whatever it is, the Office file is the one that counts
+            self._discard(item, certain=True)
             said = f"Google answered {error.resp.status}" if isinstance(error, HttpError) else error
             raise Failed(f"{said}. The Office file was kept") from error
         done = Conversion(item.id, p.file_id, new["id"], "verified", model.fingerprint)
@@ -437,9 +487,29 @@ class Applier:
                     raise Failed("Google did not convert the file") from error
         raise AssertionError("unreachable")
 
-    def _discard(self, item: Item) -> None:
-        """Files that a run made for this conversion and did not finish."""
+    def clear_copies(self, key: str, good: str) -> None:
+        """Google can make a file, lose the answer and not list the file for a while. Then
+        there are two, and only one of them counts."""
+        for meta in google.staged(self.writer, key):
+            if meta["id"] != good and google.is_ours(meta, key):
+                google.trash(self.writer, meta["id"])
+
+    def _same_place(self, made: Conversion, source: Json) -> bool:
+        new = google.details(self.writer, made.made)
+        return new is None or bool(new.get("trashed")) or new.get("parents") == source["parents"]
+
+    def _discard(self, item: Item, certain: bool = False) -> None:
+        """Files that a run made for this conversion and did not finish. ``certain``: it was
+        this run, a moment ago. Otherwise someone may have worked in it since."""
         made = self.ledger.conversion(item.id)
+        if made and made.content and not certain:
+            meta = google.details(self.writer, made.made)
+            if meta and not meta.get("trashed"):
+                known = {made.content, item.expected.partition(" ")[0]} | {
+                    i.expected.partition(" ")[0] for i in self.items.values()
+                    if i.proposal.file_id == item.proposal.file_id}  # fmt: skip
+                if google.load(self.writer, meta).fingerprint not in known:
+                    raise Failed(SOMEONE.format(meta["name"]))
         ids = {f["id"] for f in google.staged(self.writer, item.id)}
         for fid in ids | ({made.made} if made else set()):
             meta = google.details(self.writer, fid)
@@ -456,16 +526,8 @@ class Applier:
             p = self.items[i].proposal
             spots = model.spots(p.check, p.value, p.wanted)
             if p.operation == TEXT:
-                seen: defaultdict[str, int] = defaultdict(int)
-                match = []
-                for spot in spots:
-                    seen[spot.content] += 1
-                    if digest([spot.content, seen[spot.content]]) == p.content:
-                        match.append(spot)
-                spots = match
-            elif not spots and model.spots(p.check, p.wanted, p.value):
-                self.items[i] = replace(self.items[i], edits=())
-                continue  # the conversion itself already brought the wanted look
+                spots = [s for s, content in zip(spots, telling(spots), strict=True)
+                         if content == p.content]  # fmt: skip
             if len(spots) != 1 or not spots[0].edits:
                 raise Failed(f"the approved change '{p.change}' has no clear place in it")
             self.items[i] = replace(self.items[i], edits=spots[0].edits, state=model.fingerprint)
@@ -496,19 +558,27 @@ class Applier:
                 "you can restore it"))  # fmt: skip
         if source is not None and alive:
             if google.load(self.writer, new).fingerprint != made.content:
-                raise Failed(
-                    f"someone changed the converted file '{new['name']}' before it was finished. "
-                    "Keep the one you want, and move the other to the trash"
-                )
-            noted = google.comments(self.writer, p.file_id)
+                raise Failed(SOMEONE.format(new["name"]))
+            why = google.why_not(source, "canTrash")
+            noted = google.comments(self.writer, p.file_id, resolved=True)
             if source.get("md5Checksum") != p.state or source.get("shared") or noted:
-                self._discard(item)
-                raise Failed(f"{CHANGED}. It was kept", STALE)
+                why = why or CHANGED
+            if new.get("parents") != source.get("parents"):
+                why = why or "the file was moved in the meantime"
+            if why:
+                self._discard(item, certain=True)
+                raise Failed(f"{why}. It was kept", STALE)
+            try:
+                self._free(source.get("parents", []), google_name(source["name"]), p.file_id)
+            except Failed:
+                self._discard(item, certain=True)
+                raise
+            self.clear_copies(item.id, made.made)
             try:
                 google.trash(self.writer, p.file_id)
             except HttpError as error:
                 if error.resp.status not in SERVER_ERRORS:
-                    self._discard(item)
+                    self._discard(item, certain=True)
                     raise Failed("Google did not let the Office file go to the trash. It was kept"
                                  ) from error  # fmt: skip
                 raise

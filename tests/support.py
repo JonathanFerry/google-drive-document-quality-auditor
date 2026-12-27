@@ -184,7 +184,10 @@ class FakeGoogle:
 
     def spreadsheets(self):
         values = SimpleNamespace(
-            update=self._values_update, get=self._values_get, clear=self._values_clear
+            update=self._values_update,
+            get=self._values_get,
+            clear=self._values_clear,
+            batchGet=getattr(self, "_values_batch", None),
         )
         return SimpleNamespace(
             get=self._book, create=self._book_create, batchUpdate=self._batch,

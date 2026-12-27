@@ -13,13 +13,28 @@ from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
 from drivenorm.colors import from_google
-from drivenorm.normalize.models import Edit, Json, Spot, clipped, digest, number, rgb, shown, units
+from drivenorm.normalize.models import (
+    UNSURE,
+    Edit,
+    Json,
+    Spot,
+    clipped,
+    digest,
+    enough,
+    number,
+    rgb,
+    shown,
+    starts,
+    units,
+)
 from drivenorm.normalize.words import TEXT_CHECKS, Change, changed, replacements
 from drivenorm.readers.cells import IMPORT_NOTE, column_letter
+from drivenorm.text import PATTERNS
 
 TAB_FIELDS = (
     "properties.defaultFormat.textFormat.fontFamily,"
-    "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)),merges)"
+    "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount,"
+    "frozenRowCount,frozenColumnCount)),merges)"
 )
 _LOOK = "backgroundColorStyle,textFormat(fontFamily,fontSize,foregroundColorStyle)"
 CELL_FIELDS = (
@@ -58,7 +73,8 @@ class Book:
             self.names[tab] = title
             grid = props.get("gridProperties", {})
             self.rest.append([tab, title, grid.get("rowCount"), grid.get("columnCount"),
-                              sheet.get("merges", [])])  # fmt: skip
+                              sheet.get("merges", []), grid.get("frozenRowCount", 0),
+                              grid.get("frozenColumnCount", 0)])  # fmt: skip
             data = tabs.get(title, {})
             for r, row in enumerate(data.get("rowData", [])):
                 for c, cell in enumerate(row.get("values", [])):
@@ -66,6 +82,35 @@ class Book:
             for r, meta in enumerate(data.get("rowMetadata", [])):
                 if "pixelSize" in meta:
                     self.heights[tab, r] = meta["pixelSize"]
+        self._lists: list[tuple[str, int, int, int, int]] | None = []  # None: cannot be told
+        for (tab, _, _), cell in self.cells.items():
+            condition = cell.get("dataValidation", {}).get("condition", {})
+            if condition.get("type") == "ONE_OF_RANGE" and self._lists is not None:
+                area = self._range(condition["values"][0].get("userEnteredValue", ""), tab)
+                self._lists = None if area is None else [*self._lists, area]
+
+    def _range(self, said: str, tab: str) -> tuple[str, int, int, int, int] | None:
+        """=Log!$A$2:$A as (tab, top, left, bottom, right)."""
+        title, _, cells = said.lstrip("=").replace("$", "").rpartition("!")
+        title = title.strip("'").replace("''", "'")
+        tabs = [t for t, name in self.names.items() if name == title] if title else [tab]
+        m = re.fullmatch(r"([A-Z]{0,3})(\d*)(?::([A-Z]{0,3})(\d*))?", cells.upper())
+        if not m or not cells or not tabs:
+            return None  # such as the name of a named area
+        if m[3] is None and not (m[1] and m[2]):
+            return None
+        left, top, right, bottom = m[1], m[2], m[3], m[4]
+        if right is None:
+            right, bottom = left, top
+        far = 10**8
+        return (tabs[0], int(top or 1) - 1, _column(left) if left else 0,
+                int(bottom or far) - 1, _column(right) if right else far)  # fmt: skip
+
+    def _in_list(self, at: Cell) -> bool:
+        return self._lists is None or any(
+            tab == at[0] and top <= at[1] <= bottom and left <= at[2] <= right
+            for tab, top, left, bottom, right in self._lists
+        )
 
     # -- finding ------------------------------------------------------------------------
 
@@ -92,6 +137,11 @@ class Book:
             if not sure and not unsure:
                 continue
             why = self._fixed(cell, text)
+            if not why and self._in_list(at):
+                why = "a list of choices takes its values from this cell"
+            if not why and changed(text, sure)[:1] in tuple("=+-'") and sure[:1]:
+                same = changed(text, sure)[:1] == text[:1]
+                why = "" if same else "the new text could be taken for a formula"
             if sure and not why:
                 now, then = shown(text, sure)
                 edits = tuple(
@@ -101,7 +151,7 @@ class Book:
                 yield Spot(self.where(at), now, then, edits, count=len(sure), content=text)
             left = [start for start, _ in unsure] + ([c.start for c in sure] if why else [])
             if left:
-                why = why or "more than one replacement is possible here"
+                why = why or UNSURE
                 yield Spot(self.where(at), clipped(text, min(left)), "", (), why, len(left), text)
 
     @staticmethod
@@ -124,7 +174,7 @@ class Book:
         good: list[Cell] = []
         bad: list[Cell] = []
         for at, cell in self.cells.items():
-            if self.value(check, cell) != value:
+            if self.value(check, cell, self.default) != value:
                 continue
             # A color can come from a rule or a table style. Then it is not set on the cell.
             own = check not in ("text color", "cell color") or self._own(check, cell) == value
@@ -140,21 +190,36 @@ class Book:
                               content=text))  # fmt: skip
         if bad:
             why = "the color comes from conditional formatting or a table style"
-            spots.append(Spot(self._places(bad), value, "", (), why, len(bad), value))
+            spots.append(Spot(self._places(bad), value, "", (), why, len(bad),
+                              f"{value} {sorted(bad)}"))  # fmt: skip
         return spots
 
-    def _places(self, cells: Sequence[Cell]) -> str:
-        said = ", ".join(self.where(at) for at in cells[:3])
-        return said + (f" and {len(cells) - 3:,} more" if len(cells) > 3 else "")
+    def matching(self, check: str, value: str) -> list[str]:
+        """Every cell that has something for a person to put right."""
+        pattern = next((p for label, p in PATTERNS.get(check, []) if label == value), None)
+        return [
+            f"{self.where(at)} {cell.get('formattedValue', '')} {cell.get('userEnteredValue')}"
+            for at, cell in self.cells.items()
+            if (check == "error cell" and _is_error(cell))
+            or (pattern and pattern.search(cell.get("formattedValue", "")))
+        ]
 
-    def value(self, check: str, cell: Json) -> str | None:
+    def _places(self, cells: Sequence[Cell]) -> str:
+        areas = []
+        for tab, top, left, bottom, right in rectangles(cells):
+            first, last = self.where((tab, top, left)), self.where((tab, bottom, right))
+            areas.append(first if first == last else f"{first}:{last.rpartition('!')[2]}")
+        return enough(areas) + starts(self.cells[cells[0]].get("formattedValue", ""))
+
+    @staticmethod
+    def value(check: str, cell: Json, default: str = "Arial") -> str | None:
         """What the reader says about the look of this cell."""
         look = cell.get("effectiveFormat", {})
         text = look.get("textFormat", {})
         filled = bool(cell.get("formattedValue", "").strip())
         if check in ("font", "font of empty cells"):
             wanted = check == "font"
-            return text.get("fontFamily", self.default) if filled == wanted else None
+            return text.get("fontFamily", default) if filled == wanted else None
         if check == "text size":
             return f"{text['fontSize']:g} pt" if filled and text.get("fontSize") else None
         if check == "text color":
@@ -184,8 +249,8 @@ class Book:
                 Edit("row height", f"{tab}|{first}|{last}", 0, 0, value, wanted)
                 for tab, first, last in _stretches(chosen)
             )
-            said = ", ".join(f"{self.names[t]}, row {r + 1}" for t, r in chosen[:3])
-            said += f" and {len(chosen) - 3:,} more" if len(chosen) > 3 else ""
+            said = enough(f"{self.names[t]}, row {a + 1}" + (f" to {b + 1}" if b > a else "")
+                          for t, a, b in _stretches(chosen))  # fmt: skip
             spots.append(Spot(said, value, "" if why else wanted, () if why else edits, why,
                               len(chosen), content=repr(chosen)))  # fmt: skip
         return spots
@@ -241,7 +306,9 @@ class Book:
                         look[last] = self._set(e)
                     cells[at] = cell
         for at, changes in texts.items():
-            cells[at] = cells[at] | _rewritten(cells[at], changes)
+            gone = ("userEnteredValue", "textFormatRuns")
+            rest = {k: v for k, v in cells[at].items() if k not in gone}
+            cells[at] = rest | _rewritten(cells[at], changes)
         return cells
 
     @staticmethod
@@ -270,24 +337,33 @@ class Book:
             elif e.what == "import note":
                 if self.cells.get(_cell(e.at), {}).get("note") != e.before:
                     return False
-            elif any(self.value(e.what, self.cells.get(at, {})) != e.before
+            elif any(self.value(e.what, self.cells.get(at, {}), self.default) != e.before
                      for at in _area(e.at)):  # fmt: skip
                 return False
         return True
 
-    def _results(self, edits: Iterable[Edit]) -> dict[Cell, str]:
-        """What each formula gives, without the texts that are replaced and what they are
-        replaced with. So a formula that just shows a changed text gives the same as before,
-        and one that compared it or looked it up does not."""
-        swaps = {t for e in edits if e.what == "text" for t in (e.before, e.after.strip()) if t}
-        found = {}
+    def _results(self, edits: Iterable[Edit]) -> dict[Cell, Any]:
+        """What each formula gives. Numbers, yes or no, and errors count as they are. In a
+        text, what is replaced and what it is replaced with count as the same. So a formula
+        that just shows a changed text gives the same as before, and one that compared it
+        or looked it up does not."""
+        same: dict[str, str] = {}
+        for e in edits:
+            old, new = "".join(e.before.split()), "".join(e.after.split())
+            one, other = same.get(old, old), same.get(new, new)
+            same |= {k: min(one, other) for k, v in same.items() if v in (one, other)}
+            same |= {old: min(one, other), new: min(one, other)}
+        swaps = sorted((s for s in same if s), key=len, reverse=True)
+        pattern = re.compile("|".join(map(re.escape, swaps)) or r"(?!)")
+        found: dict[Cell, Any] = {}
         for at, cell in self.cells.items():
             formula = cell.get("userEnteredValue", {}).get("formulaValue")
             if formula and not CHANGING.search(formula):
-                text = cell.get("formattedValue", "")
-                for swap in sorted(swaps):
-                    text = text.replace(swap, "")
-                found[at] = re.sub(r"\s", "", text)
+                result = cell.get("effectiveValue", {})
+                if "stringValue" in result:
+                    text = "".join(result["stringValue"].split())
+                    result = pattern.sub(lambda m: same[m[0]], text)
+                found[at] = result
         return found
 
     def results(self, edits: Iterable[Edit]) -> str:
@@ -302,14 +378,22 @@ class Book:
         old = before._results(edits)
         return [self.where(at) for at, r in self._results(edits).items() if old.get(at) != r]
 
+    def texts(self, edits: Iterable[Edit]) -> dict[str, str]:
+        """The cells that get another text, and what is in them now."""
+        found = {}
+        for at in (_cell(e.at) for e in edits if e.what == "text"):
+            title, _, cell = self.where(at).rpartition("!")
+            quoted = "'" + title.replace("'", "''") + "'"
+            found[f"{quoted}!{cell}"] = self.cells[at]["userEnteredValue"]["stringValue"]
+        return found
+
     def requests(self, edits: Iterable[Edit]) -> list[Json]:
         edits = list(edits)
         result: list[Json] = []
         after = self._after([e for e in edits if e.what == "text"])
         for at in dict.fromkeys(_cell(e.at) for e in edits if e.what == "text"):
-            value = {"userEnteredValue": after[at]["userEnteredValue"]}
-            if "textFormatRuns" in after[at]:  # Google forgets them with a new text
-                value["textFormatRuns"] = after[at]["textFormatRuns"]
+            keys = ("userEnteredValue", "textFormatRuns")  # Google forgets the second otherwise
+            value = {k: after[at][k] for k in keys if k in after[at]}
             result.append(_cells(at, value, "userEnteredValue,textFormatRuns"))
         for e in edits:
             if e.what == "import note":
@@ -349,6 +433,13 @@ def _is_error(cell: Json) -> bool:
     return "errorValue" in cell.get("effectiveValue", {})
 
 
+def _column(letters: str) -> int:
+    n = 0
+    for letter in letters:
+        n = n * 26 + ord(letter) - 64
+    return n - 1
+
+
 def _key(at: Cell) -> str:
     return "|".join(map(str, at))
 
@@ -374,6 +465,8 @@ def _cells(at: Cell, value: Json, fields: str) -> Json:
 def _rewritten(cell: Json, changes: Sequence[Change]) -> Json:
     """The new text, with the pieces of another look where they belong."""
     text = cell["userEnteredValue"]["stringValue"]
+    if not changed(text, changes):
+        return {}  # an empty text is no text
     new: Json = {"userEnteredValue": {"stringValue": changed(text, changes)}}
     if "textFormatRuns" in cell:
         runs = []

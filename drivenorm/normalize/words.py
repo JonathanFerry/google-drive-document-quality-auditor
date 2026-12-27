@@ -32,6 +32,11 @@ INVISIBLE = {
 TEXT_CHECKS = frozenset({"dash", "quotes", "arrow", "box symbol", "hidden character"})
 
 
+# In an address, a path or a piece of code, another character means something else.
+ADDRESS = re.compile(r"[/\\@=<>{}]|www\.")
+CODE = re.compile(r"[{}\\=]|\(\)|</|/>")
+
+
 class Change(NamedTuple):
     """``text[start:end]`` becomes ``new``."""
 
@@ -52,6 +57,7 @@ def replacements(
     """Every place in ``text`` that has ``value``: what can be replaced without a guess,
     and where a person has to look. ``wanted`` is "" when there should be none."""
     pattern = next(p for label, p in PATTERNS[check] if label == value)
+    code = check == "quotes" and wanted == "curly" and CODE.search(text)
     sure: list[Change] = []
     unsure: list[tuple[int, int]] = []
     for match in occurrences(pattern, text):
@@ -59,16 +65,24 @@ def replacements(
         if check == "dash":
             start += match[0].find("-") if value == "hyphen" else 0
             end = start + 1
-        new = _new(check, value, wanted, text, start)
+        exact = check != "hidden character" and ADDRESS.search(_word(text, start, end))
+        new = None if code or exact else _new(check, value, wanted, text, start)
         if new is None:
             unsure.append((start, end))
         else:
             sure.append(Change(start, end, new))
-    if check == "quotes" and any(text[start] == '"' for start, _ in unsure):
+    if check == "quotes" and sum(text[c.start] == '"' for c in sure) != text.count('"'):
         half = [c for c in sure if text[c.start] == '"']  # never one half of a pair
         sure = [c for c in sure if c not in half]
         unsure = sorted(unsure + [(c.start, c.end) for c in half])
     return sure, unsure
+
+
+def _word(text: str, start: int, end: int) -> str:
+    """What stands around a place, up to the next space, without an arrow at the place."""
+    before, after = re.search(r"\S*$", text[:start]), re.match(r"\S*", text[end:])
+    assert before and after
+    return before[0] + after[0]
 
 
 def _new(check: str, value: str, wanted: str, text: str, at: int) -> str | None:
@@ -81,7 +95,8 @@ def _new(check: str, value: str, wanted: str, text: str, at: int) -> str | None:
     if check == "hidden character":
         return INVISIBLE.get(value) if not wanted else None
     if check == "arrow":
-        return ARROWS.get(wanted)
+        glued = text[at - 1 : at].isalnum() and re.match(r"(->|=>)\w", text[at:])
+        return None if glued else ARROWS.get(wanted)  # p->next is code
     if check == "box symbol":
         return wanted or None  # it may stand for a task, so it is not just removed
     return None
@@ -102,17 +117,18 @@ def _dash(value: str, wanted: str, before: str, after: str) -> str | None:
     if wanted in ("minus sign", "non-breaking hyphen"):
         return None
     open_left, open_right = not left or left.isspace(), right.isspace()
+    sum_ = before.rstrip()[-1:].isdigit() and after.lstrip()[:1].isdigit()
+    if value == "hyphen" and sum_ and (open_left or open_right):
+        return None  # 10 - 5
     if open_left and open_right:
         return new
     if open_left or open_right or not right:
         return None
     if left.isdigit() and right.isdigit():  # a range, such as 3–5
         return new if {value, wanted} == {"hyphen", "en dash"} else None
-    if value == "em dash" and wanted == "hyphen":
-        return " - "
-    if value == "en dash" and wanted == "hyphen" and left.isalnum() and right.isalnum():
-        return new  # Mon–Fri
-    return None
+    if wanted != "hyphen" or not (left.isalnum() and right.isalnum()):
+        return None  # next to a quotation mark or a bracket, a dash can mean many things
+    return {"em dash": " - ", "en dash": new}.get(value)  # the second: Mon–Fri
 
 
 def _curly(text: str, at: int) -> str | None:
@@ -186,7 +202,8 @@ def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
     if check == "name marker":
         return str(parts._replace(marker=""))
     if check == "name numbering":
-        known = wanted in ("#1", "- 1", "(1)", "1") and parts.numbering
+        # "Boeing 737" is not number 737 of anything.
+        known = wanted in ("#1", "- 1", "(1)", "1") and parts.numbering not in ("", "1")
         return str(parts._replace(numbering=wanted)) if known else None
     if check == "name separator":
         title = _separated(parts.title, wanted) if wanted in _SEPARATOR else None
@@ -204,6 +221,7 @@ def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
             separator is None
             or bool(separator) != bool(old)
             or bool(numbering) != bool(parts.numbering)
+            or (parts.numbering == "1" and numbering != "1")
         ):
             return None
         title = _separated(parts.title, separator) if separator else parts.title

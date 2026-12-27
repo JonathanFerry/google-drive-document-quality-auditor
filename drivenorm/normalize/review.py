@@ -8,6 +8,7 @@ decided. Nothing in the Sheet can say what a change does.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -27,13 +28,15 @@ from drivenorm.normalize.proposal import (
     Item,
     groups,
 )
-from drivenorm.publish import UNFINISHED, Rows, create, fill, find, stored, trimmed
-from drivenorm.report import exact
+from drivenorm.publish import BATCH, UNFINISHED, Rows, create, fill, find, stored, trimmed
+from drivenorm.report import CONTROL
+from drivenorm.report import exact as stored_exactly
 
 CHANGES, GROUPS, ABOUT = "Changes", "Groups", "About"
 COLUMNS = {
-    CHANGES: ["Decision", "Outcome", "File", "Folder", "Check", "Now", "Proposed", "Where",
-              "Places", "Operation", "Evidence", "Judged by", "Please note", "Link", "Change ID"],
+    CHANGES: ["Decision", "Outcome", "File", "Folder", "Check", "Change", "Now", "Proposed",
+              "Where", "Places", "Operation", "Evidence", "Judged by", "Please note", "Link",
+              "Change ID"],
     GROUPS: ["Decision", "Group", "What", "Changes", "Files", "Example", "Group ID"],
 }  # fmt: skip
 WORDS = {
@@ -70,11 +73,21 @@ class Answers:
     problems: list[str] = field(default_factory=list)
 
 
+HIDING = re.compile("[\u200b-\u200c\u2060\ufeff\u00ad]")
+
+
+def exact(text: str) -> str:
+    """Also marks that turn the reading order around or cannot be seen are shown."""
+    for pattern in (CONTROL, HIDING):
+        text = pattern.sub(lambda m: f"\\u{ord(m[0]):04x}", text)
+    return stored_exactly(text)
+
+
 def _row(item: Item) -> list[str]:
     p = item.proposal
     outcome = f"{item.outcome}: {item.detail}" if item.detail else item.outcome
-    row = [SAID[item.decision], outcome, p.name, p.folder, p.check, p.now, p.then, p.where,
-           f"{p.count:,}", OPERATIONS[p.operation], p.why, p.basis, p.note, p.url,
+    row = [SAID[item.decision], outcome, p.name, p.folder, p.check, p.change, p.now, p.then,
+           p.where, f"{p.count:,}", OPERATIONS[p.operation], p.why, p.basis, p.note, p.url,
            item.id]  # fmt: skip
     return [exact(v) for v in row]
 
@@ -97,9 +110,12 @@ def _tabs(review: Review, items: Sequence[Item]) -> dict[str, Rows]:
 
 def write(drive: Drive, review: Review, items: Sequence[Item], font: str) -> tuple[str, str]:
     """Make the Sheet, or finish it after an interruption. Returns its ID and its link."""
-    found = [f for f in find(drive, review.id) if f["properties"].get(STATE_KEY) != "complete"]
+    found = find(drive, review.id)
+    found.sort(key=lambda f: f["properties"].get(STATE_KEY) != "complete")
     sheet = found[0] if found else create(drive, review.id, UNFINISHED + review.title, set())
     fid = str(sheet["id"])
+    if sheet["properties"].get(STATE_KEY) == "complete":
+        return fid, str(sheet["webViewLink"])  # someone may have started to decide in it
     fill(drive, fid, _tabs(review, items), font)
     _guide(drive, fid)
     body = {"name": review.title, "properties": {STATE_KEY: "complete"}}
@@ -246,17 +262,21 @@ def add(drive: Drive, review: Review, items: Sequence[Item], new: Sequence[Item]
         _change(drive, review.sheet_id, [{"updateSheetProperties": {
             "properties": {"sheetId": tab["sheetId"], "gridProperties": size},
             "fields": "gridProperties.rowCount"}}])  # fmt: skip
-        drive.execute(
-            drive.sheets.spreadsheets().values().update(
-                spreadsheetId=review.sheet_id, range=f"'{title}'!A{len(held) + 1}",
-                valueInputOption="RAW", body={"values": rows},
-            )
-        )  # fmt: skip
+        for start in range(0, len(rows), BATCH):
+            drive.execute(
+                drive.sheets.spreadsheets().values().update(
+                    spreadsheetId=review.sheet_id, range=f"'{title}'!A{len(held) + start + 1}",
+                    valueInputOption="RAW", body={"values": rows[start : start + BATCH]},
+                )
+            )  # fmt: skip
+        after = {r[-1] for r in stored(drive, review.sheet_id, title) or [] if r}
+        if not {r[-1] for r in rows} <= after:
+            raise DriveError("The new rows did not all arrive. Run drivenorm review --renew again")
     _guide(drive, review.sheet_id)
     show_outcomes(drive, review, items)
 
 
-def remove(drive: Drive, review: Review) -> str:
+def remove(drive: Drive, review: Review, unfinished: bool = False) -> str:
     """Move the Sheet to the trash, if it is certain that it is this review and nothing
     else. Returns why it was left, or ""."""
     meta = google.details(drive, review.sheet_id)
@@ -264,12 +284,21 @@ def remove(drive: Drive, review: Review) -> str:
         return ""  # it is gone already
     if not meta.get("ownedByMe") or meta.get("properties", {}).get(REPORT_KEY) != review.id:
         return "the file with its ID is not the Sheet that this review made"
-    if set(_book(drive, review.sheet_id)) != {*COLUMNS, ABOUT}:
+    if not unfinished and set(_book(drive, review.sheet_id)) != {*COLUMNS, ABOUT}:
         return "someone added or removed a tab, so it may hold something of yours"
     google.trash(drive, review.sheet_id)
     after = google.details(drive, review.sheet_id)
     if after is not None and not after.get("trashed"):
         return "Google did not move it to the trash"
+    return ""
+
+
+def abandon(drive: Drive, review: Review) -> str:
+    """Remove a Sheet that was never finished, so nobody has decided anything in it."""
+    for sheet in find(drive, review.id):
+        left = remove(drive, replace(review, sheet_id=str(sheet["id"])), unfinished=True)
+        if left:
+            return left
     return ""
 
 

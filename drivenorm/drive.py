@@ -152,8 +152,29 @@ def load_credentials(token_file: Path, scopes: list[str] = SCOPES) -> Credential
     return credentials
 
 
-def new_http() -> httplib2.Http:
-    return httplib2.Http(
+class _Once(httplib2.Http):  # type: ignore[misc]
+    """httplib2 sends a request again by itself when the server hangs up without an answer.
+    Then a file can be made twice, and nobody hears of the first one."""
+
+    def _conn_request(self, conn: Any, *args: Any) -> Any:
+        send, sent = conn.request, False
+
+        def request(*args: Any, **more: Any) -> Any:
+            nonlocal sent
+            if sent:
+                raise ConnectionResetError("no answer, and this must not be sent twice")
+            sent = True
+            return send(*args, **more)
+
+        conn.request = request
+        try:
+            return super()._conn_request(conn, *args)
+        finally:
+            conn.request = send
+
+
+def new_http(once: bool = False) -> httplib2.Http:
+    return (_Once if once else httplib2.Http)(
         timeout=120, decode_limit_safe=MAX_ANSWER_BYTES, decode_limit_hard=MAX_ANSWER_BYTES
     )
 
@@ -286,6 +307,9 @@ class Drive:
         """Each thread needs a connection of its own: httplib2 cannot share one."""
         if self.credentials is None:
             return execute(request, once=once)
+        if once:  # on a new connection: an old one may have been closed meanwhile
+            fresh = google_auth_httplib2.AuthorizedHttp(self.credentials, http=new_http(True))
+            return execute(request, once=True, http=fresh)
         if not hasattr(self._local, "http"):
             self._local.http = google_auth_httplib2.AuthorizedHttp(
                 self.credentials, http=new_http()

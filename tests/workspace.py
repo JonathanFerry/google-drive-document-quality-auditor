@@ -44,7 +44,7 @@ def color(hexa):
     return {"rgbColor": {n: v for n, v in channels.items() if v}}
 
 
-def look(font=None, size=None, fg=None, bg=None, link=None, bold=False):
+def look(font=None, size=None, fg=None, bg=None, link=None, bold=False, **more):
     """The look of a piece of a document."""
     style = {}
     if font:
@@ -59,7 +59,7 @@ def look(font=None, size=None, fg=None, bg=None, link=None, bold=False):
         style["link"] = {"url": link}
     if bold:
         style["bold"] = True
-    return style
+    return style | {k: v for k, v in more.items() if v}
 
 
 @dataclass
@@ -69,6 +69,8 @@ class Para:
     spacing: float | None = None
     bullet: int | None = None  # its level
     start: int = 0
+    side: str | None = None
+    numbered: bool = False
 
     @classmethod
     def of(cls, *pieces, **more):
@@ -148,6 +150,7 @@ class SimDoc:
                   for k, v in self.named.items()]  # fmt: skip
         tab = {"namedStyles": {"styles": styles}, "lists": {"L": {"listProperties": {
             "nestingLevels": [{"glyphSymbol": g} for g in "●○■"]}}}}  # fmt: skip
+        tab["lists"]["N"] = {"listProperties": {"nestingLevels": [{"glyphType": "DECIMAL"}] * 3}}
         content, at = [{"endIndex": 1, "sectionBreak": {"sectionStyle": {}}}], 1
         content += self._blocks(parts[""], at)
         tab["body"] = {"content": content}
@@ -204,9 +207,12 @@ class SimDoc:
         style = {"namedStyleType": p.kind}
         if p.spacing:
             style["lineSpacing"] = p.spacing
+        if p.side:
+            style["alignment"] = p.side
         out = {"elements": elements, "paragraphStyle": style}
         if p.bullet is not None:
-            out["bullet"] = {"listId": "L", "textStyle": copy.deepcopy(p.chars[-1][1])} | (
+            kind = "N" if p.numbered else "L"
+            out["bullet"] = {"listId": kind, "textStyle": copy.deepcopy(p.chars[-1][1])} | (
                 {"nestingLevel": p.bullet} if p.bullet else {})  # fmt: skip
         return {"startIndex": p.start, "endIndex": p.end, "paragraph": out}
 
@@ -486,6 +492,9 @@ class SimBook:
         if cell.bg:
             whole |= {"backgroundColor": color(cell.bg)["rgbColor"],
                       "backgroundColorStyle": color(cell.bg)}  # fmt: skip
+        given = out.pop("userEnteredFormat", {})
+        text = given.get("textFormat", {}) | text
+        whole = given | whole
         if text:
             whole["textFormat"] = text
         if whole:
@@ -517,7 +526,7 @@ class SimBook:
         for f in what["fields"].split(","):
             if f == "userEnteredValue":
                 cell.more.pop("textFormatRuns", None)
-                ((_, cell.value),) = new[f].items()
+                (cell.value,) = new.get(f, {"": None}).values()
                 assert not str(cell.value).startswith("="), "a text must not become a formula"
             elif f == "note":
                 cell.note = new.get("note", "")
@@ -569,9 +578,15 @@ def from_word(data):
                 font = r.font.name or p.style.font.name
                 size = r.font.size or p.style.font.size
                 fg = r.font.color.rgb and f"#{r.font.color.rgb}".lower()
-                pieces.append((r.text, look(font, size and size.pt, fg, link=link)))
+                marks = {"bold": r.font.bold or p.style.font.bold, "italic": r.font.italic,
+                         "underline": r.font.underline, "strikethrough": r.font.strike}  # fmt: skip
+                pieces.append((r.text, look(font, size and size.pt, fg, link=link, **marks)))
         spacing = p.paragraph_format.line_spacing
-        return Para.of(*pieces, kind=kind, spacing=spacing and spacing * 100)
+        made = Para.of(*pieces, kind=kind, spacing=spacing and spacing * 100)
+        made.side = {1: "CENTER", 2: "END", 3: "JUSTIFIED"}.get(p.alignment)
+        if style.startswith("List "):
+            made.bullet, made.numbered = 0, "Number" in style
+        return made
 
     blocks = []
     for block in d.iter_inner_content():
@@ -597,8 +612,19 @@ def from_excel(data):
                 formula = formula if str(formula).startswith("=") else ""
                 value = (lambda v: lambda _: v)(c.value) if formula else c.value
                 tabs[tab.title][c.row - 1, c.column - 1] = Cell(
-                    value, c.font.name, c.font.sz, formula=formula)  # fmt: skip
+                    value, c.font.name, c.font.sz, formula=formula, more=_format(c))  # fmt: skip
     return SimBook(tabs, rows=30, columns=10, font="Arial")
+
+
+def _format(c):
+    """How Google keeps the number format, the weight and the side of an Excel cell."""
+    if c.number_format == "General" and not c.font.b and not c.alignment.horizontal:
+        return {}
+    dated = c.is_date
+    return {"userEnteredFormat": {
+        "numberFormat": {"type": "DATE" if dated else "NUMBER", "pattern": c.number_format},
+        "horizontalAlignment": (c.alignment.horizontal or "").upper(),
+        "textFormat": {"bold": bool(c.font.b)}}}  # fmt: skip
 
 
 def from_powerpoint(data):
@@ -701,7 +727,7 @@ class Workspace(FakeGoogle):
 
     def comments(self):
         def listed(fileId, **_):
-            found = [{"id": i, "quotedFileContent": {"value": v}}
+            found = [{"id": i, "quotedFileContent": {"value": v}, "resolved": i.startswith("old")}
                      for i, v in self.notes.get(fileId, {}).items()]  # fmt: skip
             return self._answer("comments", fileId, {"comments": found})
 
@@ -801,6 +827,23 @@ class Workspace(FakeGoogle):
             return {"sheets": out}
 
         return self._answer("book", spreadsheetId, answer)
+
+    def _values_batch(self, spreadsheetId, ranges, valueRenderOption):
+        assert valueRenderOption == "FORMULA"
+        held = self.content[spreadsheetId]
+
+        def one(place):
+            title, _, cell = place.rpartition("!")
+            title = title.strip("'").replace("''", "'")
+            m = re.fullmatch(r"([A-Z]+)(\d+)", cell)
+            at = (int(m[2]) - 1, openpyxl.utils.column_index_from_string(m[1]) - 1)
+            c = held.tabs[title].get(at)
+            if c is None or c.value in (None, ""):
+                return {}
+            return {"values": [[c.formula or c.value]]}
+
+        return self._answer("cells", spreadsheetId,
+                            lambda: {"valueRanges": [one(r) for r in ranges]})  # fmt: skip
 
     def _batch(self, spreadsheetId, body):
         if isinstance(self.content.get(spreadsheetId), SimBook):

@@ -198,13 +198,15 @@ class Ledger:
                 (now(), review, i.id, p.file_id, p.name, p.change, i.outcome),
             )
 
-    def finish(self, review: Review) -> Review:
-        """Keep the record and forget the texts."""
+    def finish(self, review: Review, state: str = CLOSED) -> None:
+        """Keep the record and forget the texts, both at once."""
         with self.db:
             self.db.execute(
                 "UPDATE items SET proposal = '', edits = '[]' WHERE review = ?", (review.id,)
             )
-        return self.update(review, state=CLOSED, closed=now())
+            self.db.execute(
+                "UPDATE reviews SET state = ?, closed = ? WHERE id = ?", (state, now(), review.id)
+            )
 
     def records(self) -> list[tuple[str, ...]]:
         return self.db.execute(

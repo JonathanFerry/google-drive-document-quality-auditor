@@ -11,22 +11,25 @@ from typing import TYPE_CHECKING
 
 from drivenorm.audit import run_audit
 from drivenorm.compare import RULE, Finding, judge
-from drivenorm.drive import DriveError, file_id
+from drivenorm.drive import DriveError, Json, file_id
 from drivenorm.normalize import google, review
 from drivenorm.normalize.apply import Applier, Choice, choose
 from drivenorm.normalize.ledger import CLOSING, DROPPED, MAKING, OPEN, Ledger, Review
-from drivenorm.normalize.models import digest
-from drivenorm.normalize.plan import Planner
+from drivenorm.normalize.models import digest, told
+from drivenorm.normalize.office import TARGETS
+from drivenorm.normalize.plan import SETTABLE, Planner
 from drivenorm.normalize.proposal import (
     CONFLICT,
     DONE,
     FAILED,
     MANUAL,
     PENDING,
+    REJECTED,
     RENAME,
     REPLACED,
     SENT,
     STALE,
+    TURNED_DOWN,
     VERIFIED,
     Item,
 )
@@ -38,6 +41,7 @@ if TYPE_CHECKING:
     from drivenorm.cli import Session
 
 SHOWN = 20
+ONLY_RULES = ", only by your rules"
 NONE_OPEN = "There is no open review. Start one with: drivenorm review --all"
 SAID_DECISION = {
     "approved": "approved",
@@ -98,11 +102,8 @@ def run_review(session: Session, targets: Sequence[str], folder: str | None, eve
         ]
         if not files or ids - {f.file_id for f in files}:
             raise DriveError("Only files of your own that can be read can be reviewed")
-        findings = _findings(session, files)
-        if rules_only:
-            findings = [f for f in findings if f.basis == RULE]
-        plan = _planner(session, ledger).plan(files, findings)
-        for line in plan.unread:
+        plan = _planner(session, ledger).plan(files, _findings(session, files, rules_only))
+        for line in plan.unread.values():
             _say(f"  not proposed: {line}")
         if plan.skipped:
             _say(f"{plan.skipped:,} left out, because you rejected them and nothing has changed")
@@ -110,6 +111,7 @@ def run_review(session: Session, targets: Sequence[str], folder: str | None, eve
             _say("There is nothing to propose")
             return 1 if plan.unread else 0
         scope = "whole Drive" if everything else f"folder {folder}" if folder else "single files"
+        scope += ONLY_RULES if rules_only else ""
         title = f"Review of changes {datetime.now():%Y-%m-%d %H.%M}"
         new = Review(secrets.token_hex(8), now(), MAKING, title, "", "", scope, _policy(session))
         ledger.start(new, plan.items)  # before the Sheet: a Sheet alone would mean nothing
@@ -117,13 +119,14 @@ def run_review(session: Session, targets: Sequence[str], folder: str | None, eve
         return 1 if plan.unread else 0
 
 
-def _findings(session: Session, files: Sequence[FileStatus]) -> list[Finding]:
+def _findings(session: Session, files: Sequence[FileStatus], rules_only: bool = False
+              ) -> list[Finding]:  # fmt: skip
     info = session.baseline_info()
     audit = run_audit("", files, session.baseline(), info, max_rows=session.max_rows,
                       duplicates=True)  # fmt: skip
     if audit.missed:
         _say(f"{audit.missed:,} files could not be read, so nothing is proposed for them")
-    return audit.findings
+    return [f for f in audit.findings if f.basis == RULE or not rules_only]
 
 
 def _write(session: Session, ledger: Ledger, current: Review) -> None:
@@ -143,15 +146,21 @@ def _write(session: Session, ledger: Ledger, current: Review) -> None:
 def give_up(session: Session) -> int:
     ledger = session.ledger
     with ledger.working():
+        current = ledger.review()
+        if current and current.state == MAKING:
+            left = review.abandon(session.drive, current)
+            ledger.finish(current, DROPPED)
+            _say(f"The review was given up. {left}".strip())
+            return 0
         current = _open(ledger)
-        if any(i.outcome == SENT for i in ledger.items(current.id)):
+        if _half_done(ledger.items(current.id)):
             raise DriveError("A change was sent and not checked yet. Run drivenorm preview, then "
                              "drivenorm apply, before you give this review up")  # fmt: skip
         if current.sheet_id:
             left = review.remove(session.drive, current)
             if left:
                 _say(f"The Sheet was not moved to the trash: {left}")
-        ledger.update(ledger.finish(current), state=DROPPED)
+        ledger.finish(current, DROPPED)
         _say("The review was given up. No file was changed by that")
     return 0
 
@@ -165,7 +174,14 @@ def renew(session: Session) -> int:
         items = ledger.items(current.id)
         chosen = {i.id: i for i in _choice(session, current, items).items}
         items = list(chosen.values())  # with the decisions as they are now
+        for i in items:  # what was turned down stays turned down
+            if i.decision == REJECTED and not i.resolved and i.outcome != SENT:
+                ledger.reject(i.proposal)
+                chosen[i.id] = replace(i, outcome=TURNED_DOWN, detail="")
+                ledger.save(current.id, chosen[i.id])
+        items = list(chosen.values())
         redo = {i.proposal.file_id for i in items if i.outcome in (STALE, FAILED, CONFLICT)}
+        redo |= {c.made for c in ledger.conversions() if c.source in redo and c.state == "finished"}
         if not redo:
             later = [i for i in items if i.batch > 1]  # rows an interrupted run did not write
             review.add(session.drive, current, items, later)
@@ -174,13 +190,15 @@ def renew(session: Session) -> int:
         scan(session.drive, session.store)
         files = [f for f in session.store.files() if f.file_id in redo]
         batch = max(i.batch for i in items) + 1
-        plan = _planner(session, ledger).plan(files, _findings(session, files), batch)
-        failed = {line.partition(":")[0] for line in plan.unread}
+        only = current.scope.endswith(ONLY_RULES)
+        plan = _planner(session, ledger).plan(files, _findings(session, files, only), batch)
+        # Only what was really looked at again may take the place of an old proposal.
+        planned = {f.file_id for f in files if f.facts} - plan.unread.keys()
+        planned |= {fid for fid in redo - {f.file_id for f in files} if _gone(session, fid)}
         fresh = {i.id: i for i in plan.items}
         old = []
         for i in items:
-            path = f"{i.proposal.folder}/{i.proposal.name}".strip("/")
-            if i.proposal.file_id not in redo or i.resolved or i.outcome == SENT or path in failed:
+            if i.proposal.file_id not in planned or i.resolved or i.outcome == SENT:
                 continue
             if i.id in fresh:  # exactly the same change again
                 old.append(replace(i, outcome=PENDING, detail="", state=fresh[i.id].state,
@@ -193,9 +211,17 @@ def renew(session: Session) -> int:
         review.add(session.drive, current, items, [i for i in items if i.batch > 1])
         _say(f"{len(new):,} new proposals in {len(redo):,} files, at the end of the Sheet. "
              "Please decide them")  # fmt: skip
-        for line in plan.unread:
+        for line in plan.unread.values():
             _say(f"  not proposed: {line}")
-    return 0
+        for fid in redo - planned - plan.unread.keys():
+            name = next((i.proposal.name for i in items if i.proposal.file_id == fid), fid)
+            _say(f"  not proposed: {name}: it could not be read")
+    return 1 if redo - planned else 0
+
+
+def _gone(session: Session, fid: str) -> bool:
+    meta = google.details(session.drive, fid)
+    return meta is None or bool(meta.get("trashed"))
 
 
 # -- preview and apply -----------------------------------------------------------------------
@@ -218,6 +244,24 @@ def _same_policy(session: Session, current: Review) -> None:
         )
 
 
+def _half_done(items: Sequence[Item]) -> list[Item]:
+    return [i for i in items if i.outcome == SENT]
+
+
+def _to_do(session: Session, ledger: Ledger, current: Review) -> Choice:
+    """The decisions. With other rules or another baseline nothing new is begun, but what an
+    interrupted run has begun still has to be finished."""
+    items = ledger.items(current.id)
+    begun = _half_done(items)
+    if not begun or _policy(session) == current.policy:
+        _same_policy(session, current)
+        return _choice(session, current, items)
+    choice = _choice(session, current, items)
+    _say("Your rules or your baseline changed since this review was made. Only what an interrupted "
+         "run has begun will be finished")  # fmt: skip
+    return replace(choice, items=[i for i in choice.items if i.outcome == SENT])
+
+
 def _choice(session: Session, current: Review, items: Sequence[Item]) -> Choice:
     return choose(current, items, review.read(session.drive, current, items))
 
@@ -228,8 +272,7 @@ def run_preview(session: Session) -> int:
     if current.state == CLOSING:
         _say("Everything is decided and done. Run drivenorm apply to remove the Sheet")
         return 0
-    _same_policy(session, current)
-    choice = _choice(session, current, ledger.items(current.id))
+    choice = _to_do(session, ledger, current)
     counts = Counter(SAID_DECISION[i.decision] for i in choice.items if not i.resolved)
     _say("Decisions: " + (", ".join(f"{n:,} {w}" for w, n in sorted(counts.items())) or "all done"))
     _problems(choice)
@@ -269,8 +312,7 @@ def run_apply(session: Session, code: str | None) -> int:
         current = _open(ledger)
         if current.state == CLOSING:
             return _close(session, ledger, current, [])
-        _same_policy(session, current)
-        choice = _choice(session, current, ledger.items(current.id))
+        choice = _to_do(session, ledger, current)
         if code != choice.code:
             raise DriveError(
                 "Run drivenorm preview first, and then apply with the code it gives"
@@ -285,7 +327,7 @@ def run_apply(session: Session, code: str | None) -> int:
         applier = Applier(session.drive, lambda: session.writer, ledger, current, planner)
         before = {i.id: i.outcome for i in choice.items}
         try:
-            applier.run(choice, lambda i: _still_there(session, planner, i))
+            applier.run(choice, lambda i: _still_there(session, planner, i, applier))
         finally:
             _rescan(session, applier)
         items = ledger.items(current.id)
@@ -293,6 +335,9 @@ def run_apply(session: Session, code: str | None) -> int:
         _outcomes(items, before)
         _left(session, applier, items)
         if all(i.resolved for i in items):
+            for c in ledger.conversions():
+                if c.item in {i.id for i in items}:  # one that Google was late to list
+                    applier.clear_copies(c.item, c.made)
             return _close(session, ledger, current, items)
         open_ = Counter(i.outcome for i in items if not i.resolved)
         _say("The Sheet stays, because this is still open: "
@@ -311,10 +356,12 @@ def _outcomes(items: Sequence[Item], before: dict[str, str]) -> None:
             _say(f"  [{i.id}] {i.proposal.name}: {i.outcome}: {i.detail}")
 
 
-def _still_there(session: Session, planner: Planner, item: Item) -> str:
+def _still_there(session: Session, planner: Planner, item: Item, applier: Applier) -> str:
     """Why something that a person did by hand is not done yet, or ""."""
     p = item.proposal
-    meta = google.details(session.drive, p.file_id)
+    became = {c.source: c.made for c in session.ledger.conversions() if c.state == "finished"}
+    fid = became.get(p.file_id, p.file_id)
+    meta = google.details(session.drive, fid)
     if meta is None or meta.get("trashed"):
         return ""
     if p.operation == RENAME:
@@ -323,10 +370,32 @@ def _still_there(session: Session, planner: Planner, item: Item) -> str:
         same = [i for f in meta.get("parents", [])
                 for i in google.namesakes(session.drive, f, meta["name"])]  # fmt: skip
         return "there still is another file of this name" if len(same) > 1 else ""
-    facts = session.drive.read(session.drive.get_file(p.file_id))
+    if p.check in SETTABLE and meta["mimeType"] not in TARGETS and p.where:
+        return _spot_left(session, item, meta, applier)
+    facts = session.drive.read(session.drive.get_file(fid))
     for f in judge(facts, planner.baseline).findings:
         if f.feature == p.check and (f.value == p.value or p.check == "location"):
             return f"it is still in the file: {f.found}"
+    return ""
+
+
+def _spot_left(session: Session, item: Item, meta: Json, applier: Applier) -> str:
+    """Is this very place still as it was? Others with the same value may stay: each is told
+    by what is known of it, and the one that nothing accounts for is this one."""
+    p = item.proposal
+    model = google.load(session.drive, meta)
+    spots = model.spots(p.check, p.value, p.wanted)
+    others = {i.proposal.content for i in applier.items.values()
+              if i.id != item.id and (i.proposal.file_id, i.proposal.check, i.proposal.value)
+              == (p.file_id, p.check, p.value)}  # fmt: skip
+    same = Counter(s.content for s in spots)
+    for content, n in same.items():
+        known = {
+            told(content, total, nth) for total in range(n, n + 10) for nth in range(1, total + 1)
+        }
+        if len(known & others) < n:
+            where = next(s.where for s in spots if s.content == content)
+            return f"it is still in the file: {p.value}, {where}"
     return ""
 
 
@@ -387,6 +456,12 @@ def run_rejections(session: Session, allow: Sequence[str], allow_all: bool) -> i
             wrong = set(allow) - {r[0] for r in known}
             if wrong:
                 raise DriveError(f"No rejection with the ID {', '.join(sorted(wrong))}")
+            current = ledger.review()
+            still = {i.proposal.rejection for i in ledger.items(current.id)
+                     if i.outcome == TURNED_DOWN} if current else set()  # fmt: skip
+            if still & (set(allow) or {r[0] for r in known}):
+                raise DriveError("This was rejected in the review that is open. Choose something "
+                                 "else for it in the Sheet instead")  # fmt: skip
             n = ledger.allow_again(*(r[0] for r in known if allow_all or r[0] in allow))
         _say(f"{n:,} forgotten. They can be proposed again")
         return 0
