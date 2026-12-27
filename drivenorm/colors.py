@@ -51,6 +51,11 @@ def nearest(color: str, among: frozenset[str] = GOOGLE_PALETTE) -> str:
     )
 
 
+# Slides also calls these by what they are used for.
+SAME_IN_THEME = {"TEXT1": "DARK1", "TEXT2": "DARK2", "BACKGROUND1": "LIGHT1",
+                 "BACKGROUND2": "LIGHT2"}  # fmt: skip
+
+
 def theme_name(color: Any) -> str:
     """ "ACCENT1" for a color that is given by its place in the theme, or ""."""
     color = color or {}
@@ -64,7 +69,7 @@ def unresolved(color: Any, scheme: dict[str, str], what: str) -> str:
     name = theme_name(color)
     if not name:
         return ""
-    value = scheme.get(name)
+    value = scheme.get(name) or scheme.get(SAME_IN_THEME.get(name, ""))
     if value is None:
         return f"{what} color {name} is not defined in the theme"
     return "" if value in GOOGLE_THEMES else f"{what} color {value} from the theme"

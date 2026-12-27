@@ -12,6 +12,7 @@ import re
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -283,8 +284,13 @@ def _settings(raw: Any) -> Settings:
     defaults = Settings()
     raw = _table(raw, set(defaults.__dict__), "settings")
     since = raw.get("learn_since", "")
-    if since and not (isinstance(since, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", since)):
-        raise RulesError('settings: learn_since must be a day in quotes, such as "2025-01-31"')
+    try:
+        if since and not re.fullmatch(r"\d{4}-\d\d-\d\d", since):
+            raise ValueError
+        date.fromisoformat(since or "2025-01-31")
+    except (TypeError, ValueError):
+        why = 'settings: learn_since must be a day in quotes, such as "2025-01-31"'
+        raise RulesError(why) from None
     for name, value in raw.items():
         if name == "learn_since":
             continue
@@ -334,10 +340,11 @@ def permitted(rules: list[Rule]) -> tuple[str, ...] | None:
     return tuple(v for v in named if v == PALETTE_WORD or not any(r.breaks(v) for r in rules))
 
 
-def instead(rules: list[Rule], value: str) -> tuple[str, ...] | None:
+def instead(rules: list[Rule], value: str, ids: Sequence[str] = ()) -> tuple[str, ...] | None:
     """What to use for ``value``, which one of these rules breaks. See ``permitted``. Of
     Google's colors that is the one that looks most like it."""
-    for r in rules:
+    # As everywhere, a smaller part of the Drive comes first, and then what was written last.
+    for r in sorted(reversed(rules), key=lambda r: -r.narrowness(ids)):
         if r.use and r.breaks(value) and not any(other.breaks(r.use) for other in rules):
             return (r.use,)
     left = permitted(rules)

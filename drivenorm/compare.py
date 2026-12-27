@@ -210,7 +210,7 @@ class _File:
             broken = next((r for r in rules if r.breaks(value)), None)
             if not broken:
                 continue
-            wanted = instead(rules, value)
+            wanted = instead(rules, value, self.facts.ids)
             evidence, rare = "Your rule", False
             if feature not in COLOR and feature not in FOLDER:
                 (track,) = tracks(feature, {value: n})

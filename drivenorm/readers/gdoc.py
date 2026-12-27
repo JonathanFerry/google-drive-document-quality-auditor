@@ -60,7 +60,8 @@ def _has_border(style: Json) -> bool:
 
 
 def _is_line(table: Json) -> bool:
-    """A table of one row with nothing in it, not even a picture."""
+    """A table of one cell with nothing in it, not even a picture. With more cells it can be
+    a form to fill in."""
     rows = table.get("tableRows", [])
     inside = [
         element
@@ -69,7 +70,7 @@ def _is_line(table: Json) -> bool:
         for block in cell.get("content", [])
         for element in block.get("paragraph", {"elements": [{"table": {}}]}).get("elements", [])
     ]
-    return len(rows) == 1 and all(
+    return len(rows) == 1 == len(rows[0].get("tableCells", [])) and all(
         "textRun" in e and not e["textRun"].get("content", "").strip() for e in inside
     )
 
@@ -116,7 +117,7 @@ class _DocTab:
             self.named.get(kind, {}).get("textStyle", {}),
             self.named.get("NORMAL_TEXT", {}).get("textStyle", {}),
         ):
-            if source.get(key):
+            if source.get(key) or (source is own and key == "foregroundColor" and key in own):
                 return source[key]
         return None
 

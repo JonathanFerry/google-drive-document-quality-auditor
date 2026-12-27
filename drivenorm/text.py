@@ -57,6 +57,17 @@ PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
 }
 
 
+def keeps_together(text: str, at: int) -> bool:
+    """Does this space keep a sign or a number from moving to the next line? French has it
+    before ; : ! ? and inside « », and many languages in 10 000 and 20 °C."""
+    before, after = text[:at][-1:], text[at + 1 :][:1]
+    return (
+        after in tuple(";:!?»›%€$£°")
+        or before in tuple("«‹€$£")
+        or (before.isdigit() and after.isdigit())
+    )
+
+
 def _belongs(text: str, at: int) -> bool:
     """Is this hidden character part of how a language is written, or of an emoji?"""
     char, before, after = text[at], text[:at][-1:], text[at + 1 :][:1]
@@ -66,6 +77,8 @@ def _belongs(text: str, at: int) -> bool:
         return bool(_NO_SPACES.match(before) or _NO_SPACES.match(after))
     if char in "\u200e\u200f":
         return _RIGHT_TO_LEFT.search(text) is not None
+    if char in "\u00a0\u202f" and keeps_together(text, at):
+        return True
     return char == "\u2009" and before.isdigit()  # 10 000 and 5 kg
 
 
@@ -107,8 +120,9 @@ def scan_text(facts: FileFacts, text: str, where: str) -> None:
                 )
 
 
-# A line of characters that stands for a rule: ---, ___, * * *
-TYPED_LINE = re.compile(r"\s*([-_=*~#\u2013\u2014\u2500\u2501\u2550])(\s?\1){2,}\s*")
+# A line of characters that stands for a rule: ---, ===, * * *
+# Not ___, which is a place to write in.
+TYPED_LINE = re.compile(r"\s*([-=*~#\u2013\u2014\u2500\u2501\u2550])(\s?\1){2,}\s*")
 _SURE_BULLET = re.compile(r"\s*([•●○◦▪▫■◆◇❖➢➤►▶‣⁃·])\s+\S")
 # These also start a line for other reasons, so one alone is no list.
 _MAYBE_BULLET = re.compile(r"\s*(?:([o✓✔])\s+\S|([-*+\u2013])\s+[^\s\d])")

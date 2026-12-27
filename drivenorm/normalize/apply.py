@@ -318,7 +318,7 @@ class Applier:
         google.undo_texts(self.writer, meta, before,
                           [e for i in texts for e in self.items[i].edits])  # fmt: skip
         after = google.load(self.writer, meta)
-        if after.side_effects(before, others):
+        if isinstance(after, Book) and after.side_effects(before, others):
             raise Failed(trimmed)
         if after.fingerprint != before.expected(others):
             raise Failed(f"formulas gave other results, and the texts could not be put back. "

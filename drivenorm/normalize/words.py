@@ -5,10 +5,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from functools import lru_cache
 from typing import NamedTuple
 
 from drivenorm.facts import FileFacts
-from drivenorm.text import EXTENSION, NUMBERING, PATTERNS, name_marks, occurrences, scan_name
+from drivenorm.text import (
+    EXTENSION,
+    NUMBERING,
+    PATTERNS,
+    keeps_together,
+    name_marks,
+    occurrences,
+    scan_name,
+)
 
 CHARACTERS = {
     "hyphen": "-",
@@ -30,7 +39,11 @@ ARROWS = {
 }
 TYPED_ARROW = re.compile(r"<?[-=]+>|<-+")
 # A function with its types, or a statement in logic: the arrow is part of the notation.
-NOTATION = re.compile(r"[λ∀∃∈¬∧∨⊢∴ℝℕℤ]|\b\w: ?\w+ ?(->|=>|→|⇒)")
+NOTATION = re.compile(
+    r"[λ∀∃∈¬∧∨⊢∴ℝℕℤ]|\b\w: ?\w+ ?(->|=>|→|⇒)"
+    # A comment in a web page, a call, a statement, the type of a result, a key in a database
+    r"|<!--|\w\(|;\s*$|\)\s*[-=]+>|[-=]+>\s*\w+:\s*$|[-=]+>>?\s*'"
+)
 # Spaces that only look special become spaces: without one, two words would run together.
 # "replacement character" is not here: it stands for a letter that was lost. Neither is
 # "line separator": only a person sees whether a line should end there.
@@ -99,7 +112,8 @@ def replacements(
 
 def _word(text: str, start: int, end: int) -> str:
     """What stands around a place, up to the next space, without an arrow at the place."""
-    before, after = re.search(r"\S*$", text[:start]), re.match(r"\S*", text[end:])
+    near = text[max(0, start - 500) : start], text[end : end + 500]  # or a long text takes long
+    before, after = re.search(r"\S*$", near[0]), re.match(r"\S*", near[1])
     assert before and after
     return before[0] + after[0]
 
@@ -112,15 +126,24 @@ def _new(check: str, value: str, wanted: str, text: str, at: int) -> str | None:
             return '"' if text[at] in "\u201c\u201d" else "'"
         return _curly(text, at) if wanted == "curly" else None
     if check == "hidden character":
+        if value.endswith(("-to-right mark", "-to-left mark")) and not re.search(r"[^\W\d_]", text):
+            return None  # it turns signs or numbers around in a text of another direction
         return None if wanted or _on_purpose(text, at) else INVISIBLE.get(value)
     if check == "arrow":
+        if value in ("typed <-", "typed <->") or wanted in ("typed <-", "typed <->"):
+            return None  # it points the other way
         glued = text[at - 1 : at].isalnum() and re.match(r"([-=]+>|<-+>?)\w", text[at:])
-        if glued or NOTATION.search(text) or CODE.search(TYPED_ARROW.sub("", text)):
+        if glued or _is_code(text):
             return None  # p->next is code
         return ARROWS.get(wanted)
     if check == "box symbol":
         return wanted or None  # it may stand for a task, so it is not just removed
     return None
+
+
+@lru_cache(maxsize=8)  # asked again for each arrow of a long text
+def _is_code(text: str) -> bool:
+    return bool(NOTATION.search(text) or CODE.search(TYPED_ARROW.sub("", text)))
 
 
 def _on_purpose(text: str, at: int) -> bool:
@@ -129,11 +152,7 @@ def _on_purpose(text: str, at: int) -> bool:
     if text[at] not in "\u00a0\u202f\u2003":
         return False
     front = len(text) - len(text.lstrip())
-    return (
-        text[at + 1 :][:1] in tuple(";:!?»%€")
-        or text[:at][-1:] == "«"
-        or (front > 1 and at < front)
-    )
+    return keeps_together(text, at) or (front > 1 and at < front)
 
 
 def _dash(value: str, wanted: str, before: str, after: str) -> str | None:
@@ -216,6 +235,7 @@ def _parts(name: str) -> Name:
 
 
 _SEPARATOR = {"colon": ": ", "dash with spaces": " - "}
+STATUS = frozenset({"TBD", "TBI", "TBU", "TODO", "TO DO", "TO-DO", "DRAFT", "WIP"})
 _STYLE = {"Category: Title": "colon", "Category - Title": "dash with spaces", "Title": ""}
 
 
@@ -229,8 +249,21 @@ def _separated(title: str, wanted: str) -> str | None:
 
 def _without_mark(marks: str, value: str) -> str:
     """The marks before or after a title, without this one."""
-    left = marks.replace(value, "")
+    found = re.findall(r"\[[^\]]*\]|\([^)]*\)|\s+|.", marks)
+    left = "".join(mark for mark in found if mark != value)
     return left if left.strip() else ""
+
+
+def _unmarked(name: str, value: str) -> str | None:
+    """Without a sign or a tag that says how far the work is. (USA), [Live] or the _ of
+    __init__ can belong to the title, and so can the star of "Sagittarius A*"."""
+    extension = EXTENSION.search(name)
+    end = extension.start() if extension else len(name)
+    _, front, title, back = name_marks(name[:end])
+    star = value == "*" and not re.search(r"(^|\s)[^\W\d_]$", title)
+    if not star and value.strip("[]()").upper() not in STATUS:
+        return None
+    return (_without_mark(front, value) + title + _without_mark(back, value) + name[end:]).strip()
 
 
 def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
@@ -238,11 +271,9 @@ def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
         return re.sub(" +", " ", name.strip())
     parts = _parts(name)
     if check == "name extension":
-        return str(parts._replace(extension="")).rstrip()
+        return name.removesuffix(parts.extension).rstrip()
     if check == "name marker":
-        return str(parts._replace(
-            front=_without_mark(parts.front, value), marker=_without_mark(parts.marker, value)
-        )).strip()  # fmt: skip
+        return _unmarked(name, value)
     if check == "name numbering":
         # "Boeing 737" is not number 737 of anything.
         known = wanted in ("#1", "- 1", "(1)", "1") and parts.numbering not in ("", "1")

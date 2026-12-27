@@ -183,9 +183,11 @@ def _font(line: Line) -> list[Rule] | None:
         return None
     if named and "not " not in line.source:
         advice = f"Use {' or '.join(wanted)}" if wanted else "Use your usual font"
-        rules = [Rule("font", line.kinds, "review", advice, forbidden=named)]
+        use = wanted[0] if len(wanted) == 1 else ""
+        rules = [Rule("font", line.kinds, "review", advice, forbidden=named, use=use)]
         if wanted and "sheet" in line.kinds:
-            rules.append(Rule("font of empty cells", ("sheet",), "fix", advice, forbidden=named))
+            rules.append(Rule("font of empty cells", ("sheet",), "fix", advice, forbidden=named,
+                              use=use))  # fmt: skip
         return rules
     if not wanted:
         return None
@@ -205,7 +207,9 @@ def _dash(line: Line) -> list[Rule] | None:
     if not found:
         return None
     advice = f"Use {line.target}" if line.target else "Replace it"
-    use = "hyphen" if line.target.strip("\"'") in ("-", "hyphen", "a hyphen") else ""
+    target = line.target.strip("\"'")
+    good = [name for name, p in DASHES.items() if re.fullmatch(rf"(an? )?({p})", target)]
+    use = "hyphen" if target in ("-", "hyphen", "a hyphen") else good[0] if good else ""
     return [Rule(feature, line.kinds, "fix", advice, forbidden=found, use=use)]
 
 
@@ -235,7 +239,9 @@ def _arrows(line: Line) -> list[Rule] | None:
     found = []
     for typed, arrow in (("->", "→"), ("==>", "⇒"), ("=>", "")):
         if re.search(rf"(?<![-=]){typed}", line.source):
-            use = arrow if line.target in (arrow, "arrows", "an arrow") else ""
+            target = line.target.strip("\"'")
+            use = target if target in ("→", "⇒") else ""
+            use = use or (arrow if target in ("arrows", "an arrow") else "")
             level = "fix" if use else "review"  # => can stand for either arrow
             found.append(
                 Rule("arrow", line.kinds, level, advice, forbidden=(f"typed {typed}",), use=use)
@@ -335,8 +341,16 @@ def _tab(line: Line) -> list[Rule] | None:
     if not match:
         return None
     name = line.raw[line.raw.lower().rfind(match[1]) :][: len(match[1])]
+    advice = f"Rename the tab to {name}"
+    old = re.search(r"\btabs? (?:named |called )?\"([^\"]+)\" to ", line.raw, re.I)
+    if old:
+        return [
+            Rule(f, ("doc",), "fix", advice, forbidden=(old[1],), use=name)
+            for f in ("tab name", "several tab names")
+        ]
     return [
-        Rule("tab name", ("doc",), "fix", f"Rename the tab to {name}", (name, "one of several"))
+        Rule("tab name", ("doc",), "fix", advice, (name, "one of several")),
+        Rule("several tab names", ("doc",), "fix", advice, (name,)),
     ]
 
 
@@ -381,7 +395,7 @@ _marker = _never("name marker", r"follow-?up indicator|\* .*(names?|titles?)|ast
                  "Remove the * from the name")  # fmt: skip
 _heading = _never("long heading", r"\blong headings?\b", "review",
                   "Make it normal text if it is not a heading", ("doc",))  # fmt: skip
-_grid = _never("unused grid", r"\b(rows?|columns?)\b", "fix",
+_grid = _never("unused grid", r"^(?!.*\bduplicate).*\b(rows?|columns?)\b", "fix",
                "Delete the empty rows and columns", ("sheet",))  # fmt: skip
 Matcher = Callable[[Line], list[Rule] | None]
 # A line about one of these is about nothing else, so "use Georgia in titles" is no rule

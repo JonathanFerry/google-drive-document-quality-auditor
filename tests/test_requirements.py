@@ -7,13 +7,18 @@ and checked and not proposed again, and a rejected one changes nothing and stays
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 
+from drivenorm.colors import unresolved
 from drivenorm.features import CONDITIONAL_DEFAULTS
 from drivenorm.normalize.book import _without_import
+from drivenorm.normalize.words import _renamed, replacements
+from drivenorm.rules import RulesError, parse_rules
+from drivenorm.wishes import understand
 from tests.support import DOC, SHEET, SLIDES, run
 from tests.test_files import RULES, home, world  # noqa: F401
 from tests.test_normalize import BODY, apply, touched
@@ -374,6 +379,9 @@ REAL = {
     "a table with words": lambda: SimDoc(Table([[[Para.of("a")], [Para.of("")]]]), Para.of("")),
     "a table to fill in": lambda: SimDoc(
         Table([[[Para.of("")]], [[Para.of("")]]]), Para.of("")),
+    "a row to fill in": lambda: SimDoc(
+        Table([[[Para.of("")], [Para.of("")]]]), Para.of("")),
+    "a place to sign": lambda: doc("______________"),
     "a table with a picture": lambda: SimDoc(
         Table([[[Para.of(({"inlineObjectElement": {"inlineObjectId": "i"}}, {}))]]]), Para.of("")),
     "two hyphens": lambda: doc("--"),
@@ -401,6 +409,15 @@ def test_other_headings_without_words(world, home, capsys):  # noqa: F811
     ]
 
 
+@pytest.mark.parametrize("pieces", [("  ",), ({"horizontalRule": {}}, " ")])
+def test_a_heading_with_only_spaces_is_for_the_person(world, home, capsys, pieces):  # noqa: F811
+    named = {"NORMAL_TEXT": look("Georgia", 12), "HEADING_1": look("Georgia", 20)}
+    sim = SimDoc(Para.of(*pieces, kind="HEADING_1"), Para.of(("Go", BODY)), named=named)
+    text = rule("heading without text", allowed=[])
+    (row,) = look_at(world, home, capsys, "heading without text", text, sim)
+    assert row["Operation"] == HAND and "its spaces would change" in row["Please note"]
+
+
 @pytest.mark.parametrize("names", [("Start", "Tab 1"), ("Tab 1", "Notes"), ("A", "A")])
 def test_no_two_tabs_get_the_same_name(world, home, capsys, names):  # noqa: F811
     text = rule("several tab names", allowed=["Tab 1"])
@@ -425,6 +442,10 @@ ARROWS = "\n[[rule]]\n".join([
     ("f: A -> B", [""]),            # mathematics
     ("∀x (P -> Q)", [""]),
     ("a <- b", [""]),
+    ("items.map(x => x + 1)", [""]),
+    ("def f(a: int) -> str:", [""]),
+    ("SELECT data -> 'name'", [""]),
+    ("<!-- hidden -> here", [""]),
     ("5 >= 4 and <!-- x", []),
 ])  # fmt: skip
 def test_arrows_in_code_and_formulas_wait_for_the_person(
@@ -434,7 +455,10 @@ def test_arrows_in_code_and_formulas_wait_for_the_person(
 
 
 @pytest.mark.parametrize("text, proposed", [
-    ("Vraiment\u00a0? «\u00a0oui\u00a0»", ""),   # French writes it so
+    ("Vraiment\u00a0? «\u00a0oui\u00a0»", None),  # French writes it so
+    ("10\u00a0000 et 1\u202f234\u202f567 €, 20\u00a0°C, ‹\u00a0a\u00a0›", None),
+    ("a\u00a0b", "a b"),
+    ("\u200f(123)", ""),                         # it can turn the brackets around
     ("\u00a0\u00a0\u00a0indented", ""),
     ("می\u200cخواهم", None),                       # Persian needs it
     ("👩\u200d🔬", None),                          # one emoji
@@ -472,8 +496,11 @@ def test_theme_colors_that_are_not_of_google(world, home, capsys, cell, said):  
     assert all(said in r["Now"] and r["Operation"] == HAND for r in rows)
 
 
-def test_a_text_color_set_to_nothing(world, home, capsys):  # noqa: F811
-    sim = SimDoc(Para.of(("Go", BODY | {"foregroundColor": {"color": {}}})), Para.of(("ok", BODY)))
+@pytest.mark.parametrize("nothing", [{}, {"color": {}}])
+def test_a_text_color_set_to_nothing(world, home, capsys, nothing):  # noqa: F811
+    black = {"NORMAL_TEXT": look("Georgia", 12, fg="#000000")}
+    sim = SimDoc(Para.of(("Go", BODY | {"foregroundColor": nothing})), Para.of(("ok", BODY)),
+                 named=black)  # fmt: skip
     rows = look_at(
         world, home, capsys, "unresolved color", rule("unresolved color", allowed=[]), sim
     )
@@ -756,6 +783,36 @@ def test_a_plain_number_is_not_taken_for_a_series(world, home, capsys):  # noqa:
     assert not look_at(world, home, capsys, "name numbering", text, doc("x"), name="Boeing 737")
 
 
+@pytest.mark.parametrize("name, value, new", [
+    ("Plan [TBD]", "[TBD]", "Plan"), ("[draft] Plan.docx", "[draft]", "Plan.docx"),
+    ("Notes – 3 *", "*", "Notes – 3"), ("Notes(3)*", "*", "Notes(3)"),
+    ("[C*] Notes*", "*", "[C*] Notes"),
+    ("Smith (USA)", "(USA)", None), ("[Acme] Contract", "[Acme]", None),
+    ("Sagittarius A*", "*", None), ("__init__", "_", None),
+])  # fmt: skip
+def test_only_a_mark_goes_and_the_rest_of_the_name_stays(name, value, new):
+    assert _renamed(name, "name marker", value, "") == new
+
+
+@pytest.mark.parametrize("text", ["A <- B", "A <-> B", "x <- c(1,2)"])
+def test_an_arrow_is_never_turned_around(text):
+    for value in ("typed <-", "typed <->"):
+        assert replacements("arrow", value, "→", text)[0] == []
+
+
+def test_a_long_paragraph_takes_no_long_time():
+    start = time.perf_counter()
+    assert len(replacements("arrow", "typed ->", "→", "go -> on " * 5000)[0]) == 5000
+    replacements("dash", "em dash", "hyphen", "a—" * 20000)
+    assert time.perf_counter() - start < 5
+
+
+def test_the_theme_of_slides_has_two_names_for_a_color():
+    scheme = {"DARK1": "#000000", "LIGHT2": "#123456"}
+    assert unresolved({"themeColor": "TEXT1"}, scheme, "text") == ""
+    assert "#123456" in unresolved({"themeColor": "BACKGROUND2"}, scheme, "fill")
+
+
 # --- rules ------------------------------------------------------------------------------------
 
 
@@ -789,3 +846,36 @@ def test_an_unusual_font_comes_before_a_common_one(world, home, capsys):  # noqa
     look_at(world, home, capsys, "font", text, SimDoc(Para.of(("Go", BODY))))
     fonts = [r["Now"] for r in world.rows() if r["Check"] == "font"]
     assert fonts[0] == "Cardo" and set(fonts[1:]) == {"Georgia"}
+
+
+def test_the_rule_for_a_folder_says_what_to_use_there(world, home, capsys):  # noqa: F811
+    text = "\n[[rule]]\n".join([
+        rule("dash", path="Notes", forbidden=["em dash"], use="en dash"),
+        rule("dash", forbidden=["em dash"], use="hyphen")])  # fmt: skip
+    (row,) = look_at(world, home, capsys, "dash", text, doc("a — b"))
+    assert row["Proposed"] == "a – b"
+
+
+@pytest.mark.parametrize("line, use", [
+    ("Replace en dash with em dash", ["em dash"]), ("Replace em dash with en dash", ["en dash"]),
+    ("Replace Arial with Georgia", ["Georgia"]), ("Replace ==> with →", ["→"]),
+    ("Replace => with ⇒", ["⇒"]), ('Rename tab "Tab 1" to "Notes"', ["Notes"]),
+])  # fmt: skip
+def test_what_was_named_in_plain_words_is_used(line, use):
+    result = understand(line)
+    assert not result.unknown and sorted({r.use for r in result.rules.rules}) == use
+
+
+def test_a_tab_named_in_plain_words_is_the_only_one_meant():
+    rules = understand('Rename tab "Tab 1" to "Notes"').rules.rules
+    assert {r.forbidden for r in rules} == {("Tab 1",)} and all(r.allowed is None for r in rules)
+
+
+def test_duplicate_rows_are_not_empty_rows():
+    assert understand("Delete duplicate rows").unknown
+
+
+@pytest.mark.parametrize("day", ["2025-99-99", "2025-02-30", "soon"])
+def test_learn_since_is_a_day_that_exists(day):
+    with pytest.raises(RulesError, match="learn_since"):
+        parse_rules(f'[settings]\nlearn_since = "{day}"\n')

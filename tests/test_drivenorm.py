@@ -493,7 +493,8 @@ WISHES = [
     ("Ensure no \"ERROR\" in GSheets", "error cell in Sheets: none"),
     ("Demote GDoc headings that are too long", "long heading in Docs: none"),
     ("Clear square bullets in Docs", "bullet in Docs: only the normal ● ○ ■"),
-    ("Rename GDoc tabs to \"Tab 1\"", "tab name in Docs: only Tab 1 or one of several"),
+    ("Rename GDoc tabs to \"Tab 1\"", "tab name in Docs: only Tab 1 or one of several; "
+     "several tab names in Docs: only Tab 1"),
     ("Make all links #1155cc", "link color: only #1155cc"),
     ("Remove GSheets rows/columns", "unused grid in Sheets: none"),
     ("Replace TRUE/FALSE in Sheets w/ checkbox", "yes/no text in Sheets: none"),

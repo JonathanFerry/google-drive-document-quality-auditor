@@ -222,8 +222,8 @@ class TextModel:
     paragraphs: list[Paragraph] = field(default_factory=list)
     spacing: dict[str, Json] = field(default_factory=dict)  # "box start": paragraph style
     titles: dict[str, str] = field(default_factory=dict)  # of tabs
-    # Headings without words: (box, start, end, where, what is in it, style)
-    blanks: list[tuple[str, int, int, str, str, str]] = field(default_factory=list)
+    # Headings without words: (box, start, end, where, what is in it, style, are there spaces)
+    blanks: list[tuple[str, int, int, str, str, str, bool]] = field(default_factory=list)
     rest: Any = None  # everything that no edit touches
     revision: str = ""
     blocked: str = ""  # why nothing in this file can be changed
@@ -305,17 +305,17 @@ class TextModel:
             if wanted in self.titles.values():
                 why = f"another tab of this document is already called '{wanted}'"
             elif n:
-                why = "two tabs with one name could not be told apart, and this is not the first"
+                why = "two tabs must not get the same name, and an earlier one could get this one"
             edits = () if why else (Edit("tab name", at, 0, 0, title, wanted),)
             yield Spot(where, value, "" if why else wanted, edits, why, content=f"{n} {title}")
 
     def _headings(self, value: str) -> Iterator[Spot]:
-        for at, start, end, where, what, style in self.blanks:
+        for at, start, end, where, what, style, spaces in self.blanks:
             if what != value:
                 continue
             now = f"{what}, set as {style.replace('_', ' ').capitalize()}"
-            if what == "typed line":
-                why = "its characters would change their look with it"
+            if what == "typed line" or spaces:
+                why = f"its {'spaces' if spaces else 'characters'} would change their look with it"
                 yield Spot(where, now, "", (), why, content=now)
                 continue
             edit = Edit("heading without text", at, start, end, style, "NORMAL_TEXT")
@@ -646,7 +646,8 @@ class Doc(TextModel):
             odd = "" if generated else gdoc.heading_without_text(paragraph)
             if odd:
                 last = paragraph["elements"][-1].get("endIndex", first + 1)
-                self.blanks.append((at, first, last, where, odd, kind))
+                spaces = bool(p.text.strip("\n")) and odd != "typed line"
+                self.blanks.append((at, first, last, where, odd, kind, spaces))
         if p.text.strip() and not generated:
             self.paragraphs.append(p)
 
