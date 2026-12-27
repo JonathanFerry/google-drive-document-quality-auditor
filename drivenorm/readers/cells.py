@@ -66,6 +66,8 @@ class CellScan:
             add("text size", f"{size:g} pt", where=where, snippet=text)
         if color:
             add("text color", color, where=where, snippet=text)
+        if error or checkbox or number:
+            self.facts.saw(where, text)
         if error:
             add("error cell", text.strip(), where=where, snippet=text)
         elif not checkbox:

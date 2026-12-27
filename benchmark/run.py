@@ -106,7 +106,7 @@ def run_tool(d: Drive, order: Callable[[list[Any]], None] = lambda _: None, *,
         (home / "rules.toml").write_text(d.rules, "utf-8")
         for patch in (
             mock.patch.dict("os.environ", {"DRIVENORM_HOME": folder}),
-            mock.patch.object(drive, "load_credentials", lambda _: None),
+            mock.patch.object(drive, "load_credentials", lambda *_: None),
             mock.patch.object(drive, "build", lambda *_, **__: google),
             mock.patch.object(drive.time, "sleep", lambda _: None),
             contextlib.redirect_stdout(io.StringIO()),

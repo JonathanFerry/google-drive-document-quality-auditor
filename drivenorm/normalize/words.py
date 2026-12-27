@@ -1,0 +1,232 @@
+"""What a piece of text or a file name becomes. When there is more than one good answer,
+or when only a person can know, the answer is None."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import NamedTuple
+
+from drivenorm.facts import FileFacts
+from drivenorm.text import EXTENSION, NUMBERING, PATTERNS, occurrences, scan_name
+
+CHARACTERS = {
+    "hyphen": "-",
+    "em dash": "\u2014",
+    "en dash": "\u2013",
+    "minus sign": "\u2212",
+    "non-breaking hyphen": "\u2011",
+}
+DASHES = "".join(CHARACTERS.values())
+ARROWS = {"typed ->": "->", "typed =>": "=>", "→": "→", "⇒": "⇒"}
+# Spaces that only look special become spaces: without one, two words would run together.
+# "replacement character" is not here: it stands for a letter that was lost.
+INVISIBLE = {
+    "no-break space": " ",
+    "narrow no-break space": " ",
+    "zero-width space": "",
+    "word joiner": "",
+    "byte order mark": "",
+    "soft hyphen": "",
+}
+TEXT_CHECKS = frozenset({"dash", "quotes", "arrow", "box symbol", "hidden character"})
+
+
+class Change(NamedTuple):
+    """``text[start:end]`` becomes ``new``."""
+
+    start: int
+    end: int
+    new: str
+
+
+def changed(text: str, changes: Iterable[Change]) -> str:
+    for c in sorted(changes, reverse=True):
+        text = text[: c.start] + c.new + text[c.end :]
+    return text
+
+
+def replacements(
+    check: str, value: str, wanted: str, text: str
+) -> tuple[list[Change], list[tuple[int, int]]]:
+    """Every place in ``text`` that has ``value``: what can be replaced without a guess,
+    and where a person has to look. ``wanted`` is "" when there should be none."""
+    pattern = next(p for label, p in PATTERNS[check] if label == value)
+    sure: list[Change] = []
+    unsure: list[tuple[int, int]] = []
+    for match in occurrences(pattern, text):
+        start, end = match.span()
+        if check == "dash":
+            start += match[0].find("-") if value == "hyphen" else 0
+            end = start + 1
+        new = _new(check, value, wanted, text, start)
+        if new is None:
+            unsure.append((start, end))
+        else:
+            sure.append(Change(start, end, new))
+    return sure, unsure
+
+
+def _new(check: str, value: str, wanted: str, text: str, at: int) -> str | None:
+    if check == "dash":
+        return _dash(value, wanted, text[:at], text[at + 1 :])
+    if check == "quotes":
+        if wanted == "straight":
+            return '"' if text[at] in "\u201c\u201d" else "'"
+        return _curly(text, at) if wanted == "curly" else None
+    if check == "hidden character":
+        return INVISIBLE.get(value) if not wanted else None
+    if check == "arrow":
+        return ARROWS.get(wanted)
+    if check == "box symbol":
+        return wanted or None  # it may stand for a task, so it is not just removed
+    return None
+
+
+def _dash(value: str, wanted: str, before: str, after: str) -> str | None:
+    """A dash between words with no spaces around it must not become a hyphen just like that:
+    "closed—take" is two thoughts and "closed-take" would be one word."""
+    new = CHARACTERS.get(wanted)
+    left, right = before[-1:], after[:1]
+    if new is None or (left and left in DASHES) or (right and right in DASHES):
+        return None
+    if value == "non-breaking hyphen":
+        return new if wanted == "hyphen" else None
+    if value == "minus sign":
+        plain = right.isdigit() or (left.isspace() and right.isspace())
+        return new if wanted == "hyphen" and plain else None
+    if wanted in ("minus sign", "non-breaking hyphen"):
+        return None
+    open_left, open_right = not left or left.isspace(), right.isspace()
+    if open_left and open_right:
+        return new
+    if open_left or open_right or not right:
+        return None
+    if left.isdigit() and right.isdigit():  # a range, such as 3–5
+        return new if {value, wanted} == {"hyphen", "en dash"} else None
+    if value == "em dash" and wanted == "hyphen":
+        return " - "
+    if value == "en dash" and wanted == "hyphen" and left.isalnum() and right.isalnum():
+        return new  # Mon–Fri
+    return None
+
+
+def _curly(text: str, at: int) -> str | None:
+    """Which way a quotation mark turns, where that is certain."""
+    mark, before, after = text[at], text[:at][-1:], text[at + 1 :][:1]
+    opens = (not before or before.isspace() or before in "([{") and after.strip() != ""
+    closes = before.strip() != "" and (not after or not after.isalnum())
+    if mark == "'":
+        if before.isalpha() and after.isalpha():
+            return "\u2019"
+        return None  # 'tis, the '90s and James' can be read in two ways
+    if text.count('"') % 2 or opens == closes or (before and before in "([{" and not after):
+        return None
+    first = text[:at].count('"') % 2 == 0
+    if first != opens:
+        return None
+    return "\u201c" if opens else "\u201d"
+
+
+class Name(NamedTuple):
+    """The parts of a file name, read in the same way as ``scan_name`` reads them."""
+
+    title: str
+    numbering: str
+    number: str
+    marker: str
+    extension: str
+
+    def __str__(self) -> str:
+        number = {
+            "": "", "#1": f" #{self.number}", "- 1": f" - {self.number}",
+            "(1)": f" ({self.number})", "1": f" {self.number}",
+        }[self.numbering]  # fmt: skip
+        return self.title + number + self.marker + self.extension
+
+
+def _parts(name: str) -> Name:
+    match = EXTENSION.search(name)
+    extension = match[0] if match else ""
+    name = name.removesuffix(extension)
+    bare = name.rstrip("* ") if name.endswith("*") else name
+    marker = name[len(bare) :]
+    for label, pattern in NUMBERING:
+        found = pattern.search(bare)
+        if found:
+            number = re.search(r"\d+(\.\d+)?(?=\)?$)", bare)
+            assert number
+            title = re.sub(r" ?[-\u2013\u2014#(]* ?\d+(\.\d+)?\)?$", "", bare)
+            return Name(title, label, number[0], marker, extension)
+    return Name(bare, "", "", marker, extension)
+
+
+_SEPARATOR = {"colon": ": ", "dash with spaces": " - "}
+_STYLE = {"Category: Title": "colon", "Category - Title": "dash with spaces", "Title": ""}
+
+
+def _separated(title: str, wanted: str) -> str | None:
+    """The one separator of a title, replaced. With two, it is not clear which is meant."""
+    found = list(re.finditer(r"(?<=\S): (?=\S)| [-\u2013\u2014] ", title))
+    if len(found) != 1:
+        return None
+    return title[: found[0].start()] + _SEPARATOR[wanted] + title[found[0].end() :]
+
+
+def _renamed(name: str, check: str, value: str, wanted: str) -> str | None:
+    if check == "name spacing":
+        return re.sub(" +", " ", name.strip())
+    parts = _parts(name)
+    if check == "name extension":
+        return str(parts._replace(extension="")).rstrip()
+    if check == "name marker":
+        return str(parts._replace(marker=""))
+    if check == "name numbering":
+        known = wanted in ("#1", "- 1", "(1)", "1") and parts.numbering
+        return str(parts._replace(numbering=wanted)) if known else None
+    if check == "name separator":
+        title = _separated(parts.title, wanted) if wanted in _SEPARATOR else None
+        return title and str(parts._replace(title=title))
+    if check == "dash in name":
+        sure, unsure = replacements("dash", value, wanted, name)
+        return changed(name, sure) if sure and not unsure else None
+    if check == "name style":
+        style, _, numbering = wanted.partition("Title")
+        style, numbering = f"{style}Title", numbering.strip()
+        separator = _STYLE.get(style)
+        old = re.search(r"(?<=\S): (?=\S)| [-\u2013\u2014] ", parts.title)
+        # A missing category or number is something only a person can add.
+        if (
+            separator is None
+            or bool(separator) != bool(old)
+            or bool(numbering) != bool(parts.numbering)
+        ):
+            return None
+        title = _separated(parts.title, separator) if separator else parts.title
+        return title and str(parts._replace(title=title, numbering=numbering))
+    return None
+
+
+def new_name(
+    name: str, fixes: Iterable[tuple[str, str, str]], google: bool
+) -> tuple[str, set[tuple[str, str]]]:
+    """The name after every fix (check, value, wanted) that has one clear answer, and which
+    fixes those were. Each fix has to do what it is for, or it is left to a person."""
+
+    def shows(name: str) -> set[tuple[str, str]]:
+        facts = FileFacts("", name, "doc", "Google Doc" if google else "Word")
+        scan_name(facts)
+        return {(check, value) for check, values in facts.counts.items() for value in values}
+
+    order = ["name spacing", "name extension", "name marker", "dash in name", "name separator",
+             "name numbering", "name style"]  # fmt: skip
+    done: set[tuple[str, str]] = set()
+    for check, value, wanted in sorted(fixes, key=lambda f: order.index(f[0])):
+        if (check, value) not in shows(name):
+            done.add((check, value))  # an earlier fix took care of it
+            continue
+        new = _renamed(name, check, value, wanted)
+        if new and new.strip() and (check, value) not in shows(new):
+            name = new
+            done.add((check, value))
+    return name, {fix for fix in done if fix not in shows(name)}

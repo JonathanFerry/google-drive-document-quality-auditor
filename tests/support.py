@@ -238,7 +238,14 @@ class FakeGoogle:
             tab, cell = range.split("!")
             start = int(re.sub(r"\D", "", cell)) - 1
             rows = self.grids[spreadsheetId][tab.strip("'")]
-            rows[start : start + len(body["values"])] = body["values"]
+            left = ord(cell[0]) - ord("A")
+            values = copy.deepcopy(body["values"])
+            if left:  # into rows that are there already
+                for row, new in zip(rows[start:], values, strict=True):
+                    row += [""] * (left + len(new) - len(row))
+                    row[left : left + len(new)] = new
+            else:
+                rows[start : start + len(values)] = values
             return {"updatedRows": len(body["values"])}
 
         return self._answer("values", spreadsheetId, answer)

@@ -41,6 +41,9 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly",
     "https://www.googleapis.com/auth/drive.file",
 ]
+# For the changes that a person approved, and only then. It is a sign-in of its own, kept in
+# another file. Nothing smaller can rename, move and convert files made without this tool.
+WRITE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 FOLDER = "application/vnd.google-apps.folder"
 OFFICE = "application/vnd.openxmlformats-officedocument."
 GOOGLE_SHEET = "application/vnd.google-apps.spreadsheet"
@@ -54,6 +57,9 @@ FORMATS = {
 }
 FILE_FIELDS = "id,name,mimeType,parents,modifiedTime,webViewLink,size,ownedByMe,trashed,properties"
 REPORT_KEY = "drivenormReport"  # a property on every report this tool makes
+CONVERSION_KEY = "drivenormConversion"  # and on a file that an Office file was turned into
+STATE_KEY = "drivenormState"
+UNFINISHED_STATE = "unfinished"
 APIS = (("drive", "v3"), ("docs", "v1"), ("sheets", "v4"), ("slides", "v1"))
 ACCOUNT_KEY = "drivenorm_account"
 # A sheet full of repeats compresses more than 100 to 1, which httplib2 takes for an
@@ -75,6 +81,12 @@ ATTEMPTS = {"rate": 10, "server": 5, "lost": 7}
 Json = dict[str, Any]
 
 
+NO_WRITING = (
+    "This would change files in your Drive, and you have not allowed that yet. To allow it, "
+    "sign in once more: drivenorm login CLIENT_FILE --write"
+)
+
+
 class DriveError(RuntimeError):
     """Something the person has to put right, said in plain words. It stops the run."""
 
@@ -83,9 +95,9 @@ class ConnectionLost(DriveError):
     """No answer came. What was asked may or may not have been done."""
 
 
-def login(client_file: Path, token_file: Path) -> None:
+def login(client_file: Path, token_file: Path, scopes: list[str] = SCOPES) -> None:
     try:
-        flow = InstalledAppFlow.from_client_secrets_file(str(client_file), SCOPES)
+        flow = InstalledAppFlow.from_client_secrets_file(str(client_file), scopes)
     except ValueError as error:
         raise DriveError(f"{client_file} is not an OAuth client file of a desktop app") from error
     try:
@@ -94,7 +106,7 @@ def login(client_file: Path, token_file: Path) -> None:
         raise DriveError("The sign-in was not finished. Run drivenorm login again") from error
     except Warning as error:  # how the library says that a box was left unticked
         raise DriveError("Tick both boxes on Google's page, then sign in again") from error
-    if set(credentials.granted_scopes or SCOPES) != set(SCOPES):
+    if set(credentials.granted_scopes or scopes) != set(scopes):
         raise DriveError("Tick both boxes on Google's page, then sign in again")
     save_token(credentials, token_file)
 
@@ -106,27 +118,29 @@ def save_token(credentials: Credentials, token_file: Path, account: str = "") ->
     write_private(token_file, json.dumps(data))
 
 
-def read_token(token_file: Path) -> Json:
+def read_token(token_file: Path, wanted: list[str] = SCOPES) -> Json:
     if not token_file.exists():
+        if wanted == WRITE_SCOPES:
+            raise DriveError(NO_WRITING)
         raise DriveError("Not signed in to Google yet. Run: drivenorm login CLIENT_FILE")
     try:
         data = json.loads(token_file.read_text("utf-8"))
         scopes = set(data["scopes"])
     except (ValueError, KeyError, TypeError) as error:
         raise DriveError("The saved sign-in is damaged. Run drivenorm login again") from error
-    if scopes != set(SCOPES):
+    if scopes != set(wanted):
         raise DriveError("The saved sign-in has other permissions. Run drivenorm login again")
     return dict(data)
 
 
-def token_account(token_file: Path) -> str:
+def token_account(token_file: Path, scopes: list[str] = SCOPES) -> str:
     """The account the saved sign-in belongs to, or "" when it was never used."""
-    return str(read_token(token_file).get(ACCOUNT_KEY, ""))
+    return str(read_token(token_file, scopes).get(ACCOUNT_KEY, ""))
 
 
-def load_credentials(token_file: Path) -> Credentials:
-    data = read_token(token_file)
-    credentials: Credentials = Credentials.from_authorized_user_info(data, SCOPES)
+def load_credentials(token_file: Path, scopes: list[str] = SCOPES) -> Credentials:
+    data = read_token(token_file, scopes)
+    credentials: Credentials = Credentials.from_authorized_user_info(data, scopes)
     if not credentials.valid:
         try:
             credentials.refresh(Request())
@@ -248,9 +262,9 @@ class Drive:
         self._root: str | None = None  # the ID of the top folder
 
     @classmethod
-    def connect(cls, token_file: Path, max_rows: int) -> Drive:
+    def connect(cls, token_file: Path, max_rows: int, scopes: list[str] = SCOPES) -> Drive:
         """Sign in, and make sure that the sign-in still belongs to the same account."""
-        credentials = load_credentials(token_file)
+        credentials = load_credentials(token_file, scopes)
         services = {
             name: build(name, version, credentials=credentials, cache_discovery=False)
             for name, version in APIS
@@ -261,7 +275,7 @@ class Drive:
         user = drive.execute(drive.drive.about().get(fields="user/permissionId"))["user"]
         # A code for the account, not its address: it ends up in a folder name.
         drive.account = hashlib.sha256(user["permissionId"].encode()).hexdigest()[:16]
-        data = read_token(token_file)
+        data = read_token(token_file, scopes)
         if data.get(ACCOUNT_KEY) != drive.account:
             if data.get(ACCOUNT_KEY):
                 raise DriveError("The saved sign-in changed accounts. Run drivenorm login again")
@@ -304,7 +318,11 @@ class Drive:
             if not token:
                 break
         self.known |= {i: f for i, f in found.items() if f["mimeType"] == FOLDER}
-        mine = [f for i, f in found.items() if i not in not_these and not is_report(f)]
+        mine = [
+            f
+            for i, f in found.items()
+            if i not in not_these and not is_report(f) and not is_staged(f)
+        ]
         files = [f for f in mine if f["mimeType"] in FORMATS]
         others = Counter(f["mimeType"] for f in mine if f["mimeType"] not in {*FORMATS, FOLDER})
         self.unsupported = dict(sorted(others.items()))
@@ -344,13 +362,18 @@ class Drive:
                 raise DriveError(f"No file with the ID {fid} that you can open") from error
             raise
 
+    @property
+    def root(self) -> str:
+        """The ID of the top folder."""
+        if self._root is None:
+            self._root = str(self._meta("root")["id"])
+        return self._root
+
     def place(self, meta: Json) -> tuple[str, list[str]]:
         """The path of a file, and the IDs of the folders around it, the nearest first."""
         names, ids = [meta["name"]], list[str]()
-        if self._root is None:
-            self._root = self._meta("root")["id"]
         seen: set[str] = set()
-        while (parent := next(iter(meta.get("parents", [])), None)) != self._root:
+        while (parent := next(iter(meta.get("parents", [])), None)) != self.root:
             if parent and parent not in seen:
                 ids.append(parent)
             if parent is None or parent in seen or not (above := self._folder(parent)):
@@ -360,7 +383,7 @@ class Drive:
             meta = above
             names.append(meta["name"])
         else:
-            ids.append(self._root)
+            ids.append(self.root)
         return "/".join(reversed(names)), ids
 
     def _folder(self, fid: str) -> Json | None:
@@ -414,15 +437,18 @@ class Drive:
             raise Unreadable(f"{meta['name']}: {why}") from error
 
     def _read_sheet(self, fid: str, facts: FileFacts) -> FileFacts:
+        book, tabs = self.book(fid, gsheet.TAB_FIELDS, gsheet.CELL_FIELDS)
+        return gsheet.read(book, tabs, facts, self.max_rows)
+
+    def book(self, fid: str, tab_fields: str, cell_fields: str) -> tuple[Json, dict[str, Json]]:
+        """A spreadsheet and the cells of each of its tabs, up to the row limit."""
         api = self.sheets.spreadsheets()
         self._sheets_pace.wait()
-        book = self.execute(api.get(spreadsheetId=fid, fields=gsheet.TAB_FIELDS))
+        book = self.execute(api.get(spreadsheetId=fid, fields=tab_fields))
         batches, tabs = plan_reads(book, self.max_rows)
         for ranges in batches:
             self._sheets_pace.wait()
-            answer = self.execute(
-                api.get(spreadsheetId=fid, ranges=ranges, fields=gsheet.CELL_FIELDS)
-            )
+            answer = self.execute(api.get(spreadsheetId=fid, ranges=ranges, fields=cell_fields))
             for sheet in answer["sheets"]:
                 for part in sheet.get("data", []):
                     tab = tabs[sheet["properties"]["title"]]
@@ -430,7 +456,13 @@ class Drive:
                     missing = part.get("startRow", 0) - len(tab["rowData"])
                     tab["rowData"] += [{}] * missing + part.get("rowData", [])
                     tab["rowMetadata"] += part.get("rowMetadata", [])
-        return gsheet.read(book, tabs, facts, self.max_rows)
+        return book, tabs
+
+
+def is_staged(meta: Json) -> bool:
+    """A conversion that is not finished: the Office file is still the one that counts."""
+    said = meta.get("properties", {})
+    return CONVERSION_KEY in said and said.get(STATE_KEY) == UNFINISHED_STATE
 
 
 def is_report(meta: Json) -> bool:
