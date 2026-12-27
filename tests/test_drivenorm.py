@@ -6,6 +6,7 @@ import csv
 import inspect
 import re
 import stat
+import sys
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -655,12 +656,13 @@ def test_only_one_module_writes_to_google():
     assert users == {"publish.py"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such permissions")
 def test_private_files_are_private(tmp_path):
     Store(tmp_path / "drive.sqlite").close()
     drive.save_token(SimpleNamespace(to_json=lambda: "{}"), tmp_path / "token.json")
     for name in ("drive.sqlite", "token.json"):
         mode = stat.S_IMODE((tmp_path / name).stat().st_mode)
-        assert mode == 0o600 or not hasattr(stat, "UF_HIDDEN") or mode & 0o077 == 0
+        assert mode == 0o600
 
 
 def test_text_from_a_file_cannot_become_a_formula(tmp_path):
