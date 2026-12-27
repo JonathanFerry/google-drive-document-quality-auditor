@@ -298,16 +298,15 @@ def test_another_account_does_not_see_the_first_ones_baseline(
 # 9. Ownership
 
 
-def test_a_link_to_someone_elses_file_needs_a_clear_yes(google, capsys):
+def test_a_link_to_someone_elses_file_is_refused(google, capsys):
     run(capsys, "learn")
     fid = "a-file-somebody-shared"
     google.add(fid, "Theirs", doc_json("One\u2014two."), ownedByMe=False)
     code, said = run(capsys, "check", fid)
-    assert code == 2 and "--shared" in said
+    assert code == 2 and "it belongs to someone else" in said
     assert fid not in google.reads("doc")
-    code, said = run(capsys, "check", fid, "--shared")
-    assert code == 0 and "em dash" in said
-    assert "15" not in run(capsys, "baseline")[1].splitlines()[0]  # it did not join the baseline
+    with pytest.raises(SystemExit):
+        run(capsys, "check", fid, "--shared")  # 0.4 had this way around it
 
 
 # 10. Partly understood rules

@@ -61,7 +61,7 @@ So "no findings" means that nothing unusual was found among the checked features
 |---|---|
 | Characters | `dash`, `quotes`, `arrow`, `box symbol`, `hidden character`, `placeholder` |
 | Look | `font`, `font of empty cells`, `body text size`, `text size`, `line spacing`, `row height`, `narrow column`, `bullet`, `typed bullet`, `separator`, `heading without text`, `long heading` (over 200 characters) |
-| Color | `text color`, `highlight color`, `cell color`, `conditional formatting color`, `link color`, `bullet color`, `unresolved color` |
+| Color | `text color`, `highlight color`, `cell color`, `conditional formatting color`, `link color`, `link without underline`, `bullet color`, `unresolved color` |
 | Spreadsheets | `error cell`, `yes/no text`, `unused grid`, `import note`, `import comment` |
 | Names and places | `name style`, `name separator`, `name numbering`, `dash in name`, `name extension`, `name marker`, `name spacing`, `tab name`, `several tab names`, `location`, `duplicate name`, `file format` |
 
@@ -115,4 +115,5 @@ features = ["font", "location"]           # only these are off
 - An Excel file keeps the last calculated values. A formula that was never calculated has none, so an error in it is not seen. The report counts such formulas.
 - Office colors that come from a theme are skipped. In Google files they are looked up in the file's theme.
 - Office files over 50 MB, or that unpack to more than 300 MB, 40 MB of XML or 20,000 parts, are refused, and reported as unreadable.
-- Only files that you own are scanned. Your files in a folder of someone else are listed under "(outside My Drive)". Their location and name style are not judged, because that is not one folder.
+- **Only files that belong to you and are in your own My Drive are looked at.** Left out are files of other people, also if they are shared with you, shared drives, your files in a folder of someone else, files whose folder cannot be found, the trash, and shortcuts to any of these. A scan says how many of yours were left out. Your own files that you share with others are looked at. There is no option to change this.
+- A plain number in a name ("Report 12", "Boeing 737") is not taken for the number of a series, unless a rule for that file names this way of numbering.

@@ -145,7 +145,7 @@ These can't be told from mistakes by looking at the files. A person decides, and
 
 ## Are your rules carried out?
 
-The result above has only one kind of rule in it, for quotation marks. A second benchmark has 32 kinds, in all six formats. It asks another question. There is nothing to guess about a rule: it is broken or it is not. So anything below 100% here is a defect in the program, and 100% says that rules do what they say. **It says nothing about how well habits are recognized,** and it does not raise the numbers above.
+The result above has only one kind of rule in it, for quotation marks. A second benchmark has 32 kinds, in all six formats. It asks another question. There is nothing to guess about a rule: it is broken or it is not. So anything below 100% here is a defect in the program, or a point on which the program and the key disagree, as with numbers in names below. **It says nothing about how well habits are recognized,** and it does not raise the numbers above.
 
 ```bash
 python -m benchmark.rules_run                       # development set
@@ -157,12 +157,14 @@ python -m benchmark.rules_run --set rules-holdout   # held-out set
 | Drives, files | 61, 1,830 | 122, 3,660 |
 | Values judged | 5,991 | 11,906 |
 | Values that break a rule | 2,590 | 5,059 |
-| Reported, with the right value and file | 2,590 | **5,059** |
-| Reported, though allowed or in no file | 0 | 0 |
-| Level as the rule has it | 2,590 of 2,590 | 5,059 of 5,059 |
-| Remedy, where one value is left | 1,266 of 1,266 | 2,416 of 2,416 |
-| Remedy, where none is allowed | 287 of 287 | 536 of 536 |
-| Left to the person, where several values are allowed | 627 of 627 | 1,290 of 1,290 |
+| Reported, with the right value and file | 2,544 (98.2%) | **4,954 (97.9%)** |
+| Not reported: plain numbers in names, see below | 46 | 105 |
+| Reported, though allowed | 0 | 0 |
+| Reported with another value than the key has | 0 | 13 |
+| Level as the rule has it | 2,544 of 2,544 | 4,954 of 4,954 |
+| Remedy, where one value is left | 1,240 of 1,240 | 2,371 of 2,371 |
+| Remedy, where none is allowed | 281 of 281 | 529 of 529 |
+| Left to the person, where several values are allowed | 613 of 613 | 1,237 of 1,237 |
 | One color named, where all of Google's are allowed | 46 of 46 | 113 of 113 |
 | Left to the person, where the rule only forbids | 364 of 364 | 704 of 704 |
 | Exempt values left alone | 291 of 291 | 605 of 605 |
@@ -172,23 +174,25 @@ The first run on the development set found 97.3% of the values. Two of the cause
 
 **What changed since.** Version 0.4.0 names the nearest color where all of Google's are allowed. Before, that was left to the person. So the expected answer for these 113 values was changed along with the program, and the same held-out files were run again. All other numbers stayed the same. Whether the named color is the nearest is not judged here.
 
-**Not in this benchmark:** the checks that came with 0.4.0, because the held-out set was locked before. `several tab names`, `heading without text`, `separator`, `typed bullet`, `unresolved color`, `narrow column`, `import comment` and `bullet color` are only tested in `test_requirements`, on cases made by the author of the checks. How often they are right on other files has not been measured. [What each can't see](requirements.md)
+**Version 0.5.0 scores lower, on purpose.** It no longer takes a plain number, as in "Report 12", for the number of a series, because most such numbers are something else. The locked key was made before that and counts them. All 46 and 105 values that are missed are of this kind (`name numbering` and `name style`), and 13 of the files are reported with the name style "Title" where the key has "Title 1". Up to 0.4.0 every value was reported (2,590 and 5,059). The key was not changed, and no case was taken out. All other numbers of both sets, and all numbers of the first benchmark, stayed the same.
+
+**Not in this benchmark:** the checks that came with 0.4.0 and 0.5.0, because the held-out set was locked before. `several tab names`, `heading without text`, `separator`, `typed bullet`, `unresolved color`, `narrow column`, `import comment`, `bullet color` and `link without underline` are only tested in `test_requirements` and `test_fifth_audit`, on cases made by the author of the checks. How often they are right on other files has not been measured. [What each can't see](requirements.md)
 
 What each rule meets, in the held-out set:
 
 | Situation | Values | tp | fp | fn |
 |---|---|---|---|---|
-| a folder allows another | 1,224 | 605 | 0 | 0 |
-| a folder forbids one | 1,219 | 547 | 0 | 0 |
-| exempt check | 1,392 | 312 | 0 | 0 |
-| exempt folder | 1,361 | 338 | 0 | 0 |
+| a folder allows another | 1,224 | 594 | 0 | 11 |
+| a folder forbids one | 1,219 | 541 | 0 | 6 |
+| exempt check | 1,392 | 308 | 0 | 4 |
+| exempt folder | 1,361 | 328 | 0 | 10 |
 | forbidden | 1,310 | 704 | 0 | 0 |
-| none allowed | 567 | 567 | 0 | 0 |
-| one allowed | 1,188 | 593 | 0 | 0 |
-| one type only | 1,386 | 287 | 0 | 0 |
+| none allowed | 567 | 560 | 0 | 7 |
+| one allowed | 1,188 | 583 | 0 | 10 |
+| one type only | 1,386 | 284 | 0 | 3 |
 | picker colors | 228 | 113 | 0 | 0 |
-| several allowed | 1,033 | 547 | 0 | 0 |
-| two parts meet | 998 | 446 | 0 | 0 |
+| several allowed | 1,033 | 512 | 0 | 35 |
+| two parts meet | 998 | 427 | 0 | 19 |
 
 | Check | Values | tp | fp | fn |
 |---|---|---|---|---|
@@ -212,10 +216,10 @@ What each rule meets, in the held-out set:
 | long heading | 83 | 26 | 0 | 0 |
 | name extension | 272 | 128 | 0 | 0 |
 | name marker | 233 | 59 | 0 | 0 |
-| name numbering | 554 | 277 | 0 | 0 |
+| name numbering | 554 | 188 | 0 | 89 |
 | name separator | 434 | 191 | 0 | 0 |
 | name spacing | 244 | 66 | 0 | 0 |
-| name style | 519 | 262 | 0 | 0 |
+| name style | 519 | 246 | 0 | 16 |
 | placeholder | 674 | 269 | 0 | 0 |
 | quotes | 531 | 208 | 0 | 0 |
 | row height | 228 | 97 | 0 | 0 |
@@ -255,6 +259,7 @@ The stand-in for Google left out the row heights of Google Sheets, so in the fir
 - **How common mistakes are is made up.** Precision depends on it: in a Drive with fewer mistakes, more of the flags are wrong.
 - **The held-out set has 16 Drives.** Rows with few cases say little.
 - **The limits (10 files, 60%, 10%) are conventions.** They were not optimized on either set.
+- **How often a correction is right on real Google files.** That has not been measured. The two benchmarks are about finding, not about changing. [The plan for a real test](live-test.md)
 - **It is not a validation in the regulatory sense.**
 
 ## Speed

@@ -27,8 +27,12 @@ def scan(drive: Drive, store: Store, record: Literal["no", "if complete", "yes"]
     """
     with store.scanning():
         files = drive.list_files(store.reports())
+        store.leave_out(drive.outside)
         todo = store.start(files, drive.key)
         print(f"{len(files):,} files in your Drive, {len(todo):,} new or changed", flush=True)
+        if drive.outside:
+            print(f"{len(drive.outside):,} files of yours are not in your own My Drive, so they "
+                  "are left out", flush=True)  # fmt: skip
         others, sheets = ThreadPoolExecutor(READERS), ThreadPoolExecutor(SHEET_READERS)
         jobs: dict[Future[FileFacts], dict[str, Any]] = {}
         try:

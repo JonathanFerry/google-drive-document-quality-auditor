@@ -96,7 +96,7 @@ def book_facts(sim):
 
 
 def the_book(sim):
-    return Book(sim.book(), {t: sim.data(t) for t in sim.tabs})
+    return Book(sim.book(), {t: sim.data(t) | {"rowsRead": sim.size[t]["ROWS"]} for t in sim.tabs})
 
 
 CASES = {
@@ -251,12 +251,14 @@ def test_formatted_pieces_of_a_cell_stay_where_they_are():
     runs = [{"format": {}}, {"startIndex": 6, "format": {"bold": True}}]
     sim = SimBook({"T": {(0, 0): Cell("a—b — bold", more={"textFormatRuns": runs})}})
     model = the_book(sim)
-    (spot,) = model.spots("dash", "em dash", "hyphen")
-    write(sim, model, spot.edits)
+    spots = model.spots("dash", "em dash", "hyphen")
+    assert [s.where for s in spots] == ["T!A1, place 1 of 2", "T!A1, place 2 of 2"]
+    edits = [e for s in spots for e in s.edits]
+    write(sim, model, edits)
     cell = sim.tabs["T"][0, 0]
     assert cell.value == "a - b - bold"
     assert cell.more["textFormatRuns"][1]["startIndex"] == 8
-    assert the_book(sim).fingerprint == model.expected(spot.edits)
+    assert the_book(sim).fingerprint == model.expected(edits)
 
 
 def test_rows_that_need_their_height_are_not_made_lower():

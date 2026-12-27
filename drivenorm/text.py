@@ -123,7 +123,8 @@ def scan_text(facts: FileFacts, text: str, where: str) -> None:
 # A line of characters that stands for a rule: ---, ===, * * *
 # Not ___, which is a place to write in.
 TYPED_LINE = re.compile(r"\s*([-=*~#\u2013\u2014\u2500\u2501\u2550])(\s?\1){2,}\s*")
-_SURE_BULLET = re.compile(r"\s*([•●○◦▪▫■◆◇❖➢➤►▶‣⁃·])\s+\S")
+# The empty and ticked boxes are here too. A real checklist of Google has no such sign.
+_SURE_BULLET = re.compile(r"\s*([•●○◦▪▫■◆◇❖➢➤►▶‣⁃·☐☑☒▢◻◼❑❒])\s+\S")
 # These also start a line for other reasons, so one alone is no list.
 _MAYBE_BULLET = re.compile(r"\s*(?:([o✓✔])\s+\S|([-*+\u2013])\s+[^\s\d])")
 
@@ -152,12 +153,17 @@ class TypedBullets:
 
 
 _NUMBER = r"(?!(?:19|20)\d\d\b)\d+"  # a year is part of the title
+GLUED = "#1 without a space"
 NUMBERING = [
+    ("- #1", re.compile(r" ?[-\u2013\u2014] ?#\d+(\.\d+)?$")),
     ("#1", re.compile(r" #\d+(\.\d+)?$")),
+    (GLUED, re.compile(r"(?<=[^\W_])(?<!\b[CF])#\d+(\.\d+)?$")),  # "C#7" is a language
     ("- 1", re.compile(rf" [-\u2013\u2014] {_NUMBER}$")),
     ("(1)", re.compile(rf" ?\({_NUMBER}\)$")),
-    ("1", re.compile(r"[^\d.:/-] \d{1,3}$")),
 ]
+# "Unit 1", "Boeing 737" and "Windows 11": the number belongs to the title. It only counts as
+# numbering for a person whose own rules speak of plain numbers. See compare.
+PLAIN_NUMBER = re.compile(r"(?<=[^\d.:/-]) \d{1,3}$")
 EXTENSION = re.compile(r"\.(docx?|xlsx?|pptx?)$", re.I)
 # Signs and tags around a title. They can go without touching the title.
 _TAG = r"\[[A-Za-z][^\[\]]{0,19}\]|\([A-Z]{2,5}\)"
@@ -167,6 +173,14 @@ _BACK = re.compile(rf"\s*(?:([*~^_]+)|(?<=\s)({_TAG})|(\[[A-Za-z][^\[\]]{{0,19}}
 MARK_WORDS = re.compile(
     r"^(copy of) |[ _-](copy|draft|wip|to-?do|te?mp|backup|bak|v\d+(?:\.\d+)*)$", re.I
 )
+
+
+def split_number(title: str) -> tuple[str, str]:
+    """How the number at the end is written, or "", and the title without it."""
+    for label, pattern in NUMBERING:
+        if found := pattern.search(title):
+            return label, title[: found.start()]
+    return "", title
 
 
 def name_marks(name: str) -> tuple[list[str], str, str, str]:
@@ -180,6 +194,11 @@ def name_marks(name: str) -> tuple[list[str], str, str, str]:
         marks.append(m[1] if m[1][0] in "[(" else m[1][0])
         start += m.end()
     return marks, name[:start], name[start:end], name[end:]
+
+
+def bare_name(name: str) -> str:
+    """Without what stands around the title: spaces, an extension, marks."""
+    return name_marks(EXTENSION.sub("", re.sub(" +", " ", name.strip())))[2]
 
 
 def scan_name(facts: FileFacts) -> None:
@@ -200,10 +219,9 @@ def scan_name(facts: FileFacts) -> None:
     said = [re.sub(r"[\d.]+$", " and a number", (word[1] or word[2]).lower())] if word else []
     for mark in (*marks, *said):
         add("name marker", mark)
-    numbering = next((label for label, pattern in NUMBERING if pattern.search(name)), "")
+    numbering, title = split_number(name)
     if numbering:
         add("name numbering", numbering)
-    title = re.sub(r" ?[-\u2013\u2014#(]* ?\d+(\.\d+)?\)?$", "", name) if numbering else name
     separator = ""
     if re.search(r"\S: \S", title):
         separator = "colon"

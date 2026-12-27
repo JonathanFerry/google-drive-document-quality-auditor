@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 from drivenorm.features import CONDITIONAL_DEFAULTS
 from drivenorm.rules import KINDS, PALETTE_WORD, Place, Rule, Rules
+from drivenorm.text import GLUED
 
 TEXT_KINDS = ("doc", "slide")
 FONT_ALIASES = {"tnr": "Times New Roman"}
@@ -263,16 +264,24 @@ def _tags(line: Line) -> list[Rule] | None:
 def _numbering(line: Line) -> list[Rule] | None:
     if not line.about_names or "#" not in line.source or not line.target:
         return None
-    if re.search(r"\(#\)", line.source):
-        bad = "(1)"
+    if re.search(r"\(#1?\)", line.source):
+        bad: tuple[str, ...] = ("(1)",)
     elif re.search(r"- ?#", line.source):
-        bad = "- 1"
-    else:
-        bad = "1"
-    good = "- 1" if re.search(r"- ?#", line.target) else "#1"
+        bad = ("- 1", "- #1")
+    elif re.search(r"\w#", line.source):
+        bad = (GLUED,)
+    else:  # "#" for any number or for "#1": both are about a number with this sign
+        bad = ("#1", GLUED)
+    way = re.search(r"- #1|- ?#(?!\d)|- 1|\(#?1?\)|\w#1?|#1?", line.target)
+    if not way or re.search(r"\d", line.target.replace("1", "", 1)):
+        return None  # a way to number that is not known here
+    good = (
+        "- #1" if way[0] == "- #1" else "- 1" if way[0][0] == "-" else
+        "(1)" if way[0][0] == "(" else "#1" if way[0][0] == "#" else GLUED
+    )  # fmt: skip
+    bad = tuple(b for b in bad if b != good)
     advice = f"Write the number as {good}"
-    use = "" if bad == "1" else good  # "Boeing 737" is not number 737 of anything
-    return [Rule("name numbering", KINDS, "fix", advice, forbidden=(bad,), use=use)]
+    return [Rule("name numbering", KINDS, "fix", advice, forbidden=bad, use=good)]
 
 
 def _separator(line: Line) -> list[Rule] | None:

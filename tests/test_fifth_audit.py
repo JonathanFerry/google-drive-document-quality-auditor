@@ -71,7 +71,8 @@ def effects(old, new, formula, gives):
      lambda a: "yes " if a == "a - b" else "yes"),
     ("—", "-", "", lambda a: "x - y" if a == "-" else "x — y"),
     ("a — b", "a - b", '=IF(A1="a - b",NOW(),0)', lambda a: 46000.5 if a == "a - b" else 0),
-], ids=["exact", "lookup", "comparison", "count", "length", "switch", "spilled", "volatile"])  # fmt: skip
+], ids=["exact", "lookup", "comparison", "count", "length", "switch", "spilled",
+        "volatile"])  # fmt: skip
 def test_a_formula_that_answers_differently_is_never_taken_for_the_change(old, new, formula, gives):
     assert effects(old, new, formula, gives) == ["Log!B1"]
 
@@ -97,7 +98,7 @@ def test_the_case_of_the_audit_is_put_back(world, home, capsys):
                  formula='=IF(EXACT(A1,"a b"),"AB","A B")')  # fmt: skip
     put(world, SimBook({"Log": {(0, 0): Cell(f"a{SPACE}b"), (0, 1): exact}}))
     review(world, home, capsys, HIDDEN)
-    world.decide("Approved")
+    world.decide("Approve")
     code, said = apply(capsys)
     assert code == 1 and "the result of a formula changed (Log!B1)" in said
     assert world.content[BOOK_ID].shows("Log", (0, 0)) == f"a{SPACE}b"
@@ -169,7 +170,7 @@ def test_a_rule_that_got_lost_with_the_rows_is_noticed(world, home, capsys, monk
     kept_rule = {"conditionalFormats": [{"ranges": [area(0, 1)]} | custom("=TRUE")]}
     put(world, SimBook({"Log": {(0, c): Cell("x") for c in range(6)}}, rows=10, **kept_rule))
     review(world, home, capsys, GRID)
-    world.decide("Approved")
+    world.decide("Approve")
     real = writing.edit
 
     def edit(*args):
@@ -187,7 +188,7 @@ def test_a_rule_that_got_lost_with_the_rows_is_noticed(world, home, capsys, monk
 def converted(world, home, capsys):
     add_office(world)
     review(world, home, capsys, GOOGLE)
-    world.decide("Approved")
+    world.decide("Approve")
 
 
 CHANGES = {
@@ -218,7 +219,7 @@ def test_a_problem_while_looking_after_a_write_does_not_end_the_matter(
 ):
     put(world, texts("a — b"))
     review(world, home, capsys)
-    world.decide("Approved")
+    world.decide("Approve")
     real, times = writing.load, iter([False, True])
 
     def load(*args):
@@ -237,7 +238,7 @@ def test_a_problem_while_looking_after_a_write_does_not_end_the_matter(
 def test_a_refusal_while_looking_after_a_write_is_no_failure(world, home, capsys):
     put(world, texts("a — b"))
     review(world, home, capsys)
-    world.decide("Approved")
+    world.decide("Approve")
     world.before["docs batch", DOC_ID] = lambda: world.fail.update(
         {("doc", DOC_ID): [http_error(400)]})  # fmt: skip
     code, _ = apply(capsys)
@@ -248,7 +249,7 @@ def test_a_text_is_only_put_back_over_the_text_that_was_written(world, home, cap
     count = Cell(lambda b: int(b.shows("Log", (0, 0)) == "Start — end"), formula="=COUNTIF(A1)")
     put(world, book(cells={(3, 3): count}))
     review(world, home, capsys)
-    world.decide("Approved", Operation="replace text")
+    world.decide("Approve", Operation="replace text")
     real = writing.undo_texts
 
     def undo(*args):
@@ -282,7 +283,8 @@ def test_a_conversion_that_vanishes_with_the_office_file_brings_that_back(
 def theirs(world):
     """A folder of someone else that this account can open."""
     world.metas["folder-Theirs"] = {
-        "id": "folder-Theirs", "name": "Theirs", "mimeType": drive.FOLDER, "ownedByMe": False}  # fmt: skip
+        "id": "folder-Theirs", "name": "Theirs", "mimeType": drive.FOLDER,
+        "ownedByMe": False}  # fmt: skip
     return "folder-Theirs"
 
 
@@ -348,7 +350,7 @@ MOVED = OUT | {"in a folder that left": lambda w: (
 def test_a_file_that_left_after_the_approval_is_not_changed(world, home, capsys, where):
     put(world, texts("a — b"))
     review(world, home, capsys)
-    world.decide("Approved")
+    world.decide("Approve")
     world.metas[DOC_ID] |= MOVED[where](world)
     code, said = apply(capsys)
     assert code == 1 and world.content[DOC_ID].text == "a — b\n", said
@@ -368,7 +370,11 @@ def test_what_an_earlier_version_learned_outside_is_forgotten(world, home, capsy
         info = json.loads(db.execute("SELECT value FROM info WHERE key = 'baseline'").fetchone()[0])
         info["files"] += 1
         db.execute("UPDATE info SET value = ? WHERE key = 'baseline'", (json.dumps(info),))
-        db.execute("PRAGMA user_version = 3")
+        info["facts_version"] = 5
+        db.execute("UPDATE info SET value = ? WHERE key = 'baseline'", (json.dumps(info),))
+    code, said = run(capsys, "check", "--all")
+    assert code == 2 and "learn --refresh" in said
+    assert run(capsys, "learn", "--refresh")[0] == 0
     said = run(capsys, "baseline")[1]
     assert "Baseline of 12 files" in said and "Papyrus" not in said
 
@@ -395,3 +401,13 @@ def test_only_one_way_to_number_a_series_is_the_usual_one(name):
 )
 def test_an_ordinary_number_belongs_to_the_title(name):
     assert "name numbering" not in name_facts(name)
+
+
+def test_a_rule_and_a_habit_do_not_compete_for_the_same_new_name(world, home, capsys):
+    """Both ask for "Report #4". That is one change of one file, not two files of one name."""
+    for n in range(20, 34):
+        world.add(f"document-of-a-series-{n}", f"Report #{n}", texts("fine"), "folder-Notes")
+    world.add("document-numbered-otherwise", "Report (4)", texts("fine"), "folder-Notes")
+    rows = review(world, home, capsys, rule("name numbering", 'forbidden = ["(1)"]\nuse = "#1"'))
+    (row,) = [r for r in rows if r["File"] == "Report (4)"]
+    assert (row["Operation"], row["Proposed"]) == ("rename the file", "Report #4")

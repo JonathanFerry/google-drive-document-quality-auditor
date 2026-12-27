@@ -17,10 +17,10 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any, ClassVar, NamedTuple
 
 from drivenorm.colors import from_google
-from drivenorm.normalize.words import TEXT_CHECKS, Change, changed, replacements
+from drivenorm.normalize.words import TEXT_CHECKS, Change, changed, instances, nth
 from drivenorm.readers import LONG_HEADING, gdoc, gslides
 from drivenorm.text import PATTERNS
 
@@ -51,6 +51,7 @@ class Spot:
     reason: str = ""
     count: int = 1
     content: str = ""  # what a rejection is remembered for
+    anchor: str = ""  # the end of a link that opens the file here, if Google has one
 
 
 def digest(data: Any) -> str:
@@ -140,6 +141,8 @@ def clashes(edits: Sequence[tuple[str, Edit]]) -> set[str]:
 
 
 UNSURE = "what belongs here is not certain enough for a program"
+# Work for a person of which each place is known.
+LISTED = frozenset({"placeholder", "long heading", "error cell"})
 MOST_PLACES = 2000  # characters
 MARK = "[…]"
 MONOSPACED = re.compile(r"\b(Mono|Code|Courier|Consolas|Inconsolata|Menlo|Monaco|Cousine)\b")
@@ -213,17 +216,20 @@ class Paragraph:
     normal: bool = True  # body text, not a heading
     look: bool = True  # is its look anyone's choice?
     fixed: str = ""  # why it cannot be changed
+    anchor: str = ""  # see Spot
 
 
 @dataclass
 class TextModel:
+    # What is still read of the style of a paragraph without words, where that is less.
+    BLANK: ClassVar[str] = ""
     boxes: dict[str, list[Unit]] = field(default_factory=dict)
     contexts: list[list[Json]] = field(default_factory=list)
     paragraphs: list[Paragraph] = field(default_factory=list)
     spacing: dict[str, Json] = field(default_factory=dict)  # "box start": paragraph style
     titles: dict[str, str] = field(default_factory=dict)  # of tabs
     # Headings without words: (box, start, end, where, what is in it, style, are there spaces)
-    blanks: list[tuple[str, int, int, str, str, str, bool]] = field(default_factory=list)
+    blanks: list[tuple[str, int, int, str, str, str, bool, str]] = field(default_factory=list)
     rest: Any = None  # everything that no edit touches
     revision: str = ""
     blocked: str = ""  # why nothing in this file can be changed
@@ -294,6 +300,8 @@ class TextModel:
             return list(self._tab_names(value, wanted))
         if check == "heading without text":
             return list(self._headings(value))
+        if check in LISTED:
+            return list(self._to_do(check, value))
         return self._looks(check, value, wanted)
 
     def _tab_names(self, value: str, wanted: str) -> Iterator[Spot]:
@@ -307,36 +315,50 @@ class TextModel:
             elif n:
                 why = "two tabs must not get the same name, and an earlier one could get this one"
             edits = () if why else (Edit("tab name", at, 0, 0, title, wanted),)
-            yield Spot(where, value, "" if why else wanted, edits, why, content=f"{n} {title}")
+            yield Spot(where, value, "" if why else wanted, edits, why, content=f"{n} {title}",
+                       anchor=f"?tab={at}" if at else "")  # fmt: skip
 
     def _headings(self, value: str) -> Iterator[Spot]:
-        for at, start, end, where, what, style, spaces in self.blanks:
+        for at, start, end, where, what, style, spaces, anchor in self.blanks:
             if what != value:
                 continue
             now = f"{what}, set as {style.replace('_', ' ').capitalize()}"
             if what == "typed line" or spaces:
                 why = f"its {'spaces' if spaces else 'characters'} would change their look with it"
-                yield Spot(where, now, "", (), why, content=now)
+                yield Spot(where, now, "", (), why, content=now, anchor=anchor)
                 continue
             edit = Edit("heading without text", at, start, end, style, "NORMAL_TEXT")
-            yield Spot(where, now, f"{what}, set as Normal text", (edit,), content=now)
+            yield Spot(where, now, f"{what}, set as Normal text", (edit,), content=now,
+                       anchor=anchor)  # fmt: skip
 
     def _texts(self, check: str, value: str, wanted: str) -> Iterator[Spot]:
         for p in self.paragraphs:
-            sure, unsure = replacements(check, value, wanted, p.text)
-            fine = [] if p.fixed else [c for c in sure if self._can_replace(p, c)]
-            if fine:
-                now, then = shown(*self._with_marks(p, fine))
-                edits = tuple(
-                    Edit("text", p.at, p.index[c.start], p.index[c.end - 1] + 1,
-                         p.text[c.start : c.end], c.new)
-                    for c in fine
-                )  # fmt: skip
-                yield Spot(p.where, now, then, edits, count=len(fine), content=p.text)
-            left = [c.start for c in sure if c not in fine] + [start for start, _ in unsure]
-            if left:
-                why = p.fixed or UNSURE
-                yield Spot(p.where, clipped(p.text, min(left)), "", (), why, len(left), p.text)
+            found = instances(check, value, wanted, p.text)
+            for n, (start, changes, key) in enumerate(found, 1):
+                where = nth(p.where, n, len(found))
+                if changes and not p.fixed and all(self._can_replace(p, c) for c in changes):
+                    now, then = shown(*self._with_marks(p, list(changes)))
+                    edits = tuple(
+                        Edit("text", p.at, p.index[c.start], p.index[c.end - 1] + 1,
+                             p.text[c.start : c.end], c.new)
+                        for c in changes
+                    )  # fmt: skip
+                    yield Spot(where, now, then, edits, content=key, anchor=p.anchor)
+                else:
+                    yield Spot(where, clipped(p.text, start), "", (), p.fixed or UNSURE,
+                               content=key, anchor=p.anchor)  # fmt: skip
+
+    def _to_do(self, check: str, value: str) -> Iterator[Spot]:
+        """Each place that has something for a person to put right."""
+        pattern = next((p for label, p in PATTERNS.get(check, []) if label == value), None)
+        for p in self.paragraphs:
+            if check == "long heading":
+                found = [0] if not p.normal and len(p.text) > LONG_HEADING else []
+            else:
+                found = [m.start() for m in pattern.finditer(p.text)] if pattern else []
+            for n, start in enumerate(found, 1):
+                yield Spot(nth(p.where, n, len(found)), clipped(p.text, start), "", (),
+                           "for you to say", content=f"{p.text}@{n}", anchor=p.anchor)  # fmt: skip
 
     @staticmethod
     def _with_marks(p: Paragraph, changes: list[Change]) -> tuple[str, list[Change]]:
@@ -363,46 +385,49 @@ class TextModel:
         return len(links) <= 1
 
     def _looks(self, check: str, value: str, wanted: str) -> list[Spot]:
-        edits: list[Edit] = []
-        places: list[str] = []
-        left: list[str] = []
-        text = first = ""
-        for p in self.paragraphs:
-            if check == "line spacing":
-                key = f"{p.at} {p.index[0]}"
-                if p.normal and self.spacing.get(key) and self._spacing(key) == value:
-                    end = p.index[-1] + units(p.text[-1])
-                    edits.append(Edit(check, p.at, p.index[0], end, value, wanted))
-                    places.append(p.where)
-                    text += p.text
-                    first = first or p.text
+        """Each stretch of text that looks like this, from where it starts to where another
+        look begins. A heading has no body text size, so it doesn't end a stretch of one."""
+        found: list[tuple[bool, list[tuple[Paragraph, Edit, str]]]] = []
+        page, going = "", False
+        for p, start, end, has in self._pieces(check):
+            if has is None and check in ("body text size", "line spacing"):
                 continue
-            for start, end in p.runs if p.look and not p.fixed else ():
-                if self.values(p, start).get(check) == value:
-                    if not wanted and self._still_colored(self.boxes[p.at][start], check, value):
-                        left.append(p.where)
-                        continue
-                    edits.append(Edit(check, p.at, start, end, value, wanted))
-                    places.append(p.where)
-                    text += "".join(u.char for u in self.boxes[p.at][start:end])
-                    first = first or text
+            if has != value:
+                going = False
+                continue
+            stuck = check != "line spacing" and not wanted and self._still_colored(
+                self.boxes[p.at][start], check, value)  # fmt: skip
+            if not going or page != self._page(p) or found[-1][0] != stuck:
+                found.append((stuck, []))
+            going, page = True, self._page(p)
+            text = "".join(u.char for u in self.boxes[p.at][start:end])
+            found[-1][1].append((p, Edit(check, p.at, start, end, value, wanted), text))
         spots = []
-        if edits:
-            where = _places(places) + starts(first)
-            spots.append(Spot(where, value, wanted, tuple(edits), count=len(edits),
-                              content=text))  # fmt: skip
-        if left:
-            why = "the color comes from the style of its paragraph"
-            spots.append(Spot(_places(left), value, "", (), why, len(left),
-                              f"{value} {left}"))  # fmt: skip
+        for stuck, pieces in found:
+            text = "".join(t for _, _, t in pieces)
+            first = "".join(t for p, _, t in pieces if p is pieces[0][0])
+            where = _places([p.where for p, _, _ in pieces]) + starts(first)
+            why = "the color comes from the style of its paragraph" if stuck else ""
+            spots.append(Spot(
+                where, value, "" if stuck else wanted, () if stuck else tuple(
+                    e for _, e, _ in pieces), why, len(pieces), text, pieces[0][0].anchor,
+            ))  # fmt: skip
         return spots
 
-    def matching(self, check: str, value: str) -> list[str]:
-        """Every text that has something for a person to put right."""
-        if check == "long heading":
-            return [p.text for p in self.paragraphs if not p.normal and len(p.text) > LONG_HEADING]
-        pattern = next((p for label, p in PATTERNS.get(check, []) if label == value), None)
-        return [p.text for p in self.paragraphs if pattern and pattern.search(p.text)]
+    def _pieces(self, check: str) -> Iterator[tuple[Paragraph, int, int, str | None]]:
+        """(paragraph, first position, last position, what it has for this check)"""
+        for p in self.paragraphs:
+            if check == "line spacing":
+                known = p.normal and bool(self.spacing.get(f"{p.at} {p.index[0]}"))
+                has = self._spacing(f"{p.at} {p.index[0]}") if known else None
+                yield p, p.index[0], p.index[-1] + units(p.text[-1]), has
+                continue
+            for start, end in p.runs if p.look and not p.fixed else ():
+                yield p, start, end, self.values(p, start).get(check)
+
+    def _page(self, p: Paragraph) -> str:
+        """What a stretch of one look does not go beyond."""
+        return p.at
 
     def _still_colored(self, unit: Unit, check: str, value: str) -> bool:
         """Without a color of its own, would the text still have one?"""
@@ -464,6 +489,13 @@ class TextModel:
             first = box[e.start]
             new = [u for c in e.after for u in (first._replace(char=c),)]
             box[e.start : e.end] = new
+        for p in self.paragraphs if self.BLANK else ():
+            mine = [e for e in moves if e.at == p.at and p.index[0] <= e.start <= p.index[-1]]
+            left = "".join(c for i, c in zip(p.index, p.text, strict=False)
+                           if not any(e.start <= i < e.end for e in mine))  # fmt: skip
+            if mine and not (left + "".join(e.after for e in mine)).strip():
+                key = f"{p.at} {p.index[0]}"
+                spacing[key] = {self.BLANK: spacing[key].get(self.BLANK, "NORMAL_TEXT")}
         looks: dict[tuple[str, int], str] = {}
 
         def seen(u: Unit) -> list[str]:
@@ -564,6 +596,7 @@ class Doc(TextModel):
 
     # Links to pictures change every half hour.
     PASSING = NO_POSITIONS | {"contentUri"}
+    BLANK = "namedStyleType"
 
     def __init__(self, doc: Json) -> None:
         super().__init__(revision=doc.get("revisionId", ""))
@@ -592,6 +625,7 @@ class Doc(TextModel):
             if "namedStyleType" in s
         }
         self._context: dict[str, int] = {}
+        self._here = f"?tab={tab_id}" if tab_id else ""  # and the last heading, further down
         self._content(tab.get("body", {}).get("content", []), f"{tab_id}|", prefix + "paragraph")
         for part in ("headers", "footers", "footnotes"):
             for n, (segment, section) in enumerate(tab.get(part, {}).items(), 1):
@@ -622,7 +656,9 @@ class Doc(TextModel):
             self._context[kind] = len(self.contexts)
             names = dict.fromkeys((kind, "NORMAL_TEXT"))
             self.contexts.append([self._named.get(n, {}).get("textStyle", {}) for n in names])
-        p = Paragraph(at, where, "", [], [], kind == "NORMAL_TEXT")
+        if style.get("headingId") and not generated and at.endswith("|"):
+            self._here = f"{self._here.partition('#')[0]}#heading={style['headingId']}"
+        p = Paragraph(at, where, "", [], [], kind == "NORMAL_TEXT", anchor=self._here)
         first = None
         for e in paragraph.get("elements", []):
             start, end = e.get("startIndex", 0), e.get("endIndex", 0)
@@ -647,7 +683,8 @@ class Doc(TextModel):
             if odd:
                 last = paragraph["elements"][-1].get("endIndex", first + 1)
                 spaces = bool(p.text.strip("\n")) and odd != "typed line"
-                self.blanks.append((at, first, last, where, odd, kind, spaces))
+                self.blanks.append((at, first, last, where, odd, kind, spaces,
+                                    self._here))  # fmt: skip
         if p.text.strip() and not generated:
             self.paragraphs.append(p)
 
@@ -723,6 +760,7 @@ class Deck(TextModel):
         self.markers: list[Any] = []
         for number, slide in enumerate(deck.get("slides", []), 1):
             where = f"slide {number}"
+            self._here = f"#slide=id.{slide.get('objectId', '')}"
             for n, element in enumerate(gslides._elements(slide.get("pageElements", [])), 1):
                 self._element(element, f"{where}, box {n}")
             page = slide.get("slideProperties", {}).get("notesPage", {})
@@ -757,7 +795,7 @@ class Deck(TextModel):
         if art.strip():
             self.paragraphs.append(
                 Paragraph(fid, f"{where}, word art", art, [], [], False, False,
-                          "word art cannot be changed by a program")
+                          "word art cannot be changed by a program", self._here)
             )  # fmt: skip
 
     def _text(self, text: Json, shape: Json, at: str, where: str, *, look: bool = True,
@@ -774,7 +812,8 @@ class Deck(TextModel):
                 context = len(self.contexts)
                 self.contexts.append(list(self._reader._inherited(shape, level)))
                 number += 1
-                p = Paragraph(at, f"{where}, paragraph {number}", "", [], [], False, look, fixed)
+                p = Paragraph(at, f"{where}, paragraph {number}", "", [], [], False, look, fixed,
+                              self._here)  # fmt: skip
                 self.paragraphs.append(p)
             elif "textRun" in e and p is not None:
                 run = e["textRun"]
@@ -783,6 +822,9 @@ class Deck(TextModel):
             else:
                 self.put_other(at, start, end, _without(e, self.PASSING))
         self.paragraphs = [p for p in self.paragraphs if p.text.strip()]
+
+    def _page(self, p: Paragraph) -> str:
+        return p.anchor
 
     @staticmethod
     def _color(color: str) -> Json:

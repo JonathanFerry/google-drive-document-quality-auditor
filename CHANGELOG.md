@@ -2,6 +2,38 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## 0.5.0 - 2026-12-27
+
+An independent audit of 0.4.0 found that some results could be called verified when they were not, and that the review Sheet was hard to use. This version repairs both. [Each defect with its test](docs/testing.md#defects-found-by-the-audit-of-040)
+
+### Changed
+- **The review Sheet has two tabs.** FINDINGS has one row for each instance, with six columns: File, Issue, Location, Why flagged, Proposed fix, Decision. FILES has one row for each file, where you can approve or reject what remains of it. The tab for groups is gone.
+- Two dashes in one sentence are two rows. Before, a paragraph was approved as a whole.
+- The choices are now Pending, Approve, Reject, Manual review and Done manually.
+- **Only files that belong to you and are in your own My Drive are read or changed.** Files in folders of other people, in shared drives or without a folder are left out. The option `--shared` is gone.
+- A plain number in a name, such as "Report 12", no longer counts as the number of a series, unless your rules name that way of numbering.
+- The package is called `google-drive-document-quality-auditor`, like the repository. The command is still `drivenorm`.
+
+### Added
+- "Series - #1" and "Series#1" are ways of numbering that a rule can name.
+- `link without underline`: links that do not look like Google's own. By hand.
+- The Location opens the tab, cell, slide or heading, where Google has a link for that.
+- A [plan](docs/live-test.md) and a script for a test against real Google, in an account of its own. The test has not been carried out.
+
+### Fixed
+- Formula results are compared exactly. A result may differ only if the approved change has to cause just that.
+- Rows and columns that a color rule or a filter still uses are not deleted, and all structures of a spreadsheet are compared afterwards.
+- A converted file is checked again in every case, also when an interrupted run goes on.
+- Owner, folder and state of a file are looked up again right before every single request that changes it.
+- An Office file that was saved while it was being converted is never put into the trash. If it disappears in the meantime, the converted file stays.
+- A line such as `Replace "#1" with "- 1" in names` no longer asks for plain numbers.
+- "Failed" now means that the file is certain to be as it was. If nobody can say, the row says "NOT VERIFIED".
+- A rule and a habit that asked for the same new name blocked each other.
+
+### You need to do something
+- Finish or give up an open review with 0.4.0 before you update (`drivenorm review --give-up`).
+- Run `drivenorm learn --refresh` once. The old baseline can hold files that are no longer looked at.
+
 ## 0.4.0 - 2026-12-27
 
 More of what a person can want from their files, found and where it is safe corrected. [What is covered, and how well](docs/requirements.md)

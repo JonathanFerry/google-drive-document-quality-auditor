@@ -16,6 +16,7 @@ One row for each kind of requirement a person can have about their files. "Rule"
 | Color of bullets | `bullet color` | Docs, Slides | yes | by hand | rule, learned | Google sets it only together with the text of the line |
 | Colors that nobody defined, or that belong to a theme | `unresolved color` | Google files | in part | by hand | heuristic | Seen: a theme color that is none of Google's, a theme color without a definition, and a color that is set to nothing. A color that is simply inherited is not reported, because that is the normal state of text. Docs gives theme colors as plain colors, so there they count as `text color` |
 | Link color | `link color` | all | yes | in Google files; the link stays | rule, learned | The blue of Google's menu is `#1155cc`. Without a rule, your most common color decides. In a cell only a link of the whole cell counts |
+| Links that do not look like Google's | `link without underline` | Google Docs, Slides | yes | by hand | rule | Google's own link is blue `#1155cc` and underlined. The color has a check of its own |
 | Conditional formatting | `conditional formatting color` | spreadsheets | yes | by hand | rule, learned | The rule is never removed or changed. What a color in it means is only known to you |
 
 ## Text
@@ -39,7 +40,7 @@ One row for each kind of requirement a person can have about their files. "Rule"
 |---|---|---|---|---|---|
 | X, yes/no, TRUE/FALSE, +/- that could be checkboxes | `yes/no text` | in part | yes, if one word means yes and at most one means no | heuristic | Only a column that holds nothing else. The cells keep their words, so formulas see no difference. By hand: two spellings, `+`, no heading above, words TRUE and FALSE, formulas, lists of choices, merged cells |
 | Errors | `error cell` | yes | by hand | rule, learned | Results such as `#REF!`, and the same as typed text, and a cell that only says ERROR |
-| Empty rows and columns after the data | `unused grid` | yes | yes, by deleting them | rule, learned | Gaps inside the data stay. A formula that shows nothing counts as used. By hand: if a color, note, rule, filter, table, pivot table, group, named or protected area, chart or formula reaches there, or if a formula could give another result with fewer rows. Results are compared afterwards. Not visible to a program: floating pictures, and other files that read this one |
+| Empty rows and columns after the data | `unused grid` | yes | yes, by deleting them | rule, learned | Gaps inside the data stay. A formula that shows nothing counts as used. By hand: if a color, note, rule for cells or colors, filter, table, pivot table, group, named or protected area, chart or formula reaches there, if a formula could give another result with fewer rows, or if the tab holds something the program does not know. Results and all these structures are compared afterwards. Not visible to a program: floating pictures, and other files that read this one |
 | Row height | `row height` | yes | yes | rule, learned | Google does not say what the normal height of a tab is. With a rule that allows 20 and 21 px, the untouched rows of the tab decide, and if they don't, it is by hand |
 | Columns narrower than their heading | `narrow column` | in part | yes, wider only | heuristic | The heading is the first row with two texts or more. Google does not tell how wide a text is, so the width is estimated. A heading that runs on over empty cells is not cut |
 | Notes of the Excel import | `import note` | yes | yes, only that sentence | rule, learned | Your own words in the note stay. If the end of the sentence is not clear, it is by hand |
@@ -49,7 +50,7 @@ One row for each kind of requirement a person can have about their files. "Rule"
 
 | Requirement | Check | Detected | Corrected | Basis | Limits and wrong guesses |
 |---|---|---|---|---|---|
-| Your way of naming | `name style`, `name separator`, `name numbering`, `dash in name` | yes | yes | rule, or learned from each folder | `learn_since` leaves old files out of what is learned. "Boeing 737" is not taken for number 737 of a series without your rule |
+| Your way of naming | `name style`, `name separator`, `name numbering`, `dash in name` | yes | yes | rule, or learned from each folder | `learn_since` leaves old files out of what is learned. "Report 12" and "Boeing 737" are not taken for numbers of a series, unless your rule names that way of numbering. Known ways: `#1`, `- #1`, `- 1`, `(1)`, and `#1` without a space before it |
 | Unusual marks: `*`, [TBD], (TBI), Copy of, draft | `name marker` | yes | signs and tags such as [TBD] yes. Words, and tags that can belong to a title such as (USA), by hand | learned, or a rule | No mark is wrong by itself. It is reported if few of your files have it |
 | Extra spaces, Office extensions | `name spacing`, `name extension` | yes | yes | learned, rule | |
 | Place and duplicates | `location`, `duplicate name` | yes | place yes, duplicates by hand | rule, learned | |
@@ -64,6 +65,8 @@ One row for each kind of requirement a person can have about their files. "Rule"
 | Spreadsheets | [cells.py](../drivenorm/readers/cells.py), [gsheet.py](../drivenorm/readers/gsheet.py), [book.py](../drivenorm/normalize/book.py) | `test_files`, `test_requirements` |
 | Colors | [colors.py](../drivenorm/colors.py) | `test_requirements` |
 | Rules and their contradictions | [rules.py](../drivenorm/rules.py), [conflicts.py](../drivenorm/conflicts.py) | `test_third_audit`, `test_requirements` |
+
+Whose files are looked at, how instances are decided one by one, and what a formula may give afterwards is tested in `test_fifth_audit` and `test_normalize`.
 
 In `test_requirements`, each correction goes through the same four tests: `test_what_keeps_to_the_rule_is_not_mentioned`, `test_what_breaks_it_is_found_with_this_proposal`, `test_approved_it_is_changed_and_checked` and `test_rejected_it_stays_and_is_not_proposed_again`. The tests after them hold the exceptions. All of it runs against a simulated Google. [What that can't show](testing.md#what-the-tests-cant-show)
 

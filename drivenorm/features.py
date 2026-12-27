@@ -30,7 +30,7 @@ HABIT = {
     "tab name": "Name of a document's only tab",
     "several tab names": "Name of each tab of a document with more than one",
     "name separator": "How a file name splits category and title",
-    "name numbering": "How numbered files are written: #1, - 1, (1) or 1",
+    "name numbering": "How numbered files are written: #1, - 1, - #1, (1) or #1 without a space",
     "dash in name": "Dashes in file names",
 }
 PRESENCE = {
@@ -42,6 +42,7 @@ PRESENCE = {
     "separator": "Dividing lines made of borders, empty tables or typed characters",
     "typed bullet": "Bullets typed by hand at the start of a line, such as • or -",
     "unresolved color": "Text or cells with a theme color that is not one of Google's, or none",
+    "link without underline": "Links that lack the underline that Google gives them",
     "yes/no text": "Columns of X, yes, no, + or - that could be checkboxes",
     "error cell": "Cells that show an error, or say ERROR or #REF!",
     "narrow column": "Columns that are narrower than their heading",
@@ -76,6 +77,7 @@ KINDS_WITH = {
     "separator": ("doc",),
     "typed bullet": ("doc", "slide"),
     "bullet": ("doc", "slide"),
+    "link without underline": ("doc", "slide"),
     "bullet color": ("doc", "slide"),
     "highlight color": ("doc", "slide"),
     **dict.fromkeys(
@@ -99,6 +101,7 @@ NAME_CHECKS = frozenset({"dash in name", *(f for f in FEATURES if f.startswith("
 GOOGLE_ONLY = frozenset({
     "tab name", "several tab names", "name extension", "unused grid", "narrow column",
     "import comment", "heading without text", "separator", "bullet color", "unresolved color",
+    "link without underline",
 })  # fmt: skip
 # These are read from the name, so a file that was read in part still shows them.
 NAME_PRESENCE = frozenset({"name extension", "name marker", "name spacing"})

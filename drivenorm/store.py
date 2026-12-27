@@ -24,7 +24,7 @@ from drivenorm.files import private_folder
 
 # Raise this when a reader starts to collect something else: every file is read
 # again, and a baseline from another version is refused.
-FACTS_VERSION = 5
+FACTS_VERSION = 7
 SCHEMA_VERSION = 3
 
 FILES_TABLE = (
@@ -313,6 +313,19 @@ class Store:
     def baseline(self) -> list[FileFacts]:
         rows = self.db.execute("SELECT facts FROM baseline ORDER BY path, id")
         return [_facts(row[0]) for row in rows]
+
+    def leave_out(self, ids: Iterable[str]) -> None:
+        """Files that are not the tool's business any more say nothing about what is normal."""
+        with self.db:
+            held = {row[0] for row in self.db.execute("SELECT id FROM baseline")} & set(ids)
+            if not held:
+                return
+            self.db.executemany("DELETE FROM baseline WHERE id = ?", [(i,) for i in held])
+            info = _loaded(self._get("baseline") or "{}")
+            said = f"{info['baseline_id']} without {sorted(held)}"
+            info["baseline_id"] = hashlib.sha256(said.encode()).hexdigest()[:12]
+            info["files"] -= len(held)
+            self._set("baseline", json.dumps(info))
 
     # -- reports made by this tool -----------------------------------------------
 

@@ -47,7 +47,7 @@ stateDiagram-v2
 
 **The facts are dropped the moment a file becomes stale**, in the same transaction that takes over the new file list. If reading it again then fails, the report says "not checked". It cannot show the old findings as if they were current.
 
-Facts are reused only if all of these are the same: the file's modification time, its path, the folders it is in, the extraction version, and for spreadsheets the row limit. The current code has extraction version 5.
+Facts are reused only if all of these are the same: the file's modification time, its path, the folders it is in, the extraction version, and for spreadsheets the row limit. The current code has extraction version 7.
 
 ## The baseline
 
@@ -113,7 +113,15 @@ So after a crash there are three cases. The file has the first fingerprint: noth
 
 **Own changes move the others along.** If two of five changes in a file are approved today, the other three stay valid. Their positions are shifted, and their fingerprint becomes that of the new state. Only the tool's own verified edits do that.
 
-**Conversion** has three saved states: staged (discard and start over), verified (go on), finished. The Office file is trashed only from the second.
+**Which files may be touched** is decided in one place, `Drive.why_outside`: the file belongs to the account, and its folders lead to the top of that account's My Drive. The scan, links, the review and `apply` all ask it, and `apply` asks again right before it writes.
+
+**What a formula may give** is worked out before writing. If the approved text is all that a formula passes on, its new result is known, and it has to be exactly that. Every other result has to stay exactly as it was. A formula whose result cannot be foretold and changes means "not verified".
+
+**Conversion** has these saved states: staged (discard and start over), verified (go on), trashing, finished. The Office file is trashed only after the second, and the new file is compared once more right before. The IDs of both files are recorded from the start. If a conversion is dropped, they stay in the history.
+
+**Failed or not verified.** An error before anything was sent, or a refusal by Google, is "failed": the file is as it was. If a request may have arrived, the file is read. If it matches neither the state before nor the one that was foretold, the outcome is "not verified", and nothing is tried again by itself.
+
+**The review Sheet** shows FINDINGS and FILES. A hidden column holds the ID of each row, and a hidden tab the ID of the review. Everything else (revisions, fingerprints, edits, history) is only in the ledger on the computer. When decisions are read, each row has to say what the ledger says, apart from the status in front of a fix.
 
 ## Errors from Google
 

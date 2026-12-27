@@ -6,7 +6,7 @@
 flowchart TD
     A[review<br>reads the files] --> B[Proposals, saved<br>on your computer]
     B --> C[Temporary Google Sheet]
-    C --> D{{You decide<br>each change or group}}
+    C --> D{{You decide each instance,<br>or a whole file}}
     D --> E[preview<br>shows what would happen]
     E --> F{{You run apply<br>with the preview's code}}
     F --> G{File still as<br>it was proposed?}
@@ -15,7 +15,7 @@ flowchart TD
     G -->|yes| I[Change it in place]
     I --> J{Read again:<br>exactly as expected?}
     J -->|yes| K[applied and verified]
-    J -->|no| L[failed: said in the Sheet]
+    J -->|no| L[not verified:<br>said in the Sheet]
     K --> M{Everything<br>settled?}
     M -->|yes| N[Sheet goes to the trash]
     M -->|no| C
@@ -27,7 +27,7 @@ The six-sided boxes are yours. No other step can stand in for them.
 
 ```bash
 drivenorm learn                                  # once: what is normal in your Drive
-drivenorm review --all                           # or a link, or --folder PATH
+drivenorm review --folder "My Folder"            # or a link, or --all
 #   decide in the Sheet it links to
 drivenorm preview                                # changes nothing, and gives a code
 drivenorm login client_secret.json --write       # once, before the first apply
@@ -35,25 +35,40 @@ drivenorm apply --confirm CODE
 ```
 
 - `review --rules-only` leaves out what is merely unusual and proposes only what your own rules ask.
-- `review --renew` proposes anew what is out of date, failed or in conflict. New rows start undecided.
+- `review --renew` proposes anew what is out of date, failed, not verified or in conflict. New rows start undecided.
 - `review --give-up` drops the review and its Sheet. Your files stay as they are.
 - `history` lists what was done to which file, and the new ID of each converted file.
 
 ## Deciding
 
-The tab Changes has one row for each change: the file, the value now, the proposed value, the place, how many places, the evidence, and whether your rule or the baseline asks for it.
+![The review Sheet for two made-up files](images/review-sheet.svg)
+
+**Take one folder at a time.** One row for each instance adds up: a colorful spreadsheet can have thousands of colored areas, and each is a row. FILES decides all rows of a file at once.
+
+The tab **FINDINGS** has one row for each instance. Two dashes in one sentence are two rows. A stretch of text in another font is one row, also if it runs over several paragraphs.
+
+| Column | Says |
+|---|---|
+| File | The name, as a link. If two files have the same name, also the folder |
+| Issue | What it is, and which one of how many in this file |
+| Location | Where, with the first words. The link opens the tab, cell, slide or heading. Google Docs has no link to a paragraph, and the tool does not put bookmarks into your files to get one |
+| Why flagged | Your rule, or what your other files do, with the numbers |
+| Proposed fix | Exactly what is there and what would be, with anything you should know. After `apply` it starts with the outcome, such as [Applied and verified] |
+| Decision | Your choice |
 
 | Choice | Meaning |
 |---|---|
-| Approved | Make exactly this change. |
-| Rejected | Leave it, and don't propose it again. |
-| Later | Not now. It stays open, even when its group is approved. |
-| Done by hand | You did it yourself. The file is read to check that this very place is no longer as it was. If you also reworded another place that you had rejected, it can be taken for this one. Then choose Rejected. |
-| *(empty)* | Not decided. This is never an approval. |
+| Pending | Not decided. This is never an approval. |
+| Approve | Make exactly this change. It is missing where a program can't make it. |
+| Reject | Leave it, and don't propose it again. |
+| Manual review | Not now. It stays open, whatever is decided for the file. |
+| Done manually | You did it yourself. The file is read to check that this very place is no longer as it was. If you also reworded another place that you had rejected, it can be taken for this one. Then choose Reject. |
 
-The tab Groups decides all changes of one kind, or of one file, at once. A decision about a single change comes first. If two groups say different things about a change, it stays undecided.
+The tab **FILES** has one row for each file: how many findings, how many of them are unresolved, and a decision for all that are still Pending. **Approve remaining** and **Reject remaining** never change a decision that you made in FINDINGS. Approve remaining leaves out what needs a look of its own: converting an Office file, deleting empty rows and columns, making checkboxes, and what only you can do. If the file gets new proposals, its decision goes back to Pending.
 
-**The Sheet is only a form.** What a change is and does is read from your computer, never from the Sheet. A row in which anything but the decision was edited, or that is missing or there twice with different answers, counts as undecided, and `preview` says so. You can sort and filter.
+A row that says Approve without [Applied and verified] has not been applied. The program writes in front of the fix and never in the column Decision, so a row that was decided in FILES still says Pending there. What was rejected through FILES stays rejected until you choose something else in its own row.
+
+**The Sheet is only a form.** What a change is and does is read from your computer, never from the Sheet. A row in which anything but the decision was edited, or that is missing or there twice with different answers, counts as undecided, and `preview` says so. You can sort and filter. Hidden are a column with the ID of each row, and a tab with help and the ID of the review.
 
 **An approval is for one change.** Its ID is made from the file, the file's content at that time, the places, the old value and the new one. If any of these differs, it is another change with another ID.
 
@@ -79,9 +94,9 @@ File name and folder are also changed for Word, Excel and PowerPoint files. Thei
 
 ## What it leaves to you
 
-These get a row too, with the reason. Choose "Done by hand" or "Rejected".
+These get a row too, with the reason. Choose "Done manually" or "Reject".
 
-- Placeholders, error cells, long headings, duplicate files, bullets, dividing lines, theme colors, comments of an Excel import, colors in conditional formatting. What belongs there is yours to know, or Google's interface has no safe way to set it.
+- Placeholders, error cells, long headings, duplicate files, bullets, links without an underline, dividing lines, theme colors, comments of an Excel import, colors in conditional formatting. What belongs there is yours to know, or Google's interface has no safe way to set it.
 - Columns of answers that mix spellings or hold formulas, and empty rows that a formula, filter, chart or named area still uses. [Each check and its limits](requirements.md)
 - A rule that allows several values, or only says what not to use.
 - Text where the right replacement is not certain. "closed—shut" becomes "closed - shut". A dash with a space on one side only, a minus sign in a formula, or an apostrophe at the start of a word is not guessed at.
@@ -92,7 +107,7 @@ These get a row too, with the reason. Choose "Done by hand" or "Rejected".
 - Rows whose text would no longer fit.
 - A new name that another file in the folder has.
 - A move from or to a shared folder, because a file takes over who can open it.
-- Files that are locked or belong to someone else.
+- Files that are locked. Files that belong to someone else, or that are not in your own My Drive, are not even proposed.
 
 A file that you share can be changed, and its row says that others will see it.
 
@@ -104,7 +119,9 @@ A file that you share can be changed, and its row says that others will see it.
 4. The file is read once more and compared with step 2: its text, formatting, structure, formulas and open comments. Only then is a change **applied and verified**.
 5. If the answer gets lost, or the computer stops, the next run looks at the file first. It never makes a change twice.
 
-In Sheets, a formula that looks up or compares a changed text can give another result. Then the text is put back, unless someone has typed there in the meantime, and the change has failed.
+**Failed** means that nothing was changed. If a change may have been made and the file is not what it should be, the row says **NOT VERIFIED** and what to look at. Neither counts as settled.
+
+In Sheets, the result of every formula is compared exactly, spaces, upper case, type and errors included. One may only differ if the approved change has to cause just that, such as `=A1` where A1 was changed. If any other result is different, the text is put back, unless someone has typed there in the meantime, and the change is not called done.
 
 Two changes in one place are a **conflict**, and neither is made. Only one `review` or `apply` runs at a time.
 
@@ -116,7 +133,7 @@ Your Drive's habit can be Google files. Then each Word, Excel or PowerPoint file
 2. Google makes a Google file from it, next to it. Its name starts with "CONVERTING - " until it is finished.
 3. The two are compared. Word: text, headings, lists, tables, links, fonts, sizes, colors, bold and the like, and alignment. Excel: tabs, values, formulas, number formats, merged cells, frozen rows, fonts and colors. PowerPoint: text, links, fonts and highlights. A color that comes from the theme of an Office file only has to arrive as some color, because Google has no such themes.
 4. Your approved changes are made in the new file and checked. Fonts, sizes and highlights are then changed everywhere in the file, and the row says so. For other looks, review the new file again.
-5. The Office file is read once more. If it is still the same, it goes to the trash, and the new file gets its name.
+5. Both files are read once more, also when an interrupted run goes on: is the new one still yours, in the same folder, of the right type and exactly as checked, and is the Office file unchanged? Only then does the Office file go to the trash, and the new one gets its name.
 
 If anything fails before step 5, the new file goes to the trash and the Office file stays. If the run is cut off, the next one goes on or starts over, and never leaves two finished files. If someone has worked in the unfinished file, or it can't be compared, both are kept and you are told. The one you keep needs a name without "CONVERTING": until then the tool passes over it.
 
@@ -140,10 +157,10 @@ For a file that is meant to look different, an [exemption](../examples/rules.tom
 
 It is moved to the trash when all of this is true:
 
-- Every row is applied and verified, rejected, done by hand and checked, or replaced by a newer row.
+- Every row is applied and verified, rejected, done manually and checked, or replaced by a newer row.
 - All of that is saved on your computer.
 - The decisions, read once more, are still the same.
-- The file with that ID is yours, carries this review's mark and has the three tabs it was made with.
+- The file with that ID is yours, carries this review's mark and has the tabs it was made with.
 
 If one row is undecided, put off, failed or out of date, the Sheet stays. If you added a tab, it stays too.
 
@@ -162,8 +179,8 @@ While a review is open, the old and new values are in the Sheet and on your comp
 
 ## Limits
 
-- **It has not changed a real Google file yet.** Everything here was tested against a simulated Google that follows Google's documentation. Try it on a few unimportant files first. [What the tests can't show](testing.md#what-the-tests-cant-show)
-- Google Sheets has no way to refuse an edit because the file changed a moment ago. The cells that get another text are read once more right before. If someone types into such a cell in the split second after that, what they typed is lost, and only the version history has it. If they type in any other cell, it is kept, and the change is called failed although it may have been made.
+- **It has not changed a real Google file yet.** Everything here was tested against a simulated Google that follows Google's documentation. Try it on a few unimportant files first. [What the tests can't show](testing.md#what-the-tests-cant-show), and [the plan for a real test](live-test.md)
+- Google Sheets has no way to refuse an edit because the file changed a moment ago. The cells that get another text are read once more right before. If someone types into such a cell in the split second after that, what they typed is lost, and only the version history has it. If they type in any other cell, it is kept, and the change is called not verified. Putting a text back has the same gap of a split second. A formula in a tab that was not read to its end can't be compared, so texts in such a file are by hand until you raise `--max-rows`. Don't work in a spreadsheet while `apply` runs.
 - The whole file is compared, but not everything in it is visible to a program: page layout and the look of line ends are not.
 - The trash is Google's. If you empty it, or after 30 days, an Office file is gone.
 - It is a personal tool. It has not been validated for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).

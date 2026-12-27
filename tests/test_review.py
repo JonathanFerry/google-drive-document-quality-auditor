@@ -317,9 +317,9 @@ def test_a_file_in_someone_elses_folder_is_not_at_the_top(google, capsys):
     google.add("document-at-top", "Plan", doc_json("One - two."))
     said = run(capsys, "check", "--all")[1]
     assert said.count("location: the top of the Drive") == 1
-    assert "(outside My Drive)/Team Records/Plan" not in said  # nothing is unusual about it
-    said = run(capsys, "check", "--folder", "(outside My Drive)")[1]
-    assert "3 files checked" in said
+    assert "3 files of yours are not in your own My Drive" in said
+    assert "Team Records" not in said
+    assert run(capsys, "check", "--folder", "(outside My Drive)")[0] == 2
 
 
 # --- reports in Google Sheets ---

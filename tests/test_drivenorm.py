@@ -69,7 +69,7 @@ def test_text_checks_tell_similar_characters_apart():
         ("Report #12", "Title #1"),
         ("Report - 12", "Title - 1"),
         ("Report (12)", "Title (1)"),
-        ("Report 12", "Title 1"),
+        ("Report 12", "Title"),  # an ordinary number, not a way to number a series
         ("Notes: Report #2", "Category: Title #1"),
         ("Notes - Week One", "Category - Title"),
         ("Budget 2025", "Title"),
@@ -486,7 +486,7 @@ WISHES = [
     ("Replace \"->\" & \"=>\" w/ arrows", "arrow: never typed ->; arrow: never typed =>"),
     ("Remove [TBD] [TBI]", "placeholder: never [TBD] or [TBI]"),
     ("Replace \"(#)\" titles w/ \" - #\"", "name numbering: never (1)"),
-    ("Replace \" - #\" titles w/ \" #\"", "name numbering: never - 1"),
+    ("Replace \" - #\" titles w/ \" #\"", "name numbering: never - 1 or - #1"),
     ("Change Arimo font", "font: never Arimo"),
     ("Remove file extensions", "name extension: none"),
     ("Remove hidden characters from GDocs", "hidden character in Docs: none"),

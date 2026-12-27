@@ -209,7 +209,8 @@ def test_every_check_is_in_the_benchmark_for_rules():
     """No rule can be about the first two. The others came after the held-out set was locked,
     and are only in test_requirements. The documents say so."""
     later = {"several tab names", "heading without text", "separator", "typed bullet",
-             "unresolved color", "narrow column", "import comment", "bullet color"}  # fmt: skip
+             "unresolved color", "narrow column", "import comment", "bullet color",
+             "link without underline"}  # fmt: skip
     known = set(rules_corpus.FAMILIES)
     assert known == set(CHECKS) - {"file format", "duplicate name"} - later
     assert all(f"`{name}`" in text("docs/validation.md") for name in later)
@@ -221,6 +222,21 @@ def test_versions_agree():
     assert project["version"] == version
     assert f"version: {version}" in text("CITATION.cff")
     assert f"## {version}" in text("CHANGELOG.md")
+    assert f"badge/release-v{version}-" in text("README.md")
+
+
+def test_the_names_agree():
+    name = "google-drive-document-quality-auditor"
+    assert text("README.md").startswith(f"# {name}\n") and text("NOTICE").startswith(name)
+    assert tomllib.loads(text("pyproject.toml"))["project"]["name"] == name
+    assert f'title: "{name}"' in text("CITATION.cff")
+
+
+def test_the_supported_versions_agree():
+    """The badge says what CI runs."""
+    versions = re.findall(r"\d\.\d\d", re.search(r"badge/python-(\S+)-blue", text("README.md"))[1])
+    ran = re.search(r"python-version: \[(.*?)\]", text(".github/workflows/tests.yml"))[1]
+    assert versions == re.findall(r"\d\.\d\d", ran)
 
 
 def test_every_link_between_the_documents_leads_somewhere():

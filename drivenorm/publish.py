@@ -15,7 +15,7 @@ a time and looks before it makes one, but two computers can both look and find n
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from googleapiclient.errors import HttpError
@@ -61,6 +61,7 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
     remember(report["id"])
     try:
         fill(drive, report["id"], tabs, font)
+        _hide(drive, report["id"], DETAILS)
         body = {"name": title, "properties": {STATE_KEY: "complete"}}
         drive.execute(drive.drive.files().update(fileId=report["id"], body=body, fields="id"))
     except HttpError as error:
@@ -69,6 +70,21 @@ def publish(drive: Drive, audit: Audit, title: str, font: str, remember: Callabl
             f"'{report['name']}'. Run the same check again to finish it"
         ) from error
     return str(report["webViewLink"]), True
+
+
+DETAILS = ("Coverage", "About")  # they are in the Sheet, for when somebody asks
+
+
+def _hide(drive: Drive, fid: str, titles: Sequence[str]) -> None:
+    api = drive.sheets.spreadsheets()
+    book = drive.execute(api.get(spreadsheetId=fid, fields="sheets.properties(sheetId,title)"))
+    requests = [
+        {"updateSheetProperties": {
+            "properties": {"sheetId": s["properties"]["sheetId"], "hidden": True},
+            "fields": "hidden"}}
+        for s in book["sheets"] if s["properties"]["title"] in titles
+    ]  # fmt: skip
+    drive.execute(api.batchUpdate(spreadsheetId=fid, body={"requests": requests}))
 
 
 def find(drive: Drive, report_id: str) -> list[dict[str, Any]]:
@@ -180,7 +196,7 @@ def fill(drive: Drive, fid: str, tabs: dict[str, Rows], font: str) -> None:
                     body={"values": rows[start : start + BATCH]},
                 )
             )
-        if trimmed(stored(drive, fid, title) or []) != trimmed(rows):
+        if trimmed(stored(drive, fid, title) or []) != trimmed([[*map(str, r)] for r in rows]):
             raise DriveError(
                 f"The report's tab '{title}' is not what was sent. "
                 "Run the same check again to finish it"

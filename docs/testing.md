@@ -21,9 +21,10 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | The words | What findings and summaries claim, letter by letter | `test_wording` |
 | Changing files | A second stand-in keeps documents as letters with a look each, carries out Google's requests by its own rules, and refuses wrong positions and versions ([workspace.py](../tests/workspace.py)). On 180 made-up files, what the tool expects and what that stand-in makes of its requests have to be the same, letter by letter | `test_edits` |
 | The way from review to apply | Every step cut off, lost replies, files changed at the worst moment, edited Sheets, two runs at once, wrong permissions | `test_normalize`, `test_files` |
-| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review` |
+| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review`, `test_fifth_audit`, `test_sixth_review`, `test_sixth_writes` |
 | Each kind of requirement | Kept to, broken, approved, rejected, and the exceptions. [What is covered](requirements.md) | `test_requirements` |
 | Replacing characters | What becomes what, and what is left alone because it may mean something else | `test_words` |
+| The plan for real Google | Carried out in the simulation, to see that its script and its steps work | `test_live_plan` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
 To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 142 of 160. Some of the remaining changes make no difference to any result.
@@ -33,11 +34,44 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 ## What the tests can't show
 
 - **Google itself.** The fake Drive answers the way Google's documentation and earlier real runs say. Reading was also tried on a real Drive of about 1,100 files. Writing the report as a Google Sheet was tried once on that Drive, and every row arrived. Lost replies and interruptions while writing have only been tested against the fake.
-- **Whether a real Google file comes out right.** `apply` has never been run against Google. That needs a separate Google account with files that may be damaged. The stand-in follows Google's documentation, and Google does things that are not in it. If it does something unexpected, the comparison after writing should notice, but that too has only been tested with the stand-in.
+- **Whether a real Google file comes out right.** `apply` has never been run against Google. That needs a separate Google account with files that may be damaged. [The plan for it](live-test.md) is ready. The stand-in follows Google's documentation, and Google does things that are not in it. If it does something unexpected, the comparison after writing should notice, but that too has only been tested with the stand-in.
 - **How often it is right on real files.** See [validation](validation.md) for made-up ones.
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by three reviews of 0.5.0
+
+Before the release, two reviewers (AI agents that did not take part in writing the code) tried to break this version, and a third one examined the repairs. They confirmed more than 30 defects by running them. All are repaired: each has a test in `test_sixth_review` or `test_sixth_writes`, or was a matter of words in the Sheet or in the plan for the live test. The gravest:
+
+| Defect | Tests |
+|---|---|
+| If the Sheet was sorted while outcomes were written, "Approve" could land in another row. The program no longer writes in the column Decision | `test_the_program_never_writes_a_decision` |
+| An edited row was put right and then counted as approved | `test_a_changed_text_is_never_put_right_and_then_used` |
+| A Word file with work done in the last seconds could go to the trash | `test_an_office_file_with_new_work_does_not_go`, `test_an_office_file_saved_in_the_last_split_second_comes_back` |
+| If the person put the Office file into the trash during a conversion, the converted file could go there too | `test_the_only_copy_is_never_thrown_away` |
+| Results of formulas were not compared: after an interruption, below the row limit, or if a clock depends on the text | `test_a_resumed_conversion_looks_at_the_results_of_formulas_again`, `test_a_formula_below_the_row_limit_could_notice_a_change`, `test_a_clock_is_only_excused_if_it_does_not_depend_on_the_change` |
+| Rows could go that a formula names or fills | `test_the_name_of_a_tab_can_have_quotation_marks`, `test_which_formulas_can_fill_more_than_their_own_cell` |
+| Following a long chain of formulas took minutes, and the seal of a converted file held what only a clock had changed | `test_a_long_chain_of_formulas_is_followed_quickly`, `test_what_follows_from_a_clock_is_no_part_of_the_seal` |
+| Owner and folder were looked up once, and not again right before writing or before a second attempt | `test_a_document_that_moves_out_while_it_is_read_is_not_changed`, `test_the_owner_is_looked_up_before_a_second_attempt_too`, `test_a_new_name_from_the_person_is_not_overwritten` |
+
+## Defects found by the audit of 0.4.0
+
+The tests were written first: 47 of them failed on version 0.4.0.
+
+| Defect | Tests |
+|---|---|
+| The result of a formula was compared without regard to spaces and dashes, so `=IF(A1="a - b",...)` could give something else and still be called verified. The same for results in the formula's own text, lookups and errors | `test_a_formula_that_answers_differently_is_never_taken_for_the_change`, `test_the_case_of_the_audit_is_put_back` |
+| Empty rows could be deleted although a color rule or a filter used them, and only cells were compared afterwards | `test_rows_that_something_needs_are_never_deleted`, `test_a_rule_that_got_lost_with_the_rows_is_noticed` |
+| When an interrupted conversion went on, the new file was not checked again | `test_a_resumed_conversion_checks_the_new_file_again`, `test_a_conversion_that_vanishes_with_the_office_file_brings_that_back` |
+| "Failed" was also said when the change may have been made | `test_a_refusal_while_looking_after_a_write_is_no_failure`, `test_a_problem_while_looking_after_a_write_does_not_end_the_matter` |
+| Files in folders of other people were in the baseline and could be changed. A link and `--shared` led to any file | `test_a_file_outside_counts_nowhere`, `test_there_is_no_way_around_the_limit`, `test_a_shortcut_counts_as_the_file_it_leads_to`, `test_a_file_that_left_after_the_approval_is_not_changed` |
+| A paragraph with two dashes could only be approved as a whole | `test_one_place_in_a_paragraph_is_approved_and_the_other_rejected`, `test_one_place_is_approved_after_the_other_was_applied` |
+| The Sheet had four tabs and 15 columns | `test_the_sheet_shows_two_tabs_and_six_columns`, `test_a_file_decides_what_is_pending_and_an_own_decision_comes_first`, `test_the_sheet_tells_approved_from_applied` |
+| A decision for a group also approved a conversion | `test_a_conversion_is_not_approved_with_the_rest_of_its_file` |
+| "Exam: Unit 1" and "Report 12" were taken for numbers of a series, and "Series - #1" and "Series#1" were not seen | `test_only_one_way_to_number_a_series_is_the_usual_one`, `test_an_ordinary_number_belongs_to_the_title` |
+
+The rehearsal of the plan for real Google found one more: a rule and a habit that asked for the same new name were taken for two files of one name (`test_a_rule_and_a_habit_do_not_compete_for_the_same_new_name`).
 
 ## Defects found by two reviews of 0.4.0
 
@@ -115,7 +149,7 @@ Each was reproduced first: 42 of the 52 cases in `test_audit_regressions` failed
 | Correct bullets on level 2 were called unusual | all levels were one habit | `test_each_bullet_level_has_its_own_habit`, `test_a_correct_second_level_is_not_called_unusual` |
 | Wrong settings and rules that could never match were accepted | little was checked | `test_wrong_settings_and_rules_are_refused`, `test_max_rows_must_be_a_whole_number_above_zero` |
 | A second Google account saw the first one's baseline | one database for all | `test_another_account_does_not_see_the_first_ones_baseline` |
-| A link to someone else's file was read without a word | ownership was checked only in scans | `test_a_link_to_someone_elses_file_needs_a_clear_yes` |
+| A link to someone else's file was read without a word | ownership was checked only in scans | `test_a_link_to_someone_elses_file_is_refused` |
 | A partly understood list replaced the rules in use | saving did not depend on it | `test_a_list_that_is_partly_understood_does_not_replace_rules`, `test_a_new_list_keeps_settings_and_exemptions` |
 | Reports became part of the Drive they describe | they looked like any spreadsheet | `test_reports_do_not_become_part_of_the_drive_they_describe` |
 | A lost reply led to two reports, and a cut-off report looked finished | nothing marked a report or its state | `test_a_report_whose_creation_reply_is_lost_is_not_made_twice`, `test_an_interrupted_report_says_so_and_is_finished_later`, `test_the_same_report_is_not_saved_twice` |

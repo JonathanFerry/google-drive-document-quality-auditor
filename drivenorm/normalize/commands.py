@@ -11,28 +11,27 @@ from typing import TYPE_CHECKING
 
 from drivenorm.audit import run_audit
 from drivenorm.compare import RULE, Finding, judge
-from drivenorm.drive import DriveError, Json, file_id
+from drivenorm.drive import ConnectionLost, DriveError, Json, file_id
 from drivenorm.normalize import google, review
 from drivenorm.normalize.apply import Applier, Choice, choose
 from drivenorm.normalize.ledger import CLOSING, DROPPED, MAKING, OPEN, Ledger, Review
-from drivenorm.normalize.models import digest, told
+from drivenorm.normalize.models import LISTED, digest, told
 from drivenorm.normalize.office import TARGETS
 from drivenorm.normalize.plan import SETTABLE, Planner
 from drivenorm.normalize.proposal import (
-    CONFLICT,
+    ANEW,
     DONE,
-    FAILED,
     MANUAL,
     PENDING,
     REJECTED,
     RENAME,
     REPLACED,
     SENT,
-    STALE,
     TURNED_DOWN,
     VERIFIED,
     Item,
 )
+from drivenorm.readers.local import Unreadable
 from drivenorm.report import printable
 from drivenorm.scan import scan
 from drivenorm.store import FileStatus, now
@@ -46,9 +45,9 @@ NONE_OPEN = "There is no open review. Start one with: drivenorm review --all"
 SAID_DECISION = {
     "approved": "approved",
     "rejected": "rejected",
-    "later": "later",
-    "done": "done by hand",
-    "": "not decided",
+    "later": "for manual review",
+    "done": "done manually",
+    "": "pending",
 }
 
 
@@ -180,7 +179,7 @@ def renew(session: Session) -> int:
                 chosen[i.id] = replace(i, outcome=TURNED_DOWN, detail="")
                 ledger.save(current.id, chosen[i.id])
         items = list(chosen.values())
-        redo = {i.proposal.file_id for i in items if i.outcome in (STALE, FAILED, CONFLICT)}
+        redo = {i.proposal.file_id for i in items if i.outcome in ANEW}
         redo |= {c.made for c in ledger.conversions() if c.source in redo and c.state == "finished"}
         if not redo:
             later = [i for i in items if i.batch > 1]  # rows an interrupted run did not write
@@ -344,8 +343,8 @@ def run_apply(session: Session, code: str | None) -> int:
         open_ = Counter(i.outcome for i in items if not i.resolved)
         _say("The Sheet stays, because this is still open: "
              + ", ".join(f"{n:,} {o}" for o, n in sorted(open_.items())))  # fmt: skip
-        if open_.keys() & {STALE, FAILED, CONFLICT}:
-            _say("To propose what is out of date, failed or in conflict anew: "
+        if open_.keys() & ANEW:
+            _say("To propose what is out of date, failed, not verified or in conflict anew: "
                  "drivenorm review --renew")  # fmt: skip
         return 1
 
@@ -354,7 +353,7 @@ def _outcomes(items: Sequence[Item], before: dict[str, str]) -> None:
     counts = Counter(i.outcome for i in items if before.get(i.id) != i.outcome)
     _say(", ".join(f"{n:,} {o}" for o, n in sorted(counts.items())) or "Nothing new was done")
     for i in items:
-        if i.outcome in (FAILED, STALE, CONFLICT) or (i.decision == DONE and not i.resolved):
+        if i.outcome in {*ANEW, SENT} or (i.decision == DONE and not i.resolved):
             _say(f"  [{i.id}] {i.proposal.name}: {i.outcome}: {i.detail}")
 
 
@@ -372,7 +371,7 @@ def _still_there(session: Session, planner: Planner, item: Item, applier: Applie
         same = [i for f in meta.get("parents", [])
                 for i in google.namesakes(session.drive, f, meta["name"])]  # fmt: skip
         return "there still is another file of this name" if len(same) > 1 else ""
-    if p.check in SETTABLE and meta["mimeType"] not in TARGETS and p.where:
+    if p.check in {*SETTABLE, *LISTED} and meta["mimeType"] not in TARGETS and p.where:
         return _spot_left(session, item, meta, applier)
     facts = session.drive.read(session.drive.get_file(fid))
     for f in judge(facts, planner.baseline).findings:
@@ -399,7 +398,7 @@ def _spot_left(session: Session, item: Item, meta: Json, applier: Applier) -> st
         if len(known & others) < n:
             where = next(s.where for s in spots if s.content == content)
             return (f"it is still in the file: {p.value}, {where}. If that is another place, "
-                    "choose Rejected here, and it is proposed anew next time")  # fmt: skip
+                    "choose Reject here, and it is proposed anew next time")  # fmt: skip
     return ""
 
 
@@ -407,8 +406,15 @@ def _rescan(session: Session, applier: Applier) -> None:
     """Read every changed file again in the normal way. The baseline stays as it was: what
     was not put right must not become normal."""
     for old, new in applier.touched.items():
-        facts = session.drive.read(session.drive.get_file(new))
-        session.store.save(facts, session.max_rows)
+        try:
+            facts = session.drive.read(session.drive.get_file(new))
+        except ConnectionLost:
+            raise
+        except (DriveError, Unreadable) as error:  # it went away since. The next scan sees that
+            _say(f"  not checked again: {error}")
+            session.store.forget(new)
+        else:
+            session.store.save(facts, session.max_rows)
         if new != old:
             session.store.forget(old)
 
@@ -483,7 +489,7 @@ def run_history(session: Session) -> int:
     records = ledger.records()
     for r in ledger.reviews():
         _say(f"\nReview of {r.created[:16].replace('T', ' ')} (UTC), {r.scope}: {r.state}")
-        for when, of, item, _, name, what, outcome in records:
+        for when, of, item, _file, name, what, outcome in records:
             if of == r.id:
                 _say(f"  {when[:16].replace('T', ' ')}  [{item}] {name}: {what}: {outcome}")
     made = ledger.conversions()

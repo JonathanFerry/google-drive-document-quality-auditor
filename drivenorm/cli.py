@@ -107,8 +107,6 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("target", nargs="*", help="a Drive link, or a .docx, .xlsx or .pptx file")
     check.add_argument("--all", action="store_true", help="check your whole Drive")
     check.add_argument("--folder", metavar="PATH", help="check one folder, e.g. Reports/2025")
-    check.add_argument("--shared", action="store_true",
-                       help="allow a link to a file that belongs to someone else")  # fmt: skip
     check.add_argument("--csv", type=Path, metavar="FILE", help="save the findings as CSV")
     check.add_argument("--json", type=Path, metavar="FILE", help="save the full record as JSON")
     check.add_argument("--sheet", action="store_true", help="save it as a new Google Sheet")
@@ -213,6 +211,8 @@ NONE_RECORDED = "no baseline was recorded"
 
 def run_learn(session: Session, refresh: bool, allow_incomplete: bool) -> int:
     old = session.store.baseline_info()
+    if old and not refresh and not old.current:
+        session.baseline_info()  # says that it is out of date, and what to do
     if old and not refresh:
         print(f"Your baseline was recorded on {old.recorded[:10]}. To replace it: "
               "drivenorm learn --refresh")  # fmt: skip
@@ -283,8 +283,8 @@ def read_target(path: Path, max_rows: int) -> FileStatus:
         return replace(status_of(facts), status=UNREADABLE, detail=str(error), facts=None)
 
 
-def read_link(session: Session, target: str, shared: bool) -> FileStatus:
-    meta = session.drive.get_file(target, shared)
+def read_link(session: Session, target: str) -> FileStatus:
+    meta = session.drive.get_file(target)
     try:
         return status_of(session.drive.read(meta))
     except Unreadable as error:
@@ -343,7 +343,7 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
         if not scanned:
             raise DriveError(f"No files that can be checked in {args.folder or 'your Drive'}")
         files += scanned
-    files += [read_link(session, t, args.shared) for t in remote]
+    files += [read_link(session, t) for t in remote]
     files = list({f.file_id: f for f in files}.values())
 
     audit = run_audit(

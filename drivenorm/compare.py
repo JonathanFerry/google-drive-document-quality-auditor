@@ -28,6 +28,7 @@ from drivenorm.features import (
     tracks,
 )
 from drivenorm.rules import FONTS, ID, Rules, instead, matches
+from drivenorm.text import PLAIN_NUMBER, bare_name
 
 KIND_NAMES = {"doc": "Google Docs", "sheet": "Google Sheets", "slide": "Google Slides files"}
 SINGULAR = {"doc": "Google Doc", "sheet": "Google Sheet", "slide": "Google Slides file"}
@@ -143,7 +144,18 @@ class _File:
     def __init__(self, facts: FileFacts, baseline: Baseline) -> None:
         self.facts, self.baseline, self.rules = facts, baseline, baseline.rules
         self.gaps: list[Gap] = []
+        self.counts = self._counts()
         self.at_home = False  # it is where its category, or a rule, wants it
+
+    def _counts(self) -> dict[str, Counter[str]]:
+        """What the file shows. The number of "Unit 1" belongs to the title, unless the rules
+        for this very file name plain numbers as a way of numbering."""
+        f, check = self.facts, "name numbering"
+        rules = self.rules.find(f.kind, f.path, check, f.ids)
+        named = any("1" in (*(r.allowed or ()), *r.forbidden) for r in rules)
+        if check in f.counts or not named or not PLAIN_NUMBER.search(bare_name(f.name)):
+            return f.counts
+        return f.counts | {check: Counter({"1": 1})}
 
     def exempt(self, check: str) -> bool:
         return self.rules.exempt(self.facts.path, check, self.facts.ids)
@@ -163,7 +175,7 @@ class _File:
         if not self.facts.is_google and not self.exempt("file format"):
             yield self.format()
         place = [] if self.exempt("location") else list(self.place())
-        for feature, values in self.facts.counts.items():
+        for feature, values in self.counts.items():
             if self.exempt(feature):
                 continue
             rules = self.rules.find(self.facts.kind, self.facts.path, feature, self.facts.ids)
@@ -206,7 +218,7 @@ class _File:
         kind = self.facts.kind
         rules = self.rules.find(kind, self.facts.path, feature, self.facts.ids)
         found = []
-        for value, n in _by_count(self.facts.counts[feature]):
+        for value, n in _by_count(self.counts[feature]):
             broken = next((r for r in rules if r.breaks(value)), None)
             if not broken:
                 continue
@@ -216,7 +228,7 @@ class _File:
                 (track,) = tracks(feature, {value: n})
                 total = self.baseline.total(kind, track)
                 using = self.baseline.using(kind, track, learned_value(feature, value))
-                if total:
+                if total and (feature, value) != ("name numbering", "1"):  # never counted
                     evidence += f"; {share(using, total, kind)} also have this"
                     rare = feature in FONTS and self.baseline.is_rare(using, total)
                     evidence += f". {UNUSUAL_FONT}" if rare else ""
@@ -370,7 +382,7 @@ class _File:
             elif f.partial and check not in NAME_CHECKS:
                 yield check, IN_PART
             else:
-                yield check, COMPLIES if check in f.counts or check in PRESENCE else NOTHING
+                yield check, COMPLIES if check in self.counts or check in PRESENCE else NOTHING
 
 
 def _is_folder(facts: FileFacts, wanted: str) -> bool:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import io
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Sequence
 
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseUpload
@@ -18,9 +18,11 @@ from httplib2.decode import DecodeLimitError, DecodeRatioError
 from drivenorm.drive import (
     CONVERSION_KEY,
     FORMATS,
+    SERVER_ERRORS,
     STAGED,
     STATE_KEY,
     UNFINISHED_STATE,
+    ConnectionLost,
     Drive,
     Json,
 )
@@ -29,11 +31,12 @@ from drivenorm.normalize.models import Deck, Doc, Edit
 
 Model = Doc | Deck | Book
 FIELDS = (
-    "id,name,mimeType,parents,modifiedTime,createdTime,size,md5Checksum,trashed,ownedByMe,shared,"
+    "id,name,mimeType,parents,modifiedTime,createdTime,size,md5Checksum,trashed,ownedByMe,shared,driveId,"
     "description,starred,properties,webViewLink,contentRestrictions(readOnly),"
     "capabilities(canEdit,canRename,canTrash,canMoveItemWithinDrive,canModifyContent)"
 )
 RECHECKS = 3
+ATTEMPTS = 3
 LOOKED_UP = 100  # cells in one request
 
 
@@ -48,12 +51,13 @@ def details(drive: Drive, fid: str) -> Json | None:
         raise
 
 
-def why_not(meta: Json | None, capability: str) -> str:
+def why_not(drive: Drive, meta: Json | None, capability: str) -> str:
     """Why this file must be left alone, or ""."""
     if meta is None or meta.get("trashed"):
         return "the file is gone or in the trash"
-    if not meta.get("ownedByMe"):
-        return "the file belongs to someone else"
+    why = drive.why_outside(meta)
+    if why:
+        return why.replace("it ", "the file ", 1)
     if any(r.get("readOnly") for r in meta.get("contentRestrictions", [])):
         return "the file is locked"
     if not meta.get("capabilities", {}).get(capability):
@@ -116,16 +120,81 @@ def namesakes(drive: Drive, folder: str, name: str) -> list[str]:
 
 
 # -- requests that change something ---------------------------------------------------------
+#
+# Right before each of them, also before each new attempt, the file is looked up. ``Look`` says
+# why it must not be changed after all, or "".
+
+Look = Callable[[Json | None], str]
 
 
-def edit(writer: Drive, meta: Json, model: Model, edits: Sequence[Edit]) -> None:
+class Stopped(Exception):
+    """A last look said no. ``sent``: an earlier attempt may have arrived."""
+
+    def __init__(self, why: str, sent: bool = False) -> None:
+        super().__init__(why)
+        self.sent = sent
+
+
+def _stop(writer: Drive, fid: str, look: Look) -> None:
+    why = look(details(writer, fid))
+    if why:
+        raise Stopped(why)
+
+
+def _change(writer: Drive, fid: str, look: Look, done: Callable[[Json], bool], body: Json,
+            **more: str) -> Json:  # fmt: skip
+    """Change what Drive says about a file. After a lost or a refusing answer the file says
+    whether it was done. Returns what Drive says afterwards."""
+    lost = False
+    for attempt in range(1, ATTEMPTS + 1):
+        if lost:
+            time.sleep(2 * attempt)
+            meta = details(writer, fid)
+            if meta and done(meta):
+                return meta
+        request = writer.drive.files().update(fileId=fid, body=body, fields="id", **more)
+        try:
+            writer.execute(request, once=True, before=lambda: _stop(writer, fid, look))
+            break
+        except Stopped as error:
+            meta = details(writer, fid) if lost else None
+            if meta and done(meta):
+                return meta  # it had only been late
+            error.sent = lost
+            raise
+        except ConnectionLost:
+            if attempt == ATTEMPTS:
+                return _late(writer, fid, done)
+            lost = True
+        except HttpError as error:
+            if error.resp.status not in SERVER_ERRORS:
+                meta = details(writer, fid)
+                if meta and done(meta):
+                    return meta
+                raise
+            if attempt == ATTEMPTS:
+                return _late(writer, fid, done)
+            lost = True
+    return details(writer, fid) or {}
+
+
+def _late(writer: Drive, fid: str, done: Callable[[Json], bool]) -> Json:
+    """The last answer was lost too. Did the change arrive all the same?"""
+    time.sleep(2)
+    meta = details(writer, fid)
+    if meta and done(meta):
+        return meta
+    raise ConnectionLost("Google's answer was lost several times. Run drivenorm preview and apply "
+                         "again: what was not finished is looked at first")  # fmt: skip
+
+
+def edit(writer: Drive, meta: Json, model: Model, edits: Sequence[Edit], look: Look) -> None:
     """All of these edits or none. Documents and presentations take them only if nobody
     changed the file since ``model`` was read. Spreadsheets have no such condition."""
     fid, requests = meta["id"], model.requests(edits)
     body: Json = {"requests": requests}
     if isinstance(model, Book):
-        if _typed_since(writer, fid, model, edits):
-            raise ValueError("someone changed one of these cells a moment ago")
+        texts = model.texts(edits)
         batch = writer.sheets.spreadsheets().batchUpdate(spreadsheetId=fid, body=body)
     else:
         if not model.revision:
@@ -135,12 +204,18 @@ def edit(writer: Drive, meta: Json, model: Model, edits: Sequence[Edit]) -> None
             batch = writer.docs.documents().batchUpdate(documentId=fid, body=body)
         else:
             batch = writer.slides.presentations().batchUpdate(presentationId=fid, body=body)
-    writer.execute(batch, once=True)
+
+    def before() -> None:
+        _stop(writer, fid, look)
+        if isinstance(model, Book) and not _still_say(writer, fid, texts):
+            raise ValueError("someone changed one of these cells a moment ago")
+
+    writer.execute(batch, once=True, before=before)
 
 
-def _typed_since(writer: Drive, fid: str, model: Book, edits: Sequence[Edit]) -> bool:
-    """A last look at just the cells that get another text, right before they do."""
-    texts = model.texts(edits)
+def _still_say(writer: Drive, fid: str, texts: dict[str, str]) -> bool:
+    """A last look at just the cells that get another text, right before they do. Between
+    this look and the writing there is a moment that Google Sheets offers no way to close."""
     places = list(texts)
     for n in range(0, len(places), LOOKED_UP):
         some = places[n : n + LOOKED_UP]
@@ -148,29 +223,60 @@ def _typed_since(writer: Drive, fid: str, model: Book, edits: Sequence[Edit]) ->
             spreadsheetId=fid, ranges=some, valueRenderOption="FORMULA"))  # fmt: skip
         for place, held in zip(some, answer.get("valueRanges", []), strict=True):
             if held.get("values", [[""]])[0][0] != texts[place]:
-                return True
-    return False
+                return False
+    return True
 
 
-def undo_texts(writer: Drive, meta: Json, before: Book, edits: Iterable[Edit]) -> None:
-    body = {"requests": before.undo(edits)}
-    writer.execute(writer.sheets.spreadsheets().batchUpdate(spreadsheetId=meta["id"], body=body))
+def undo_texts(writer: Drive, meta: Json, before: Book, edits: Sequence[Edit], look: Look) -> None:
+    """Put texts back, but only over the very texts that this tool wrote."""
+    fid = meta["id"]
+
+    def ready() -> None:
+        _stop(writer, fid, look)
+        if not _still_say(writer, fid, before.texts(edits, after=True)):
+            raise ValueError("someone changed one of these cells a moment ago")
+
+    for attempt in range(1, ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(2 * attempt)
+            if _still_say(writer, fid, before.texts(edits)):
+                return  # it had arrived
+        body = {"requests": before.undo(edits)}
+        request = writer.sheets.spreadsheets().batchUpdate(spreadsheetId=fid, body=body)
+        try:
+            writer.execute(request, once=True, before=ready)
+            return
+        except ValueError:
+            if attempt > 1 and _still_say(writer, fid, before.texts(edits)):
+                return
+            raise
+        except (ConnectionLost, HttpError) as error:
+            if isinstance(error, HttpError) and error.resp.status not in SERVER_ERRORS:
+                raise
+            if attempt == ATTEMPTS:
+                time.sleep(2)
+                if _still_say(writer, fid, before.texts(edits)):
+                    return
+                raise ValueError("Google's answer was lost") from error
 
 
-def rename(writer: Drive, fid: str, name: str) -> None:
-    writer.execute(writer.drive.files().update(fileId=fid, body={"name": name}, fields="id"))
+def rename(writer: Drive, fid: str, name: str, look: Look) -> Json:
+    return _change(writer, fid, look, lambda m: m.get("name") == name, {"name": name})
 
 
-def move(writer: Drive, fid: str, old: str, new: str) -> None:
-    request = writer.drive.files().update(
-        fileId=fid, body={}, addParents=new, removeParents=old, fields="id"
-    )
-    writer.execute(request)
+def move(writer: Drive, fid: str, old: str, new: str, look: Look) -> Json:
+    return _change(writer, fid, look, lambda m: m.get("parents") == [new], {},
+                   addParents=new, removeParents=old)  # fmt: skip
 
 
-def trash(writer: Drive, fid: str) -> None:
+def trash(writer: Drive, fid: str, look: Look) -> Json:
     """Google keeps it for 30 days, and its owner can restore it."""
-    writer.execute(writer.drive.files().update(fileId=fid, body={"trashed": True}, fields="id"))
+    return _change(writer, fid, look, lambda m: bool(m.get("trashed")), {"trashed": True})
+
+
+def restore(writer: Drive, fid: str) -> Json:
+    """Only for what this tool put there a moment ago."""
+    return _change(writer, fid, lambda _: "", lambda m: not m.get("trashed"), {"trashed": False})
 
 
 def staged(writer: Drive, key: str) -> list[Json]:
@@ -214,7 +320,13 @@ def stage(writer: Drive, key: str, source: Json, name: str, target: str, data: b
     return made
 
 
-def unveil(writer: Drive, fid: str, name: str) -> None:
+def unveil(writer: Drive, fid: str, name: str, look: Look) -> Json:
     """The converted file gets its real name."""
     body = {"name": name, "properties": {STATE_KEY: "complete"}}
-    writer.execute(writer.drive.files().update(fileId=fid, body=body, fields="id"))
+    return _change(
+        writer,
+        fid,
+        look,
+        lambda m: m.get("name") == name and m.get("properties", {}).get(STATE_KEY) == "complete",
+        body,
+    )

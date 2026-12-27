@@ -8,7 +8,7 @@ ID, so it can never be used for another replacement, another place or another st
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 
 from drivenorm.normalize.models import Edit, digest
 
@@ -28,14 +28,16 @@ UNDECIDED = ""
 # What became of it.
 PENDING = "pending"
 SENT = "sent, not checked yet"
+UNSURE = "not verified"  # it was sent, and nobody can say what became of it
 VERIFIED = "applied and verified"
 TURNED_DOWN = "rejected"
 BY_HAND = "done by hand and verified"
 REPLACED = "replaced by a newer proposal"
-FAILED = "failed"
+FAILED = "failed"  # and the file is certain to be as it was
 STALE = "out of date"
 CONFLICT = "conflict"
 RESOLVED = frozenset({VERIFIED, TURNED_DOWN, BY_HAND, REPLACED})
+ANEW = frozenset({FAILED, STALE, CONFLICT, UNSURE})  # what can be proposed again
 
 
 @dataclass(frozen=True)
@@ -62,12 +64,14 @@ class Proposal:
     note: str = ""  # what to know before deciding, or why it is for a person
     finding_id: str = ""
     with_conversion: bool = False  # done in the Google file that an Office file becomes
+    home: str = ""  # the ID of the folder it was in: another folder can have other rules
+    anchor: str = ""  # what a link needs to open the file at this place
 
     @property
     def proposal_id(self) -> str:
         """Made from everything but the words that explain it."""
         said = asdict(self)
-        for key in ("why", "note", "url"):
+        for key in ("why", "note", "url", "anchor"):
             del said[key]
         return digest(said)[:12]
 
@@ -84,7 +88,7 @@ class Proposal:
 
     @property
     def change(self) -> str:
-        """What its group is called."""
+        """In a few words, for the terminal and the record."""
         if self.operation in (TEXT, LOOK):
             return f"{self.check}: {self.value} → {self.wanted or 'none'}"
         if self.operation == RENAME:
@@ -126,39 +130,3 @@ class Item:
     @property
     def resolved(self) -> bool:
         return self.outcome in RESOLVED
-
-
-@dataclass(frozen=True)
-class Group:
-    """Changes that can be decided together. Which ones they are is fixed by its ID."""
-
-    kind: str  # "change" or "file"
-    label: str
-    members: tuple[str, ...]
-    files: int
-    example: str
-    batch: int = field(default=1)
-
-    @property
-    def group_id(self) -> str:
-        return digest([self.kind, self.label, sorted(self.members)])[:12]
-
-
-def groups(items: list[Item]) -> list[Group]:
-    """All changes of one kind, and all changes of one file, for each round of proposals.
-    A conversion is not one of "all changes of this file": it replaces the file."""
-    found: dict[tuple[int, str, str, str], list[Item]] = {}
-    for item in items:
-        p = item.proposal
-        if p.automatic:
-            label = f"{p.change} ({p.basis})"
-            found.setdefault((item.batch, "change", label, ""), []).append(item)
-        if p.automatic and p.operation != CONVERT:
-            path = f"{p.folder}/{p.name}".strip("/")
-            found.setdefault((item.batch, "file", path, p.file_id), []).append(item)
-    return [
-        Group(kind, label, tuple(i.id for i in members), len({i.proposal.file_id for i in members}),
-              f"{members[0].proposal.now} → {members[0].proposal.then}", batch)
-        for (batch, kind, label, _), members in sorted(found.items())
-        if len(members) > 1
-    ]  # fmt: skip

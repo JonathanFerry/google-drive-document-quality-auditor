@@ -21,7 +21,7 @@
 | `features` | Lists everything that is checked. |
 | `check TARGET...` | Checks Drive links, or `.docx`, `.xlsx` and `.pptx` files on this computer. |
 | `check --folder PATH` | Checks one folder and its subfolders. |
-| `check --all` | Checks all files you own. |
+| `check --all` | Checks every file that belongs to you and is in your own My Drive. |
 | `review TARGET...` | Proposes changes in a temporary Google Sheet. Also `--folder PATH`, `--all` and `--rules-only`. [The whole way](normalization.md) |
 | `review --renew` | Proposes anew what is out of date, failed or in conflict. |
 | `review --give-up` | Drops the open review and its Sheet. |
@@ -42,7 +42,6 @@ Options of `check`:
 | `--csv FILE` | For a spreadsheet program. The first column tells the rows apart: "run" (what was checked, with which result), findings, and "coverage" (how far each file was checked). |
 | `--json FILE` | The full record, for another program. [What is in it](architecture.md#the-record-of-an-audit) |
 | `--sheet` | A new Google Sheet with the tabs Findings, Files, Coverage and About. |
-| `--shared` | Allows a link to a file that belongs to someone else. Without it, only your own files are read. |
 | `--max-rows N` | Reads the first N rows of each spreadsheet tab (default 5000). Also for `learn`, `review`, `preview` and `apply`: use the same number for one review. |
 
 The first `check` without a baseline records one.
