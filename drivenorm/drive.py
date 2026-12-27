@@ -308,8 +308,12 @@ class Drive:
         if self.credentials is None:
             return execute(request, once=once)
         if once:  # on a new connection: an old one may have been closed meanwhile
-            fresh = google_auth_httplib2.AuthorizedHttp(self.credentials, http=new_http(True))
-            return execute(request, once=True, http=fresh)
+            fresh = new_http(once=True)
+            try:
+                signed = google_auth_httplib2.AuthorizedHttp(self.credentials, http=fresh)
+                return execute(request, once=True, http=signed)
+            finally:
+                fresh.close()
         if not hasattr(self._local, "http"):
             self._local.http = google_auth_httplib2.AuthorizedHttp(
                 self.credentials, http=new_http()

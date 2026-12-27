@@ -21,7 +21,8 @@ No test needs an account, a sign-in or the network. Google is replaced at the ed
 | The words | What findings and summaries claim, letter by letter | `test_wording` |
 | Changing files | A second stand-in keeps documents as letters with a look each, carries out Google's requests by its own rules, and refuses wrong positions and versions ([workspace.py](../tests/workspace.py)). On 180 made-up files, what the tool expects and what that stand-in makes of its requests have to be the same, letter by letter | `test_edits` |
 | The way from review to apply | Every step cut off, lost replies, files changed at the worst moment, edited Sheets, two runs at once, wrong permissions | `test_normalize`, `test_files` |
-| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit` |
+| Every defect found | A test that failed before the repair | `test_audit_regressions`, `test_review`, `test_second_review`, `test_third_audit`, `test_fourth_review` |
+| Replacing characters | What becomes what, and what is left alone because it may mean something else | `test_words` |
 | The project itself | The documents' numbers, links, limits and demo output are checked against the code and the benchmark | `test_project` |
 
 To see whether the tests notice mistakes, single operators and numbers in the code were changed at random and the tests run on each change. The first sample caught 70 of 110. After tests were added for what had slipped through, new samples caught 142 of 160. Some of the remaining changes make no difference to any result.
@@ -36,6 +37,23 @@ CI adds the oldest supported versions of the dependencies, known vulnerabilities
 - **Every file that Word, Excel and PowerPoint can produce.** The fixtures come from LibreOffice, python-docx, openpyxl and python-pptx.
 
 Left out of the 95% coverage target is nothing. What is uncovered is mostly rare shapes of files and answers.
+
+## Defects found by two reviews of 0.3.0
+
+Before release, two separate reviewers (AI, working only from the code and the requirements) tried to break the way from review to apply. They listed 40 points. Each has a test in `test_fourth_review` or `test_words`. The most serious:
+
+| Defect | Tests |
+|---|---|
+| A change approved after a conversion was cut off was reported as made, and was not | `test_what_is_approved_after_an_interruption_is_really_done`, `test_what_is_approved_when_the_old_file_is_gone_is_not_claimed` |
+| The network library sends a request again by itself, so a file could be made twice | `test_a_request_that_makes_a_file_is_never_sent_twice`, `test_a_copy_that_google_was_late_to_list_is_removed` |
+| Work in an unfinished converted file could go to the trash | `test_an_unfinished_file_that_someone_works_in_is_kept` |
+| A conversion could lose bold text, lists, colors, formulas, fields or resolved comments without a word | `test_a_document_that_lost_its_dress_is_thrown_away`, `test_a_spreadsheet_that_lost_its_dress_is_thrown_away`, `test_what_google_may_drop_from_a_document_keeps_it`, `test_resolved_comments_also_keep_a_file` |
+| What someone typed into a cell could be overwritten | `test_what_someone_types_into_the_cell_itself_is_kept`, `test_taking_a_text_back_does_not_overwrite_what_someone_typed` |
+| Renewing a review dropped changes of files it could not read, and then called everything done | `test_renewing_never_drops_a_change_of_a_file_it_could_not_read` |
+| A rejection also hid other places with the same text | `test_a_rejection_does_not_hide_another_placeholder_or_error`, `test_a_rejection_does_not_move_to_a_paragraph_of_the_same_text` |
+| Dashes in web addresses and sums were replaced | `test_a_character_that_may_mean_something_else_is_left` |
+| After new rules, an interrupted change could be neither finished nor given up | `test_what_was_begun_can_be_finished_after_new_rules` |
+| One odd file stopped all others | `test_an_odd_file_does_not_block_everything`, `test_a_file_that_cannot_be_checked_does_not_stop_the_others` |
 
 ## Defects found by the audit of 0.2.0
 

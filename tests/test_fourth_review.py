@@ -716,16 +716,19 @@ def test_a_request_that_makes_a_file_is_never_sent_twice(once, times):
                     connection, _ = server.accept()
                     with connection:
                         connection.settimeout(5)
-                        got = connection.recv(4096)
-                        if got:
-                            seen.append(got)
+                        got = b""
+                        while not got.endswith(b"\r\n\r\nx"):
+                            got += connection.recv(4096)
+                        seen.append(got)
             except OSError:
                 return  # closed: the test is over
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
+        client = new_http(once)
         with pytest.raises((OSError, http.client.HTTPException)):
-            new_http(once).request(f"http://127.0.0.1:{server.getsockname()[1]}/", "POST", "x")
+            client.request(f"http://127.0.0.1:{server.getsockname()[1]}/", "POST", "x")
+        client.close()
         thread.join(0.3)
     assert len(seen) == times
 

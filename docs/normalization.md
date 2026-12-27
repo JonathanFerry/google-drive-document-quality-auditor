@@ -48,7 +48,7 @@ The tab Changes has one row for each change: the file, the value now, the propos
 | Approved | Make exactly this change. |
 | Rejected | Leave it, and don't propose it again. |
 | Later | Not now. It stays open, even when its group is approved. |
-| Done by hand | You did it yourself. The file is read to check that. |
+| Done by hand | You did it yourself. The file is read to check that this very place is no longer as it was. |
 | *(empty)* | Not decided. This is never an approval. |
 
 The tab Groups decides all changes of one kind, or of one file, at once. A decision about a single change comes first. If two groups say different things about a change, it stays undecided.
@@ -57,7 +57,7 @@ The tab Groups decides all changes of one kind, or of one file, at once. A decis
 
 **An approval is for one change.** Its ID is made from the file, the file's content at that time, the places, the old value and the new one. If any of these differs, it is another change with another ID.
 
-**The code** from `preview` stands for your decisions at that moment. If one of them changes afterwards, `apply` stops and asks for a new preview. If your rules or your baseline change, the review has to be started again.
+**The code** from `preview` stands for your decisions at that moment. If one of them changes afterwards, `apply` stops and asks for a new preview. If your rules or your baseline change, the review has to be started again. Only what an interrupted run had begun is still finished.
 
 ## What it can change
 
@@ -80,7 +80,9 @@ These get a row too, with the reason. Choose "Done by hand" or "Rejected".
 - Placeholders, error cells, long headings, duplicate files, X or yes/no columns, unused rows, bullets, colors in conditional formatting. What belongs there is yours to know, or Google's interface has no safe way to set it.
 - A rule that allows several values, or only says what not to use.
 - Text where the right replacement is not certain. "closed—shut" becomes "closed - shut". A dash with a space on one side only, a minus sign in a formula, or an apostrophe at the start of a word is not guessed at.
-- Text made by a formula, text in a cell with a list of choices, a link or a smart chip.
+- Text made by a formula, text that a list of choices uses, a link or a smart chip.
+- Characters inside a web address, e-mail address, file path or code, and a hyphen between two numbers: 10 - 5 may be a sum.
+- Text that is too long to be shown whole in the Sheet.
 - Text that an open comment is about, files with open suggestions, and boxes in Slides that fit their text to its size.
 - Rows whose text would no longer fit.
 - A new name that another file in the folder has.
@@ -97,7 +99,7 @@ A file that you share can be changed, and its row says that others will see it.
 4. The file is read once more and compared with step 2: its text, formatting, structure, formulas and open comments. Only then is a change **applied and verified**.
 5. If the answer gets lost, or the computer stops, the next run looks at the file first. It never makes a change twice.
 
-In Sheets, a formula that looks up or compares a changed text can give another result. Then the text is put back, and the change has failed.
+In Sheets, a formula that looks up or compares a changed text can give another result. Then the text is put back, unless someone has typed there in the meantime, and the change has failed.
 
 Two changes in one place are a **conflict**, and neither is made. Only one `review` or `apply` runs at a time.
 
@@ -105,21 +107,21 @@ Two changes in one place are a **conflict**, and neither is made. Only one `revi
 
 Your Drive's habit can be Google files. Then each Word, Excel or PowerPoint file gets a proposal to convert it, and changes to its content wait for that.
 
-1. The file is checked for anything a conversion might lose. **It is converted only if it consists of parts on a short list.** Pictures, charts, comments, tracked changes, text boxes, equations, macros, speaker notes, conditional formatting, filters and much else are not on it. Then the row says what was found, and the file is left to you.
+1. The file is checked for anything a conversion might lose. **It is converted only if it consists of parts on a short list.** Pictures, charts, comments, tracked changes, text boxes, equations, macros, speaker notes, page numbers and other fields, hidden text, rows, tabs or slides, landscape pages, merged table cells, links in cells, conditional formatting, filters and much else are not on it. Then the row says what was found, and the file is left to you.
 2. Google makes a Google file from it, next to it. Its name starts with "CONVERTING - " until it is finished.
-3. The two are compared: text, headings, tables, links, fonts, sizes and highlights, or tabs, values, formulas and merged cells.
-4. Your approved changes are made in the new file and checked.
+3. The two are compared. Word: text, headings, lists, tables, links, fonts, sizes, colors, bold and the like, and alignment. Excel: tabs, values, formulas, number formats, merged cells, frozen rows, fonts and colors. PowerPoint: text, tables, links and fonts.
+4. Your approved changes are made in the new file and checked. Fonts, sizes and highlights are then changed everywhere in the file, and the row says so. For other looks, review the new file again.
 5. The Office file is read once more. If it is still the same, it goes to the trash, and the new file gets its name.
 
-If anything fails before step 5, the new file goes to the trash and the Office file stays. If the run is cut off, the next one goes on or starts over, and never leaves two finished files.
+If anything fails before step 5, the new file goes to the trash and the Office file stays. If the run is cut off, the next one goes on or starts over, and never leaves two finished files. If someone has worked in the unfinished file, both are kept and you are told.
 
-**What changes for you:** the Google file has a new link and a new creation date. Links to the old file lead to the trash. Shared files and files with comments are not converted.
+**What changes for you:** the Google file has a new link and a new creation date. Links to the old file lead to the trash. Shared files and files with comments, open or resolved, are not converted.
 
-**What the comparison can't show:** page breaks and the exact layout. Look at a converted file while the old one is still in the trash.
+**What is not compared:** page breaks and layout, column widths, tab colors, and in slides positions, sizes and colors. Look at a converted file while the old one is still in the trash.
 
 ## Rejections
 
-A rejection is kept on your computer, for this Google account. The same change is not proposed again as long as the text there, the replacement and your rule stay the same. Everything else in that file is still proposed.
+A rejection is kept on your computer, for this Google account. The same change is not proposed again as long as the text there, the replacement and your rule stay the same. If the same text is in the file several times, the rejection is for that one of them, and it is asked again if their number changes. Everything else in that file is still proposed.
 
 ```bash
 drivenorm rejections                 # all of them, with their IDs
@@ -156,7 +158,7 @@ While a review is open, the old and new values are in the Sheet and on your comp
 ## Limits
 
 - **It has not changed a real Google file yet.** Everything here was tested against a simulated Google that follows Google's documentation. Try it on a few unimportant files first. [What the tests can't show](testing.md#what-the-tests-cant-show)
-- Google Sheets has no way to refuse an edit because the file changed a moment ago. If someone types in the second between the last look and the change, their edit is kept, the comparison notices, and the change is called failed although it may have been made.
+- Google Sheets has no way to refuse an edit because the file changed a moment ago. The cells that get another text are read once more right before. If someone types into such a cell in the split second after that, what they typed is lost, and only the version history has it. If they type in any other cell, it is kept, and the change is called failed although it may have been made.
 - The whole file is compared, but not everything in it is visible to a program: page layout and the look of line ends are not.
 - The trash is Google's. If you empty it, or after 30 days, an Office file is gone.
 - It is a personal tool. It has not been validated for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).
