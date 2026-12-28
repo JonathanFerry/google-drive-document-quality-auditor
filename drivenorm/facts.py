@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 SNIPPET_LENGTH = 80
 # Your files can be in a folder that someone shared with you. That is not the top of yours,
@@ -20,6 +22,14 @@ def clip(text: str, length: int = SNIPPET_LENGTH) -> str:
 def snippet_around(text: str, start: int) -> str:
     """A short piece of ``text`` with the character at ``start`` in it."""
     return clip(text[max(0, start - 30) : start + 50])
+
+
+class Place(NamedTuple):
+    """Where a file is, as Google said when it was last looked up."""
+
+    path: str
+    folder_ids: Sequence[str] = ()  # the nearest first
+    name: str = ""  # the last part of the path, which can have a slash in it
 
 
 @dataclass
@@ -67,6 +77,13 @@ class FileFacts:
     def folder(self) -> str:
         # A Drive name may contain a slash, so the name is cut off, not split off.
         return self.path.removesuffix(self.name).rstrip("/")
+
+    def at(self, place: Place) -> FileFacts:
+        """The same facts about a file that is somewhere else by now. What was seen in it, and
+        its name, stay as they were read."""
+        folder = place.path.removesuffix(place.name or self.name).rstrip("/")
+        path = f"{folder}/{self.name}" if folder else self.name
+        return replace(self, path=path, folder_ids=list(place.folder_ids))
 
     @property
     def home(self) -> str:

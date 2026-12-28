@@ -1,0 +1,428 @@
+"""Files that move, and folders that get another name, after the baseline was recorded. What was
+learned from a file stays. Which folder it speaks for is where it is now. Version 0.6.0 went by
+where it had been, and said "in this folder" of files that were not in it any more."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from drivenorm.baseline import Baseline
+from drivenorm.compare import judge
+from drivenorm.facts import FileFacts, Place
+from drivenorm.report import describe_baseline
+from drivenorm.rules import Exemption, Rules
+from tests import test_files
+from tests.support import http_error, run
+from tests.test_fifth_audit import stop_at, texts, theirs
+from tests.test_fourth_review import DOC_ID
+from tests.test_normalize import apply, code_of, outcomes, touched
+from tests.test_scope import saved
+from tests.workspace import Para, SimDoc, look
+
+home, world = test_files.home, test_files.world
+
+# --- how files are counted ----------------------------------------------------
+
+
+def doc(n, folder, name="", kind="doc", **counts):
+    name = name or f"N{n}"
+    fmt = "Google Doc" if kind == "doc" else "Google Sheet"
+    path = f"{folder}/{name}" if folder else name
+    ids = [f"id of {folder}", "root"] if folder else ["root"]
+    facts = FileFacts(f"file {n}", name, kind, fmt, path=path, folder_ids=ids)
+    for feature, value in counts.items():
+        facts.add(feature.replace("_", " "), value)
+    return facts
+
+
+def moved(files, folder, fid=""):
+    """The places of these files after they were put in another folder."""
+    ids = [fid or f"id of {folder}", "root"] if folder else ["root"]
+    return {f.file_id: Place(f"{folder}/{f.name}".strip("/"), ids, f.name) for f in files}
+
+
+# Enough of the rest of the Drive to have a habit of its own.
+REST = [doc(100 + n, f"Folder {n}", dash="hyphen") for n in range(30)]
+FIVE = [doc(n, "A", dash="en dash") for n in range(5)]
+IN_A, IN_B = doc(50, "A", dash="em dash"), doc(51, "B", dash="em dash")
+
+
+def evidence(facts, files, places=None, rules=None):
+    return [f.evidence for f in judge(facts, Baseline(rules or Rules(), files, places)).findings]
+
+
+NEAR = "5 of the 5 other Google Docs in this folder mainly use en dash; none use em dash"
+WIDE = "30 of 35 comparable Google Docs (86%) mainly use hyphen; none use em dash"
+
+
+def test_a_file_is_compared_with_those_that_are_in_its_folder_now():
+    """The defect that was reported: five documents were learned in A and are in B now."""
+    files = REST + FIVE
+    assert evidence(IN_A, files) == [NEAR] and evidence(IN_B, files) == [WIDE]
+    now = moved(FIVE, "B")
+    assert evidence(IN_A, files, now) == [WIDE] and evidence(IN_B, files, now) == [NEAR]
+
+
+def test_what_was_learned_from_them_stays():
+    before, after = Baseline(Rules(), FIVE), Baseline(Rules(), FIVE, moved(FIVE, "B"))
+    assert before.formats == after.formats
+    for group in ("doc", "any"):
+        assert before.most(group, "dash") == after.most(group, "dash")
+    assert [f.folder for f in FIVE] == ["A"] * 5  # and the facts themselves are not changed
+
+
+def test_a_plain_pair_of_path_and_folders_is_enough():
+    now = {f.file_id: (f"B/{f.name}", ["id of B", "root"]) for f in FIVE}
+    assert evidence(IN_A, REST + FIVE, now) == [WIDE]
+
+
+@pytest.mark.parametrize(("gone", "near"), [(1, False), (0, True)])
+def test_a_habit_needs_enough_files_that_are_still_there(gone, near):
+    said = evidence(IN_A, REST + FIVE, moved(FIVE[:gone], "B"))
+    assert (said == [NEAR]) == near
+
+
+def test_half_of_a_folder_is_counted_by_who_is_in_it_now():
+    """Two others in the folder do the same, so it is no exception, until they leave."""
+    same = [doc(60 + n, "A", dash="em dash") for n in range(2)]
+    others = [doc(70 + n, "A", dash="hyphen") for n in range(2)]
+    files = REST + same + others
+    assert evidence(IN_A, files) == []
+    assert len(evidence(IN_A, files, moved(same, "B"))) == 1
+    assert evidence(IN_B, files, moved(same, "B")) == []
+
+
+@pytest.mark.parametrize("where", ["A", "B"])
+def test_a_file_is_never_its_own_evidence_wherever_it_went(where):
+    """It is taken out of the folder that it is counted in, and put back there."""
+    files = REST + FIVE
+    now = moved(FIVE, "B")
+    baseline = Baseline(Rules(), files, now)
+    counted = {k: dict(+v) for k, v in baseline.main_value.items() if +v}
+    itself = FIVE[0].at(now[FIVE[0].file_id]) if where == "B" else FIVE[0]
+    with baseline.without(itself.file_id):
+        assert baseline.most("doc/id of B", "dash").total == 4
+        assert baseline.most("doc/id of A", "dash").total == 0
+        assert all(n >= 0 for v in baseline.main_value.values() for n in v.values())
+        assert baseline.folders["id of B"] == 4 and baseline.folders["id of A"] == 0
+    assert counted == {k: dict(+v) for k, v in baseline.main_value.items() if +v}
+
+
+def test_name_styles_and_the_home_of_a_category_go_with_the_files():
+    bills = [doc(n, "A", f"Bill: {n}", name_style="Title Case") for n in range(5)]
+    before, after = Baseline(Rules(), bills), Baseline(Rules(), bills, moved(bills, "B"))
+    assert before.folder_norm("id of A") and not before.folder_norm("id of B")
+    assert after.folder_norm("id of B") and not after.folder_norm("id of A")
+    assert before.home_of("Bill").value == "id of A" and after.home_of("Bill").value == "id of B"
+    [found] = judge(doc(50, "A", "Bill: 50"), after).findings
+    assert found.wanted == ("id of B",)
+    assert found.evidence == "5 of your 5 other 'Bill: …' files are in B"
+    said = describe_baseline(after)
+    assert "B: 5 of 5 files named" in said and "'Bill: …' files: 5 of 5 in B" in said
+    assert "A: " not in said
+
+
+def test_files_that_went_to_the_top_are_loose():
+    files = [doc(n, f"Folder {n}") for n in range(12)]
+    assert Baseline(Rules(), files).loose == 0
+    assert Baseline(Rules(), files, moved(files[:3], "")).loose == 3
+
+
+# --- folders with another name -------------------------------------------------
+
+
+def test_a_folder_with_another_name_is_the_same_folder():
+    now = moved(FIVE, "Archive/A 2026", "id of A")
+    assert evidence(IN_A, REST + FIVE, now) == [NEAR]
+    bills = [doc(n, "A", f"Bill: {n}") for n in range(5)]
+    baseline = Baseline(Rules(), bills, moved(bills, "A 2026", "id of A"))
+    [found] = judge(doc(50, "Folder 1", "Bill: 50"), baseline).findings
+    assert found.wanted == ("id of A",) and found.evidence.endswith("files are in A 2026")
+
+
+def test_another_folder_that_took_over_the_name_is_another_folder():
+    files = REST + FIVE
+    new = doc(52, "A", dash="em dash")
+    new.folder_ids = ["id of the new A", "root"]
+    assert evidence(new, files, moved(FIVE, "Old A", "id of A")) == [WIDE]
+
+
+@pytest.mark.parametrize("name", ["Plan", "Plan/B", "N0"])
+def test_a_file_with_another_name_does_not_hide_its_folder(name):
+    """The name is learned, the folder is not, and a name can have a slash in it."""
+    now = {"file 0": Place(f"B/C/{name}", ["id of C", "id of B", "root"], name)}
+    baseline = Baseline(Rules(), [FIVE[0]], now)
+    assert baseline.names == {"id of C": "B/C"}
+    assert baseline.files["file 0"].name == "N0"
+
+
+# --- exemptions ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["Old/*", "id:id of Old"])
+def test_exempt_is_what_is_in_an_exempt_folder_now(path):
+    rules, files = Rules(exemptions=[Exemption(path)]), REST + FIVE
+    into = Baseline(rules, files, moved(FIVE, "Old"))
+    assert len(into) == 30 and "id of A" not in into.folders and "id of Old" not in into.folders
+    old = [doc(n, "Old", dash="en dash") for n in range(5)]
+    assert len(Baseline(rules, REST + old)) == 30
+    out = Baseline(rules, REST + old, moved(old, "A"))
+    assert len(out) == 35 and out.folders["id of A"] == 5
+    assert evidence(IN_A, REST + old, moved(old, "A"), rules) == [NEAR]
+
+
+def test_an_exemption_of_one_check_goes_by_the_folder_of_today():
+    rules, files = Rules(exemptions=[Exemption("Old/*", ("dash",))]), REST + FIVE
+    baseline = Baseline(rules, files, moved(FIVE, "Old"))
+    assert baseline.folders["id of Old"] == 5 and baseline.most("doc", "dash").total == 30
+    with baseline.without("file 0"):
+        assert baseline.folders["id of Old"] == 4 and baseline.most("doc", "dash").total == 30
+
+
+def test_a_folder_whose_new_name_is_exempt():
+    rules = Rules(exemptions=[Exemption("Old/*")])
+    assert len(Baseline(rules, FIVE, moved(FIVE, "Old", "id of A"))) == 0
+
+
+# --- the same in a whole run --------------------------------------------------------
+
+TWELVE = [f"document-number-{n:03}" for n in range(12)]
+TOUR = [f"document-of-tour-{n}" for n in range(6)]
+FONT = "in this folder mainly use Lora; none use Papyrus"
+MOVED = "in another folder"
+
+
+def text(font):
+    return SimDoc(Para.of(("Some words.", look(font, 11))))
+
+
+@pytest.fixture
+def tour(world, home, capsys):
+    """Twelve documents in Notes with one font, and six in Tour with another one."""
+    world.folder("Tour")
+    world.folder("Menu")
+    for n, fid in enumerate(TOUR):
+        world.add(fid, f"Stop #{n}", text("Lora"), "folder-Tour")
+    world.add(DOC_ID, "Stop #50", text("Papyrus"), "folder-Tour")
+    assert run(capsys, "learn")[0] == 0
+    return world
+
+
+def put_in(world, fids, folder):
+    for fid in fids:
+        world.metas[fid]["parents"] = [folder]
+
+
+def found_in(capsys, tmp_path, *what):
+    out = tmp_path / f"{len(list(tmp_path.iterdir()))}.json"
+    code, said = run(capsys, "check", *what, "--json", out)
+    assert code == 0, said
+    return [f["evidence"] for f in json.loads(out.read_text("utf-8"))["findings"]
+            if f["file_id"] == DOC_ID and f["feature"] == "font"]  # fmt: skip
+
+
+@pytest.mark.parametrize("what", [DOC_ID, "--all"])
+def test_each_check_goes_by_where_the_files_are(tour, home, capsys, tmp_path, what):
+    """A check of one link reads no other file. It lists the Drive, which is enough."""
+    facts = saved(home)
+    assert found_in(capsys, tmp_path, what) == [f"6 of the 6 other Google Docs {FONT}"]
+    put_in(tour, TOUR[:1], "folder-Menu")
+    assert found_in(capsys, tmp_path, what) == [f"5 of the 5 other Google Docs {FONT}"]
+    put_in(tour, TOUR, "folder-Menu")
+    assert not any(FONT in e for e in found_in(capsys, tmp_path, what))
+    put_in(tour, [DOC_ID], "folder-Menu")
+    assert found_in(capsys, tmp_path, what) == [f"6 of the 6 other Google Docs {FONT}"]
+    assert saved(home) == facts  # nothing was learned anew, and the baseline has the same ID
+
+
+def test_a_file_that_the_list_forgot_is_where_google_says(
+    tour, home, capsys, tmp_path, monkeypatch
+):
+    put_in(tour, TOUR[:2], "folder-Menu")
+    real = tour._list
+
+    def listed(q="", **more):
+        request = real(q, **more)
+        go = request.answer
+
+        def answer():
+            page = go()
+            page["files"] = [f for f in page["files"] if f["id"] not in TOUR[:2]]
+            return page
+
+        request.answer = answer
+        return request
+
+    monkeypatch.setattr(tour, "_list", listed)
+    assert not any(FONT in e for e in found_in(capsys, tmp_path, DOC_ID))  # four are left
+    assert saved(home)[0]["files"] == 19  # but it counts
+
+
+def test_files_that_leave_the_scope_and_files_that_move(tour, home, capsys, tmp_path):
+    """One is given away and one moves: the first counts nowhere, the second elsewhere."""
+    tour.add("document-of-tour-6", "Stop #6", text("Lora"), "folder-Tour")
+    run(capsys, "learn", "--refresh")
+    tour.metas[TOUR[0]]["parents"] = [theirs(tour)]
+    put_in(tour, TOUR[1:2], "folder-Menu")
+    assert found_in(capsys, tmp_path, DOC_ID) == [f"5 of the 5 other Google Docs {FONT}"]
+    info, facts = saved(home)
+    assert info["left_out"] == 1 and TOUR[0] not in facts and TOUR[1] in facts
+
+
+def test_the_baseline_is_described_with_the_names_of_today(tour, capsys):
+    before = run(capsys, "baseline")[1]
+    tour.metas["folder-Tour"]["name"] = "Journey"
+    after = run(capsys, "baseline")[1]
+    assert "Tour: " in before and "Journey: " in after and "Tour: " not in after
+
+
+# --- approvals ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def approved(tour, capsys):
+    """Approved: the font of the folder instead of one that nobody else uses there."""
+    assert run(capsys, "review", DOC_ID)[0] == 0
+    assert [(r["Check"], r["Proposed"], r["Judged by"]) for r in tour.rows()] == [
+        ("font", "Lora", "baseline")
+    ]
+    tour.decide("Approve")
+    tour.writes.clear()
+    return tour
+
+
+def fonts(world):
+    return json.dumps(world.content[DOC_ID].json())
+
+
+def test_an_approval_is_not_carried_out_when_its_evidence_moved_away(approved, capsys):
+    put_in(approved, TOUR, "folder-Menu")
+    code, said = run(capsys, "preview")
+    assert code == 0 and "rested on files that have moved" in said and "Lora" not in said
+    code, _ = run(capsys, "apply", "--confirm", code_of(said))
+    assert code == 1 and touched(approved) == [] and "Papyrus" in fonts(approved)
+    assert outcomes(approved)[0].startswith("out of date")
+    assert run(capsys, "review", "--renew")[0] == 0
+    assert outcomes(approved)[0].startswith("replaced")
+
+
+def test_evidence_that_moves_after_the_preview_stops_the_run(approved, capsys):
+    code = code_of(run(capsys, "preview")[1])
+    put_in(approved, TOUR, "folder-Menu")
+    done, said = run(capsys, "apply", "--confirm", code)
+    assert done == 2 and "preview" in said and touched(approved) == []
+
+
+def test_an_approval_that_still_follows_is_carried_out(approved, capsys):
+    """One of six moves, and a folder gets another name. The habit is the same."""
+    put_in(approved, TOUR[:1], "folder-Menu")
+    approved.metas["folder-Tour"]["name"] = "Journey"
+    code, said = apply(capsys)
+    assert code == 0, said
+    assert "Papyrus" not in fonts(approved) and "Lora" in fonts(approved)
+
+
+def test_an_approval_from_while_the_files_were_elsewhere(world, home, capsys):
+    """They were in Menu when it was proposed, and are back where they were learned. That
+    nothing seems to have moved since then does not mean that the evidence still holds."""
+    world.folder("Tour")
+    world.folder("Menu")
+    for n, fid in enumerate(TOUR):
+        world.add(fid, f"Stop #{n}", text("Lora"), "folder-Tour")
+    assert run(capsys, "learn")[0] == 0
+    world.add(DOC_ID, "Stop #50", text("Papyrus"), "folder-Menu")  # no part of the baseline
+    put_in(world, TOUR, "folder-Menu")
+    run(capsys, "review", DOC_ID)
+    assert [r["Proposed"] for r in world.rows()] == ["Lora"]
+    world.decide("Approve")
+    world.writes.clear()
+    put_in(world, TOUR, "folder-Tour")
+    code, _ = apply(capsys)
+    assert code == 1 and touched(world) == [] and outcomes(world)[0].startswith("out of date")
+
+
+def test_a_file_that_moved_itself_is_said_in_the_preview(approved, capsys):
+    put_in(approved, [DOC_ID], "folder-Notes")
+    code, said = run(capsys, "preview")
+    assert code == 0 and MOVED in said and "would make" not in said
+    assert run(capsys, "apply", "--confirm", code_of(said))[0] == 1
+    assert touched(approved) == [] and MOVED in outcomes(approved)[0]
+
+
+def test_a_folder_that_became_exempt_by_its_new_name(world, home, capsys):
+    """The file is in the same folder. The rules say something else about it by now."""
+    world.folder("Tour")
+    (home / "rules.toml").write_text(
+        '[[rule]]\nfeature = "dash"\nallowed = ["hyphen"]\n\n[[exempt]]\npath = "Old/*"\n', "utf-8"
+    )
+    assert run(capsys, "learn")[0] == 0
+    world.add(DOC_ID, "Stop #50", texts("a — b"), "folder-Tour")  # no part of the baseline
+    assert run(capsys, "review", DOC_ID, "--rules-only")[0] == 0
+    world.decide("Approve")
+    world.writes.clear()
+    world.metas["folder-Tour"]["name"] = "Old"
+    code, _ = apply(capsys)
+    assert code == 1 and touched(world) == [] and outcomes(world)[0].startswith("out of date")
+
+
+def test_a_rule_holds_wherever_the_other_files_are(world, home, capsys):
+    world.add(DOC_ID, "Day #50", texts("a — b"), "folder-Notes")
+    (home / "rules.toml").write_text('[[rule]]\nfeature = "dash"\nallowed = ["hyphen"]\n', "utf-8")
+    assert run(capsys, "learn")[0] == 0 and run(capsys, "review", DOC_ID, "--rules-only")[0] == 0
+    world.decide("Approve")
+    put_in(world, TWELVE, "folder-Invoices")
+    code, said = apply(capsys)
+    assert code == 0 and world.content[DOC_ID].text == "a - b\n", said
+
+
+def test_a_move_to_the_home_of_a_category_that_has_moved(world, home, capsys):
+    world.folder("Bills")
+    for n in range(6):
+        world.add(f"document-of-bill-{n}", f"Bill: {n}", texts("x"), "folder-Invoices")
+    world.add(DOC_ID, "Bill: 50", texts("x"), "folder-Notes")
+    run(capsys, "learn")
+    run(capsys, "review", DOC_ID)
+    world.decide("Approve", Operation="move the file")
+    put_in(world, [f"document-of-bill-{n}" for n in range(6)], "folder-Bills")
+    code, _ = apply(capsys)
+    assert code == 1 and world.metas[DOC_ID]["parents"] == ["folder-Notes"]
+    run(capsys, "review", "--renew")
+    world.decide("Approve", Operation="move the file", Outcome="pending")
+    code, said = apply(capsys)
+    assert world.metas[DOC_ID]["parents"] == ["folder-Bills"], said
+
+
+@pytest.mark.parametrize("arrived", [False, True])
+def test_a_run_that_was_stopped_and_evidence_that_moved_since(
+    approved, capsys, monkeypatch, arrived
+):
+    """What never arrived is not sent without its evidence. What arrived is said to be done."""
+    stop_at(monkeypatch, capsys, "edit", after=arrived)
+    put_in(approved, TOUR, "folder-Menu")
+    sent = len(touched(approved))
+    said = run(capsys, "preview")[1]
+    code, _ = run(capsys, "apply", "--confirm", code_of(said))
+    assert len(touched(approved)) == sent and ("Papyrus" in fonts(approved)) != arrived
+    if arrived:
+        assert code == 0 and "Lora" in fonts(approved)
+    else:
+        assert code == 1 and outcomes(approved)[0].startswith("out of date")
+
+
+def test_an_approval_waits_when_it_is_not_known_where_the_files_are(approved, capsys, monkeypatch):
+    code = code_of(run(capsys, "preview")[1])
+    put_in(approved, TOUR, "folder-Menu")
+    approved.fail["list", ""] = [http_error(500)] * 99
+    assert run(capsys, "preview")[0] in (2, 3)
+    assert run(capsys, "apply", "--confirm", code)[0] in (2, 3)
+    assert touched(approved) == []
+
+
+def test_spreadsheets_go_by_their_folder_too():
+    files = [doc(n, "A", kind="sheet", dash="en dash") for n in range(5)]
+    rest = [doc(100 + n, f"Folder {n}", kind="sheet", dash="hyphen") for n in range(30)]
+    odd = doc(50, "A", kind="sheet", dash="em dash")
+    assert "5 of the 5 other Google Sheets in this folder" in evidence(odd, rest + files)[0]
+    assert "in this folder" not in evidence(odd, rest + files, moved(files, "B"))[0]

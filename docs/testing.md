@@ -65,6 +65,18 @@ Of the 84 tests in `test_own_sheets`, 67 fail with the code of 0.5.1.
 | The review Sheet and reports were read without a new look at owner and folders, also in a new attempt | `test_every_request_for_a_report_comes_right_after_a_look`, `test_every_request_for_a_review_comes_right_after_a_look`, `test_a_new_attempt_to_read_looks_again`, `test_decisions_are_not_read_from_a_sheet_that_left_a_moment_ago` |
 | In a report only the name of the file was a link | `test_the_location_opens_a_heading_or_tab_of_a_document`, `test_the_location_opens_the_cell_or_the_tab_of_a_spreadsheet`, `test_the_location_opens_the_slide` |
 
+## The defect found in 0.6.0
+
+It was reported after the release. The tests are in `test_moved_files`. Each part of the repair was undone once on its own, and at least one of them failed every time.
+
+| Defect | Tests |
+|---|---|
+| Files that moved after `learn` were counted in the folder where they had been, and the evidence said "in this folder" | `test_a_file_is_compared_with_those_that_are_in_its_folder_now`, `test_name_styles_and_the_home_of_a_category_go_with_the_files`, `test_a_file_is_never_its_own_evidence_wherever_it_went`, `test_exempt_is_what_is_in_an_exempt_folder_now` |
+| A folder was called by its old name | `test_a_folder_with_another_name_is_the_same_folder`, `test_the_baseline_is_described_with_the_names_of_today` |
+| `check` with a link, `baseline`, `preview` and `apply` went by the places of the last scan | `test_each_check_goes_by_where_the_files_are`, `test_a_file_that_the_list_forgot_is_where_google_says` |
+| An approval was carried out although the files it rested on were in another folder by then | `test_an_approval_is_not_carried_out_when_its_evidence_moved_away`, `test_an_approval_from_while_the_files_were_elsewhere`, `test_a_run_that_was_stopped_and_evidence_that_moved_since` |
+| An approval was carried out although the folder had got a name that the rules exempt | `test_a_folder_that_became_exempt_by_its_new_name` |
+
 ## Defects found by the last audit of 0.5.0
 
 Of the 52 tests in `test_queue_scope`, 50 fail with the code of 0.5.0.

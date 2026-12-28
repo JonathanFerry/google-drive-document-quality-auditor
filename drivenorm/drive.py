@@ -437,20 +437,24 @@ class Drive:
 
         return self.execute(request, once=once, before=look)
 
-    def lost(self, fid: str) -> bool:
-        """Is it certain that a file is not in the person's own My Drive any more? Google's
-        answer about this very file counts, not that it is missing from a list. Without an
-        answer nothing is known, and that ends the run."""
+    def whereabouts(self, fid: str) -> Json | None:
+        """What Drive says about a file that is missing from a list, with its path. None: it is
+        certain that it is not in the person's own My Drive any more. Google's answer about this
+        very file counts. Without an answer nothing is known, and that ends the run."""
         try:
             meta: Json = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
         except HttpError as error:
             if _no_longer_open(error):
-                return True
+                return None
             raise DriveError(
                 "Google did not say whether a file of your baseline is still in your My Drive "
                 f"(it answered {error.resp.status}), so nothing was compared. Try again later"
             ) from error
-        return bool(self.why_outside(meta))
+        around: dict[str, Json] = {}
+        if self.why_outside(meta, around):
+            return None
+        meta["path"], meta["folder_ids"] = self.place(meta, around)
+        return meta
 
     def get_file(self, target: str) -> Json:
         """One file by its link, within the same limits as a scan of the whole Drive. A

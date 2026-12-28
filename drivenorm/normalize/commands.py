@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING
 from drivenorm.audit import run_audit
 from drivenorm.compare import RULE, Finding, judge
 from drivenorm.drive import ConnectionLost, DriveError, Json, OutOfScope, file_id
+from drivenorm.facts import Place
 from drivenorm.normalize import google, review
-from drivenorm.normalize.apply import UNSUPPORTED, Applier, Choice, choose
+from drivenorm.normalize.apply import MOVED, UNSUPPORTED, Applier, Choice, choose
 from drivenorm.normalize.ledger import CLOSING, DROPPED, MAKING, OPEN, Ledger, Review
 from drivenorm.normalize.models import LISTED, digest, told
 from drivenorm.normalize.office import TARGETS
@@ -282,13 +283,19 @@ def _choice(session: Session, current: Review, items: Sequence[Item]) -> Choice:
 
 def _supported(session: Session, choice: Choice) -> Choice:
     """An approval rests on what was found, and that can rest on files that have left the Drive
-    since. Then it is judged again without them, and what no longer follows is not done."""
-    info = session.baseline_info()
+    since, or are in another folder now. Then it is judged again by where they are, and what no
+    longer follows is not done. The same goes for a file that is to be changed, when it or a
+    folder around it has another name or place: other rules and habits may hold there."""
+    info, places = session.baseline_info(), session.store.places()
     asked = {i.id: i for i in choice.approved}
-    if info is None or not info.left_out or not asked:
+    if info is None:
+        return choice
+    if not (info.left_out or session.store.moved):
+        asked = {k: i for k, i in asked.items() if i.outcome != SENT and _elsewhere(i, places)}
+    if not asked:
         return choice
     ids = {i.proposal.file_id for i in asked.values()}
-    files = {f.file_id: f for f in session.store.files() if f.file_id in ids}
+    files = {f.file_id: _placed(f, places) for f in session.store.files() if f.file_id in ids}
     baseline, info = session.learned()
     found = defaultdict(list)
     for f in run_audit("", [*files.values()], baseline, info, max_rows=session.max_rows).findings:
@@ -300,14 +307,33 @@ def _supported(session: Session, choice: Choice) -> Choice:
         if i.id in asked and not (
             fid in files and planner.still_follows(files[fid], found[fid], i.proposal)
         ):
-            choice.problems.append(f"{i.proposal.name}: [{i.id}] is approved, but {UNSUPPORTED}")
+            now = places.get(fid)
+            why = MOVED if now and [*now.folder_ids[:1]] != [i.proposal.home] else UNSUPPORTED
+            choice.problems.append(f"{i.proposal.name}: [{i.id}] is approved, but {why}")
             if i.outcome == SENT:  # it may have arrived, so it has to be looked at first
                 choice.problems[-1] += ". If it has not arrived, it is not sent again"
                 sent.add(i.id)
             else:
-                i = replace(i, decision="", outcome=STALE, detail=UNSUPPORTED)
+                i = replace(i, decision="", outcome=STALE, detail=why)
         items.append(i)
     return replace(choice, items=items, unsupported=frozenset(sent))
+
+
+def _elsewhere(item: Item, places: Mapping[str, Place]) -> bool:
+    """Has the file another name, path or folder than when this was proposed?"""
+    p, now = item.proposal, places.get(item.proposal.file_id)
+    then = f"{p.folder}/{p.name}" if p.folder else p.name
+    return now is not None and (now.path, *now.folder_ids[:1]) != (then, p.home)
+
+
+def _placed(status: FileStatus, places: Mapping[str, Place]) -> FileStatus:
+    """What was read of a file, with the name and the place that it has now."""
+    now = places.get(status.file_id)
+    if now is None:
+        return status
+    facts = status.facts and replace(status.facts, name=now.name).at(now)
+    return replace(status, name=now.name, path=now.path, folder_ids=tuple(now.folder_ids),
+                   facts=facts)  # fmt: skip
 
 
 def run_preview(session: Session) -> int:

@@ -39,6 +39,8 @@ Each bullet level has its own habit, so a correct ○ on level 2 is not compared
 
 Something that at least two and half of the other files in its folder also do is never reported. The file itself is in none of these counts, so it can't be the evidence for its own habit.
 
+**"Its folder" is where the files are now.** The baseline keeps what was seen in each file, and its name, as they were when you recorded it. Files move and folders get other names after that, so the places come from the file list that each run asks Google for. A file on your computer, checked without a sign-in, is compared by the places of the last scan.
+
 Every finding shows both numbers, and says which files they are about: "39 of 40 comparable Google Docs (98%) mainly use hyphen; 1 uses em dash".
 
 ## When it speaks

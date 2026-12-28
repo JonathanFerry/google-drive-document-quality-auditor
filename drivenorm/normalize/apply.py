@@ -58,8 +58,10 @@ ATTEMPTS = 3
 SIZES = ("row height", "narrow column")
 HISTORY = "To go back, open the file in Google and choose File > Version history"
 CHANGED = "the file has changed since this was proposed"
+MOVED = "the file is in another folder since this was proposed"
 UNSUPPORTED = (
-    "it rested on files that are no longer in your own My Drive, and does not follow without them"
+    "it rested on files that have moved since, are in a folder with another name or are no longer "
+    "in your own My Drive, and it does not follow any more"
 )
 DEPENDS = ""  # on whether something had been sent before
 
@@ -99,7 +101,7 @@ class Choice:
     items: list[Item]
     problems: list[str] = field(default_factory=list)
     policy: str = ""
-    # Sent by an interrupted run, and no longer following from the files that are left. If it
+    # Sent by an interrupted run, and no longer following from where the files are now. If it
     # turns out that they never arrived, they are not sent again.
     unsupported: frozenset[str] = frozenset()
 
@@ -257,7 +259,7 @@ class Applier:
 
     def _never_arrived(self, ids: Sequence[str]) -> list[str]:
         """These were sent by an earlier run and are not in the file. They are done now, unless
-        what they rested on has left the Drive since. Returns those that can be done."""
+        what they rested on has changed since. Returns those that can be done."""
         self._set_all(ids, PENDING)
         gone = [i for i in ids if i in self.unsupported]
         self._set_all(gone, STALE, UNSUPPORTED)
@@ -316,8 +318,7 @@ class Applier:
             and i.outcome in (SENT, VERIFIED)}  # fmt: skip
         if meta.get("parents", [""])[0] not in homes:
             sent = any(i.outcome == SENT for i in self.items.values() if i.proposal in mine)
-            raise Failed("the file is in another folder since this was proposed",
-                         UNSURE if sent else STALE)  # fmt: skip
+            raise Failed(MOVED, UNSURE if sent else STALE)
         return meta
 
     def _look(self, fid: str, sent: bool = False) -> Callable[[], None]:

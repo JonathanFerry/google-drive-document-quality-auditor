@@ -1,4 +1,4 @@
-# Acceptance report for 0.6.0
+# Acceptance report for 0.6.1
 
 What was checked before this version, how to repeat it, and what is still open. It covers scope, safety and release checks. It is not a validation for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).
 
@@ -39,6 +39,7 @@ pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 | The Sheets of this tool are left alone outside My Drive. That is looked up before every request, also to read | `test_queue_scope`, `test_own_sheets` | passed, simulated Google |
 | **Links in a report** open the tab, heading, cell or slide, or else the file | `test_own_sheets` | passed, simulated Google. In a report on a real Drive, all 643 such links in 217 files drawn at random led to a tab, heading, cell or slide that exists, and for cells to the words in the report |
 | **Comparing with the folder, the type or the whole Drive:** a file is never evidence for itself, rules come first, and weaker signs are no findings | `test_folder_habits`, `test_statistics` | passed |
+| **Files that moved since `learn`** count in the folder where they are now. Approvals that rested on them are judged again | `test_moved_files` | passed, simulated Google |
 | **Releases** need every required CI job on the exact commit | `test_release` | passed |
 | Owner, folder and destination are looked up right before every attempt | `test_scope`, `test_scope_review`, `test_sixth_writes` | passed, simulated Google. [A moment remains](normalization.md#limits) that Google gives no means to close |
 | **Recovery.** After an interruption at any step nothing is changed twice, and no file is lost | `test_normalize`, `test_reliability`, `test_sixth_writes`, `test_scope_review` | passed, simulated Google |
