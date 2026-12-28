@@ -97,6 +97,8 @@ NO_WRITING = (
 class DriveError(RuntimeError):
     """Something the person has to put right, said in plain words. It stops the run."""
 
+    for_every_file = False  # would any other request get this answer as well?
+
 
 class StorageFull(DriveError):
     """Google refused to store another file. Changes in files that exist still work."""
@@ -224,7 +226,9 @@ def execute(
         try:
             return request.execute(**options)
         except RefreshError as error:
-            raise DriveError("The Google sign-in has expired. Run drivenorm login again") from error
+            raise _for_every_file(
+                "The Google sign-in has expired. Run drivenorm login again"
+            ) from error
         except LOST as error:
             if once or attempt >= ATTEMPTS["lost"]:
                 raise ConnectionLost(
@@ -237,7 +241,7 @@ def execute(
                 raise
             if (once and not limited) or attempt >= ATTEMPTS["rate" if limited else "server"]:
                 if limited:
-                    raise DriveError(
+                    raise _for_every_file(
                         "Google is limiting requests. Run this again later to go on from here"
                     ) from error
                 raise
@@ -248,19 +252,25 @@ def execute(
         (sleep or time.sleep)(max(wait, least))
 
 
+def _for_every_file(said: str) -> DriveError:
+    error = DriveError(said)
+    error.for_every_file = True
+    return error
+
+
 def _stop_for_good(error: HttpError) -> None:
     """Errors that every other file would meet too."""
     text = str(error)
     if error.resp.status == 401:
-        raise DriveError("Google no longer accepts the sign-in. Run drivenorm login again")
+        raise _for_every_file("Google no longer accepts the sign-in. Run drivenorm login again")
     if error.resp.status == 403 and any(r in text for r in API_OFF):
-        raise DriveError(
+        raise _for_every_file(
             "Turn on the Drive, Docs, Sheets and Slides APIs in your Google Cloud project, "
             "then run this again"
         )
     if error.resp.status in (403, 429) and any(r in text for r in USED_UP):
-        kind = StorageFull if "storageQuotaExceeded" in text else DriveError
-        raise kind("The daily limit or the storage of this Google account is used up")
+        said = "The daily limit or the storage of this Google account is used up"
+        raise StorageFull(said) if "storageQuotaExceeded" in text else _for_every_file(said)
 
 
 def file_id(target: str) -> str:
@@ -437,20 +447,24 @@ class Drive:
 
         return self.execute(request, once=once, before=look)
 
-    def lost(self, fid: str) -> bool:
-        """Is it certain that a file is not in the person's own My Drive any more? Google's
-        answer about this very file counts, not that it is missing from a list. Without an
-        answer nothing is known, and that ends the run."""
+    def whereabouts(self, fid: str) -> Json | None:
+        """What Drive says about a file that is missing from a list, with its path. None: it is
+        certain that it is not in the person's own My Drive any more. Google's answer about this
+        very file counts. Without an answer nothing is known, and that ends the run."""
         try:
             meta: Json = self.execute(self.drive.files().get(fileId=fid, fields=FILE_FIELDS))
         except HttpError as error:
             if _no_longer_open(error):
-                return True
+                return None
             raise DriveError(
                 "Google did not say whether a file of your baseline is still in your My Drive "
                 f"(it answered {error.resp.status}), so nothing was compared. Try again later"
             ) from error
-        return bool(self.why_outside(meta))
+        around: dict[str, Json] = {}
+        if self.why_outside(meta, around):
+            return None
+        meta["path"], meta["folder_ids"] = self.place(meta, around)
+        return meta
 
     def get_file(self, target: str) -> Json:
         """One file by its link, within the same limits as a scan of the whole Drive. A

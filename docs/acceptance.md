@@ -1,4 +1,4 @@
-# Acceptance report for 0.6.0
+# Acceptance report for 0.6.1
 
 What was checked before this version, how to repeat it, and what is still open. It covers scope, safety and release checks. It is not a validation for regulated use (GxP, 21 CFR Part 11, clinical or diagnostic work).
 
@@ -39,6 +39,7 @@ pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 | The Sheets of this tool are left alone outside My Drive. That is looked up before every request, also to read | `test_queue_scope`, `test_own_sheets` | passed, simulated Google |
 | **Links in a report** open the tab, heading, cell or slide, or else the file | `test_own_sheets` | passed, simulated Google. In a report on a real Drive, all 643 such links in 217 files drawn at random led to a tab, heading, cell or slide that exists, and for cells to the words in the report |
 | **Comparing with the folder, the type or the whole Drive:** a file is never evidence for itself, rules come first, and weaker signs are no findings | `test_folder_habits`, `test_statistics` | passed |
+| **Files that moved since `learn`** count in the folder where they are now. Approvals that rested on them are judged again | `test_moved_files` | passed, simulated Google |
 | **Releases** need every required CI job on the exact commit | `test_release` | passed |
 | Owner, folder and destination are looked up right before every attempt | `test_scope`, `test_scope_review`, `test_sixth_writes` | passed, simulated Google. [A moment remains](normalization.md#limits) that Google gives no means to close |
 | **Recovery.** After an interruption at any step nothing is changed twice, and no file is lost | `test_normalize`, `test_reliability`, `test_sixth_writes`, `test_scope_review` | passed, simulated Google |
@@ -46,7 +47,7 @@ pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 | **Privacy** | [below](#the-search-for-private-data) | passed, with one remark |
 | **CI** on Linux (Python 3.11 to 3.14), macOS and Windows, package, oldest dependencies, known vulnerabilities | [the runs](https://github.com/JonathanFerry/google-drive-document-quality-auditor/actions/workflows/tests.yml) | see there |
 
-**Tests:** 2,375, all passed, on macOS with Python 3.12. They also passed with Python 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package. In these three runs two tests were skipped, because they need a Git checkout. They cover 96.1% of the code, branches included. CI asks for 95%.
+**Tests:** 2,440, all passed, on macOS with Python 3.12. They also passed with Python 3.14, with 3.11 and the oldest allowed versions of the dependencies, and from the source package. In these three runs two tests were skipped, because they need a Git checkout. They cover 96.1% of the code, branches included. CI asks for 95%.
 
 **Interruptions:** a conversion with other changes was cut off at every single request (125 for Word, 143 for Excel): before and after Google acted, and with a server error or a refusal that stays. After that the decisions were kept, or changed. In 3,216 such runs with 0.5.3 every review could be finished, no file was lost, nothing was changed twice, nothing that had been rejected was in a finished file, and the baseline was whole. That was a check by hand and is not part of the test suite. PowerPoint was not in it. It was not repeated for 0.6.0, which does not change the code that writes to Google.
 

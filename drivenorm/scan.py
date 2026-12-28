@@ -21,17 +21,21 @@ def listed(drive: Drive, store: Store) -> list[dict[str, Any]]:
     """The files of the Drive as it is now. What was learned from a file that is not among them
     is forgotten, once it is certain that the file left the person's own My Drive. It may have
     another owner, be somewhere else, in the trash or gone. An error stops this, and then the
-    baseline stays whole and nothing is compared with it."""
+    baseline stays whole and nothing is compared with it.
+
+    The others may have moved, so the store takes over where each of them is."""
     files = drive.list_files(store.reports())
     missing = store.baseline_ids() - {f["id"] for f in files}
     unsure = sorted(missing - drive.outside)
     with ThreadPoolExecutor(READERS) as pool:
-        lost = {fid for fid, gone in zip(unsure, pool.map(drive.lost, unsure), strict=True) if gone}
+        found = dict(zip(unsure, pool.map(drive.whereabouts, unsure), strict=True))
+    lost = {fid for fid, meta in found.items() if meta is None}
     here = {f["id"] for f in files}
     for fid in lost:  # of an Office file and its Google file, the person may keep either
         if store.twin(fid) in here:
             store.follow(fid, store.twin(fid))
     taken = store.leave_out(lost | (missing & drive.outside))
+    store.now_at([*files, *(meta for meta in found.values() if meta)])
     if taken:
         print(f"{taken:,} files of your baseline are no longer in your own My Drive, so what was "
               "learned from them does not count any more", flush=True)  # fmt: skip
@@ -39,10 +43,9 @@ def listed(drive: Drive, store: Store) -> list[dict[str, Any]]:
 
 
 def refresh_scope(drive: Drive, store: Store) -> None:
-    """For what uses the baseline without a scan. No file is read."""
-    if store.baseline_ids():
-        with store.scanning():
-            listed(drive, store)
+    """For what uses the baseline, or where files are, without a scan. No file is read."""
+    with store.scanning():
+        listed(drive, store)
 
 
 def scan(drive: Drive, store: Store, record: Literal["no", "if complete", "yes"] = "no") -> int:

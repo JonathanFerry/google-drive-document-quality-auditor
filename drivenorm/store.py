@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from drivenorm.facts import FileFacts
+from drivenorm.facts import FileFacts, Place
 from drivenorm.files import private_folder
 
 # Raise this when a reader starts to collect something else: every file is read
@@ -140,6 +140,7 @@ class Store:
 
     def __init__(self, path: Path, account: str = "") -> None:
         self.path, self.account = path, account
+        self._now: dict[str, Place] = {}  # where files are, by what this run was told
         private_folder(path.parent)
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
         try:
@@ -269,6 +270,7 @@ class Store:
                  settings_key(facts.kind, max_rows), s.status, s.detail, s.scanned_at,
                  facts.to_json(), json.dumps(facts.folder_ids)),
             )  # fmt: skip
+        self._now[s.file_id] = Place(s.path, s.folder_ids, s.name)
 
     def fail(self, file_id: str, reason: str) -> None:
         with self.db:
@@ -278,6 +280,7 @@ class Store:
         """A file that is no longer in the Drive."""
         with self.db:
             self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
+        self._now.pop(file_id, None)
 
     def finish(self, unsupported: Mapping[str, int]) -> None:
         with self.db:
@@ -299,10 +302,27 @@ class Store:
             for r in rows
         ]
 
-    def places(self) -> dict[str, tuple[str, list[str]]]:
-        """Where each file is now: its path, and the IDs of its folders."""
-        rows = self.db.execute("SELECT id, path, folder_ids FROM files")
-        return {fid: (path, _loaded(ids)) for fid, path, ids in rows}
+    def now_at(self, files: Iterable[Mapping[str, Any]]) -> None:
+        """Take over where files are. The table of the last scan stays as it is, so that the
+        next one reads the files that moved. What was learned stays as well."""
+        self._now = {}
+        for f in files:
+            self.told(f)
+
+    def told(self, f: Mapping[str, Any]) -> None:
+        """Where one file is."""
+        self._now[f["id"]] = Place(f["path"], tuple(f["folder_ids"]), f["name"])
+
+    def located(self, file_id: str) -> bool:
+        """Was this run told where the file is?"""
+        return file_id in self._now
+
+    def places(self) -> dict[str, Place]:
+        """Where each file is, as far as this run was told, or else since the last scan."""
+        rows = self.db.execute("SELECT id, path, folder_ids, name FROM files")
+        return {
+            fid: Place(path, tuple(_loaded(ids)), name) for fid, path, ids, name in rows
+        } | self._now
 
     # -- the baseline ------------------------------------------------------------
 

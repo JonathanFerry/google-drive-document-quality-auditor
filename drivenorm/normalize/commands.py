@@ -4,24 +4,29 @@ from __future__ import annotations
 
 import secrets
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from googleapiclient.errors import HttpError
+
 from drivenorm.audit import run_audit
 from drivenorm.compare import RULE, Finding, judge
 from drivenorm.drive import ConnectionLost, DriveError, Json, OutOfScope, file_id
+from drivenorm.facts import Place
 from drivenorm.normalize import google, review
-from drivenorm.normalize.apply import UNSUPPORTED, Applier, Choice, choose
+from drivenorm.normalize.apply import MOVED, NOT_KNOWN, UNSUPPORTED, Applier, Choice, choose
 from drivenorm.normalize.ledger import CLOSING, DROPPED, MAKING, OPEN, Ledger, Review
 from drivenorm.normalize.models import LISTED, digest, told
 from drivenorm.normalize.office import TARGETS
 from drivenorm.normalize.plan import SETTABLE, Planner
 from drivenorm.normalize.proposal import (
     ANEW,
+    CONVERT,
     DONE,
     MANUAL,
+    MOVE,
     PENDING,
     REJECTED,
     RENAME,
@@ -31,11 +36,12 @@ from drivenorm.normalize.proposal import (
     TURNED_DOWN,
     VERIFIED,
     Item,
+    Proposal,
 )
 from drivenorm.readers.local import Unreadable
 from drivenorm.report import printable
 from drivenorm.scan import refresh_scope, scan
-from drivenorm.store import FileStatus, now
+from drivenorm.store import FileStatus, now, status_of
 
 if TYPE_CHECKING:
     from drivenorm.cli import Session
@@ -272,7 +278,7 @@ def _to_do(session: Session, ledger: Ledger, current: Review) -> Choice:
         return _choice(session, current, items)
     choice = _choice(session, current, items)
     _say("Your rules or your baseline changed since this review was made. Only what an interrupted "
-         "run has begun will be finished")  # fmt: skip
+         "run has begun is looked at, and finished if it still follows")  # fmt: skip
     return replace(choice, items=[i for i in choice.items if i.outcome == SENT])
 
 
@@ -281,33 +287,116 @@ def _choice(session: Session, current: Review, items: Sequence[Item]) -> Choice:
 
 
 def _supported(session: Session, choice: Choice) -> Choice:
-    """An approval rests on what was found, and that can rest on files that have left the Drive
-    since. Then it is judged again without them, and what no longer follows is not done."""
-    info = session.baseline_info()
-    asked = {i.id: i for i in choice.approved}
-    if info is None or not info.left_out or not asked:
+    """An approval rests on what was found, and that rests on the rules and on other files. They
+    can have moved or left the Drive since, and so can the file itself, or a folder around it has
+    another name. So each approval is judged again by where everything is now, and what does not
+    follow any more is not done. What cannot be judged is not done either, but stays approved."""
+    asked = choice.approved
+    ours = {i.id for i in asked}
+    if session.baseline_info() is None or not asked:
         return choice
-    ids = {i.proposal.file_id for i in asked.values()}
-    files = {f.file_id: f for f in session.store.files() if f.file_id in ids}
+    ids, places = {i.proposal.file_id for i in asked}, session.store.places()
+    files = {f.file_id: _placed(f, places) for f in session.store.files()
+             if f.file_id in ids and f.facts and session.store.located(f.file_id)}  # fmt: skip
+    read, unread = set[str](), dict[str, str]()
+
+    def look_up(fids: Iterable[str]) -> None:
+        for fid in sorted({*fids} - read):
+            read.add(fid)
+            files.pop(fid, None)
+            now = _read_now(session, fid)
+            if isinstance(now, FileStatus):
+                files[fid] = now
+            elif now:
+                unread[fid] = now
+            # Or else it is gone. Nothing is changed there: apply looks itself, and says why.
+
+    look_up(ids - files.keys())
     baseline, info = session.learned()
-    found = defaultdict(list)
-    for f in run_audit("", [*files.values()], baseline, info, max_rows=session.max_rows).findings:
-        found[f.file_id].append(f)
     planner = Planner(session.drive, baseline)
-    items, sent = [], set()
+
+    def lapsed() -> dict[str, Item]:
+        found = defaultdict(list)
+        audit = run_audit("", [*files.values()], baseline, info, max_rows=session.max_rows)
+        for f in audit.findings:
+            found[f.file_id].append(f)
+        return {
+            i.id: i for i in asked if (fid := i.proposal.file_id) in files
+            and not planner.still_follows(files[fid], found[fid], i.proposal)
+        }  # fmt: skip
+
+    off = lapsed()
+    if off:  # the last scan can be old, or have read fewer rows. The file itself has the say
+        look_up(i.proposal.file_id for i in off.values())
+        off = lapsed()
+    items, sent = [], dict[str, tuple[str, str]]()
     for i in choice.items:
-        fid = i.proposal.file_id
-        if i.id in asked and not (
-            fid in files and planner.still_follows(files[fid], found[fid], i.proposal)
-        ):
-            choice.problems.append(f"{i.proposal.name}: [{i.id}] is approved, but {UNSUPPORTED}")
-            if i.outcome == SENT:  # it may have arrived, so it has to be looked at first
-                choice.problems[-1] += ". If it has not arrived, it is not sent again"
-                sent.add(i.id)
+        p = i.proposal
+        if i.id in off or (i.id in ours and p.file_id in unread):
+            if p.file_id in unread:  # it is asked again next time
+                outcome, why = PENDING, f"{NOT_KNOWN}: {unread[p.file_id]}"
             else:
-                i = replace(i, decision="", outcome=STALE, detail=UNSUPPORTED)
+                there = [*files[p.file_id].folder_ids[:1]] == [p.home]
+                outcome, why = STALE, UNSUPPORTED if there else MOVED
+            said = f"{p.name}: [{i.id}] is approved, but {why}"
+            if i.outcome == SENT:  # it may have arrived, so it has to be looked at first
+                sent[i.id] = outcome, why
+                if p.file_id in unread or _as_before(p, files[p.file_id]):
+                    choice.problems.append(f"{said}. If it has not arrived, it is not sent again")
+            else:
+                choice.problems.append(said)
+                i = replace(i, decision="", outcome=outcome if outcome == STALE else i.outcome,
+                            detail=why)  # fmt: skip
         items.append(i)
-    return replace(choice, items=items, unsupported=frozenset(sent))
+    return replace(choice, items=items, unsupported=sent)
+
+
+def _read_now(session: Session, fid: str) -> FileStatus | str | None:
+    """A file as it is at this moment, or why that is not known. None: it is not in the
+    person's own My Drive any more, and that is certain."""
+    try:
+        meta = session.drive.get_file(fid)
+        session.store.told(meta)
+        return status_of(session.drive.read(meta))
+    except Unreadable as error:
+        return str(error)
+    except (DriveError, HttpError) as error:
+        why = _about_this_file(error)
+    try:
+        return why if session.drive.whereabouts(fid) else None
+    except (DriveError, HttpError) as error:  # also about a folder around it
+        _about_this_file(error)
+        return why
+
+
+def _about_this_file(error: DriveError | HttpError) -> str:
+    """What is said of one file. What would keep every other one waiting too ends the run."""
+    if isinstance(error, HttpError):
+        return f"Google answered {error.resp.status}"
+    if isinstance(error, ConnectionLost) or error.for_every_file:
+        raise error
+    return str(error)
+
+
+def _as_before(p: Proposal, now: FileStatus) -> bool:
+    """Does the file still have what a change that was sent should have put right?"""
+    if p.operation == RENAME:
+        return now.name == p.now
+    if p.operation == MOVE:
+        return [*now.folder_ids[:1]] == [p.home]
+    if p.operation == CONVERT:
+        return True  # the Office file is still there
+    return now.facts is not None and p.value in now.facts.counts.get(p.check, ())
+
+
+def _placed(status: FileStatus, places: Mapping[str, Place]) -> FileStatus:
+    """What was read of a file, with the name and the place that it has now."""
+    now = places.get(status.file_id)
+    if now is None:
+        return status
+    facts = status.facts and replace(status.facts, name=now.name).at(now)
+    return replace(status, name=now.name, path=now.path, folder_ids=tuple(now.folder_ids),
+                   facts=facts)  # fmt: skip
 
 
 def run_preview(session: Session) -> int:
@@ -322,14 +411,15 @@ def run_preview(session: Session) -> int:
     counts = Counter(SAID_DECISION[i.decision] for i in choice.items if not i.resolved)
     _say("Decisions: " + (", ".join(f"{n:,} {w}" for w, n in sorted(counts.items())) or "all done"))
     _problems(choice)
-    waiting = {i.id for i in choice.waiting()}
-    approved = [i for i in choice.approved if i.id not in waiting]
+    waiting, now_at = {i.id for i in choice.waiting()}, session.store.places()
+    approved = [i for i in choice.approved if i.id not in {*waiting, *choice.unsupported}]
     if approved:
         _say(f"\ndrivenorm apply would make these {len(approved):,} changes:")
     last = ""
     for i in approved:
         p = i.proposal
-        path = f"{p.folder}/{p.name}".strip("/")
+        now = now_at.get(p.file_id)
+        path = now.path if now else f"{p.folder}/{p.name}".strip("/")
         if path != last:
             _say(f"\n{path}")
             last = path

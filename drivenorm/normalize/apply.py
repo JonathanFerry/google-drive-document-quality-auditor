@@ -9,7 +9,7 @@ file itself whether the change was made, and does not make it twice.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from googleapiclient.errors import HttpError
@@ -58,9 +58,12 @@ ATTEMPTS = 3
 SIZES = ("row height", "narrow column")
 HISTORY = "To go back, open the file in Google and choose File > Version history"
 CHANGED = "the file has changed since this was proposed"
+MOVED = "the file is in another folder since this was proposed"
 UNSUPPORTED = (
-    "it rested on files that are no longer in your own My Drive, and does not follow without them"
+    "it rested on files or rules that have changed, moved or left your own My Drive since, and it "
+    "does not follow any more"
 )
+NOT_KNOWN = "the file could not be read, so it is not known whether this still follows"
 DEPENDS = ""  # on whether something had been sent before
 
 
@@ -99,9 +102,9 @@ class Choice:
     items: list[Item]
     problems: list[str] = field(default_factory=list)
     policy: str = ""
-    # Sent by an interrupted run, and no longer following from the files that are left. If it
-    # turns out that they never arrived, they are not sent again.
-    unsupported: frozenset[str] = frozenset()
+    # Sent by an interrupted run, and no longer following from where the files are now. If it
+    # turns out that they never arrived, they are not sent again. What becomes of them, and why.
+    unsupported: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
     @property
     def code(self) -> str:
@@ -149,7 +152,7 @@ class Applier:
         self.reader, self._writer, self.ledger = reader, writer, ledger
         self.review, self.planner = review, planner
         self._follow = follow  # what was learned from a file goes on under another ID
-        self.unsupported: frozenset[str] = frozenset()
+        self.unsupported: Mapping[str, tuple[str, str]] = {}
         self.items: dict[str, Item] = {}
         self.touched: dict[str, str] = {}  # files that were changed, and what became of them
         self.begun: set[str] = set()  # what an earlier run had sent and not checked
@@ -257,10 +260,11 @@ class Applier:
 
     def _never_arrived(self, ids: Sequence[str]) -> list[str]:
         """These were sent by an earlier run and are not in the file. They are done now, unless
-        what they rested on has left the Drive since. Returns those that can be done."""
+        what they rested on has changed since. Returns those that can be done."""
         self._set_all(ids, PENDING)
         gone = [i for i in ids if i in self.unsupported]
-        self._set_all(gone, STALE, UNSUPPORTED)
+        for i in gone:
+            self._set(self.items[i], *self.unsupported[i])
         return [i for i in ids if i not in gone]
 
     def _fail(self, ids: Sequence[str], why: str, outcome: str) -> None:
@@ -316,8 +320,7 @@ class Applier:
             and i.outcome in (SENT, VERIFIED)}  # fmt: skip
         if meta.get("parents", [""])[0] not in homes:
             sent = any(i.outcome == SENT for i in self.items.values() if i.proposal in mine)
-            raise Failed("the file is in another folder since this was proposed",
-                         UNSURE if sent else STALE)  # fmt: skip
+            raise Failed(MOVED, UNSURE if sent else STALE)
         return meta
 
     def _look(self, fid: str, sent: bool = False) -> Callable[[], None]:
@@ -609,7 +612,8 @@ class Applier:
                 self._set_all(missing, FAILED, "the file was a Google file already when this was "
                               "approved")  # fmt: skip
                 return
-            if not missing and not unwanted and self._same_place(made, source):
+            lapsed = [i for i in ids if i in self.unsupported]  # then the Office file stays
+            if not (missing or unwanted or lapsed) and self._same_place(made, source):
                 self._finish(item, extras, made)
                 return
         why = self._why_not(source, "canTrash")
@@ -624,9 +628,10 @@ class Applier:
             raise Failed(why, STALE)
         begun = [i for i in ids if self.items[i].outcome == SENT]
         if len(self._never_arrived(begun)) < len(begun):
-            self._set_all([i for i in ids if self.items[i].outcome == PENDING], STALE,
-                          "a change that was approved with it no longer follows from the files "
-                          "that are left")  # fmt: skip
+            if any(self.items[i].outcome == STALE for i in begun):  # or else it is not known yet
+                self._set_all([i for i in ids if self.items[i].outcome == PENDING], STALE,
+                              "a change that was approved with it no longer follows from the "
+                              "files that are left")  # fmt: skip
             return
         self._open(p.file_id, "canTrash")  # it may be in another folder by now
         data, why, facts = self.planner.convertible(source, self.writer, self._look(p.file_id))

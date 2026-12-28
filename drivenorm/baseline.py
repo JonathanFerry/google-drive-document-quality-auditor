@@ -15,12 +15,12 @@ all files of the Drive. ``Baseline.usual`` says which of them speaks for a file.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from math import sqrt
 from typing import NamedTuple
 
-from drivenorm.facts import FileFacts
+from drivenorm.facts import FileFacts, Place
 from drivenorm.features import (
     FOLDER,
     KINDS_WITH,
@@ -61,11 +61,14 @@ def top(counter: Counter[str]) -> tuple[str, int] | None:
 
 
 class Baseline:
-    """``places`` says where files are now, if they moved since the baseline was recorded:
-    a file that was put in an exempt folder no longer counts."""
+    """What was seen in a file, and its name, count as they were learned. Where it is counts as
+    it is now: ``places`` says that, because files move and folders get other names after the
+    baseline was recorded. So a file is compared with those that are in its folder today, and
+    one that was put in an exempt folder no longer counts. Without a place, a file is where it
+    was when its facts were read."""
 
     def __init__(self, rules: Rules, files: Iterable[FileFacts] = (),
-                 places: Mapping[str, tuple[str, Sequence[str]]] | None = None
+                 places: Mapping[str, Place] | None = None
                  ) -> None:  # fmt: skip
         self.rules = rules
         self.places = places or {}
@@ -83,12 +86,14 @@ class Baseline:
         for facts in files:
             old = bool(facts.modified) and facts.modified[:10] < rules.settings.learn_since
             if facts.file_id not in self.files and not old and not self._exempt(facts):
+                if facts.file_id in self.places:
+                    facts = facts.at(Place(*self.places[facts.file_id]))
                 self.files[facts.file_id] = facts
                 self.names[facts.home] = facts.folder
                 self._count(facts, 1)
 
     def _exempt(self, facts: FileFacts, check: str = "") -> bool:
-        path, ids = self.places.get(facts.file_id, (facts.path, facts.folder_ids))
+        path, ids, *_ = self.places.get(facts.file_id, (facts.path, facts.folder_ids))
         return self.rules.exempt(path, check, [facts.file_id, *ids])
 
     def __len__(self) -> int:
