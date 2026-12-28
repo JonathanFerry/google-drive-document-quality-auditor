@@ -9,7 +9,7 @@ python -m benchmark.run --set holdout   # held-out set
 
 Both run offline, in a few seconds each. CI runs them on every change and fails if any number differs from the published ones.
 
-**The tables up to "Are your rules carried out?" are the published results of version 0.5.3.** They stay as they are ([saved](../benchmark/results/holdout-0-5-3.json)). What the version after it does is in [folder habits](#folder-habits-the-plan-written-before-the-held-out-run).
+**The tables up to "Are your rules carried out?" are the published results of version 0.5.3.** They stay as they are ([saved](../benchmark/results/holdout-0-5-3.json)). What 0.6.0 does is in [folder habits](#folder-habits-the-plan-written-before-the-held-out-run).
 
 ## Result
 
@@ -268,7 +268,7 @@ No defect of the program was among them. Deliberate exceptions do not cause miss
 
 120 Drives with 4,940 files, run once with each version.
 
-| | 0.5.3 | New version |
+| | 0.5.3 | 0.6.0, the new version |
 |---|---|---|
 | **Learned conventions:** precision | 74.0% (69.5% to 78.4%) | 76.6% (72.9% to 80.1%) |
 | recall | 51.8% (45.6% to 57.3%) | 63.9% (57.9% to 69.3%) |

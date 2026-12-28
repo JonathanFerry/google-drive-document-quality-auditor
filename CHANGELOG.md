@@ -2,9 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
-## Unreleased
+## 0.6.0 - 2026-12-28
 
-Finds more departures from your habits, without a lower limit for what counts as unusual.
+Finds more departures from your habits. What counts as unusual stays the same: no more than a tenth of the files.
 
 ### Changed
 - **A file is compared with its own folder first,** if the folder has a clear habit. Until now only names and places were. If a folder does something else than the rest of the Drive, its files are not reported for it.
@@ -20,6 +20,10 @@ Finds more departures from your habits, without a lower limit for what counts as
 - On 120 new made-up Drives that were locked before, against 0.5.3 on the same files: precision for habits 74.0% and now 76.6%, recall 51.8% and now 63.9%. Rules are found as before. [Plan, result and limits](docs/validation.md#folder-habits-the-plan-written-before-the-held-out-run)
 - The results of 0.5.3 stay published. The older sets have new results next to them, and were used for development this time.
 - A benchmark for rules about the nine newer checks.
+
+### Good to know
+- Your baseline, your rules and an open review stay as they are. No default setting has changed.
+- `apply` has still never changed a real Google file. [What is open](docs/acceptance.md#open)
 
 ## 0.5.3 - 2026-12-27
 

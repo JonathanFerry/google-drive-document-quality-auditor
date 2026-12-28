@@ -88,7 +88,7 @@ Notes/Packing List: Trip Weald
 40 files checked, 3 with differences: 0 to fix, 5 to review
 Not judged (too few files, or no clear habit):
   Google Docs: name style
-Report 075114b8a0d2ee3f · baseline made-up · rules e3b0c44298fc
+Report 580407a97e73aaed · baseline made-up · rules e3b0c44298fc
 
 
 4. Rules in the person's own words, which outrank the baseline
