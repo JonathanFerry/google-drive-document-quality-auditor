@@ -13,7 +13,7 @@ It works like statistical quality control, applied to documents: measure the pop
 
 - **Two separate capabilities:** a deterministic check against rules you wrote, and a statistical check against conventions learned from your files. Every finding says which one it rests on.
 - **Rule compliance:** 32 types of rules in six file formats. In a held-out benchmark with synthetic files, 4,954 of 5,059 violations were reported (97.9%), with no false positives.
-- **Learned conventions are weaker:** 82.6% precision and 36.0% recall in a separate held-out benchmark. Most of what is missed is marked "not judged". On a newer set of test Drives, 0.5.3 found 51.8% and the version in this repository 63.9%. [All benchmarks and their limits](#how-good-is-it)
+- **Learned conventions are weaker:** 82.6% precision and 36.0% recall in a separate held-out benchmark. Most of what is missed is marked "not judged". On a newer set of test Drives, 0.5.3 found 51.8% and 0.6.0 finds 63.9%. [All benchmarks and their limits](#how-good-is-it)
 - **Controlled changes:** each finding shows its evidence, a person approves each change, and the file is read again afterwards to verify it. A record of every change is kept. This was tested against a simulated Google only, not yet on real Google files.
 - **Tests:** 2,375, covering 96% of the code, branches included, on Linux, macOS and Windows.
 
@@ -132,9 +132,9 @@ What became of the 485 mistakes in the held-out set:
 
 **More than half of the mistakes were missed.** Recall is lowest in small collections, and a mistake that many files share looks normal. If the evidence is too thin, the tool says "not judged" instead of guessing. That is a deliberate, conservative choice, but it is a real gap in coverage and not a detection. It is not a warning either: about 35% of the correct properties (2,185 of 6,236) were also not judged.
 
-**Since 0.5.3 (not released yet)** a file is compared with its own folder first, and small groups with the whole Drive. Both versions were run once on the same 120 new made-up Drives (4,940 files), which were locked before. Learned conventions only:
+**Since version 0.6.0** a file is compared with its own folder first, and small groups with the whole Drive. Both versions were run once on the same 120 new made-up Drives (4,940 files), which were locked before. Learned conventions only:
 
-| New held-out set | 0.5.3 | This version | Difference |
+| New held-out set | 0.5.3 | 0.6.0 | Difference |
 |---|---|---|---|
 | Precision | 74.0% | 76.6% | +2.6 points (+1.2 to +4.2) |
 | Recall | 51.8% | 63.9% | +12.1 points (+10.0 to +14.7) |
