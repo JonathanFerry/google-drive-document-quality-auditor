@@ -612,7 +612,8 @@ class Applier:
                 self._set_all(missing, FAILED, "the file was a Google file already when this was "
                               "approved")  # fmt: skip
                 return
-            if not missing and not unwanted and self._same_place(made, source):
+            lapsed = [i for i in ids if i in self.unsupported]  # then the Office file stays
+            if not (missing or unwanted or lapsed) and self._same_place(made, source):
                 self._finish(item, extras, made)
                 return
         why = self._why_not(source, "canTrash")

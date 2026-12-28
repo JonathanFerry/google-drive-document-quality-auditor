@@ -9,6 +9,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from google.auth.exceptions import RefreshError
 
 from drivenorm.baseline import Baseline
 from drivenorm.compare import judge
@@ -501,20 +502,39 @@ def test_a_folder_that_cannot_be_looked_up_does_not_keep_the_others_waiting(unre
     assert unread.content[SECOND].text == "a - b\n" and unread.content[DOC_ID].text == "a — b\n"
 
 
-def test_an_answer_that_every_file_would_get_ends_the_run(unread, capsys):
-    unread.fail["get", DOC_ID] = http_error(401)
+@pytest.mark.parametrize("error", [http_error(401), RefreshError("expired")])
+def test_an_answer_that_every_file_would_get_ends_the_run(unread, capsys, error):
+    unread.fail["get", DOC_ID] = error
     code, said = run(capsys, "preview")
     assert code == 2 and "login again" in said and "is approved" not in said
 
 
-@pytest.mark.parametrize("step", ["stage", "edit"])
+def test_an_office_file_stays_if_its_conversion_does_not_follow_any_more(
+    world, home, capsys, monkeypatch
+):
+    rules = test_files.RULES + '\n[[exempt]]\npath = "Old/*"\n'
+    monkeypatch.setattr(test_files, "RULES", rules)
+    test_files.add_office(world)
+    test_files.review(world, home, capsys, test_files.GOOGLE)
+    world.decide("Approve")
+    stop_at(monkeypatch, capsys, "trash")  # the Google file is complete and checked
+    world.metas["folder-Notes"]["name"] = "Old"
+    said = run(capsys, "preview")[1]
+    assert "is approved, but" in said and "would make" not in said
+    code, said = run(capsys, "apply", "--confirm", code_of(said))
+    assert code == 1 and "applied" not in said and not world.metas[test_files.OLD].get("trashed")
+    left = [m["name"] for m in world.metas.values() if not m.get("trashed")]
+    assert not any("CONVERTING" in name for name in left)
+
+
+@pytest.mark.parametrize(("step", "after"), [("stage", True), ("edit", True), ("trash", False)])
 def test_a_conversion_waits_as_well_if_its_file_cannot_be_read(
-    world, home, capsys, monkeypatch, step
+    world, home, capsys, monkeypatch, step, after
 ):
     test_files.add_office(world)
     test_files.review(world, home, capsys, test_files.GOOGLE)
     world.decide("Approve")
-    stop_at(monkeypatch, capsys, step, after=True)
+    stop_at(monkeypatch, capsys, step, after=after)
     (path,) = home.glob("accounts/*/drive.sqlite")
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("UPDATE files SET facts = NULL WHERE id = ?", (test_files.OLD,))

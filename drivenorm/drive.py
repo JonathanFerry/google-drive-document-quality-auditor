@@ -226,7 +226,9 @@ def execute(
         try:
             return request.execute(**options)
         except RefreshError as error:
-            raise DriveError("The Google sign-in has expired. Run drivenorm login again") from error
+            raise _for_every_file(
+                "The Google sign-in has expired. Run drivenorm login again"
+            ) from error
         except LOST as error:
             if once or attempt >= ATTEMPTS["lost"]:
                 raise ConnectionLost(

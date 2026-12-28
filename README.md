@@ -15,7 +15,7 @@ It works like statistical quality control, applied to documents: measure the pop
 - **Rule compliance:** 32 types of rules in six file formats. In a held-out benchmark with synthetic files, 4,954 of 5,059 violations were reported (97.9%), with no false positives.
 - **Learned conventions are weaker:** 82.6% precision and 36.0% recall in a separate held-out benchmark. Most of what is missed is marked "not judged". On a newer set of test Drives, 0.5.3 found 51.8% and 0.6.0 finds 63.9%. [All benchmarks and their limits](#how-good-is-it)
 - **Controlled changes:** each finding shows its evidence, a person approves each change, and the file is read again afterwards to verify it. A record of every change is kept. This was tested against a simulated Google only, not yet on real Google files.
-- **Tests:** 2,437, covering 96% of the code, branches included, on Linux, macOS and Windows.
+- **Tests:** 2,440, covering 96% of the code, branches included, on Linux, macOS and Windows.
 
 Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code) (Anthropic's Claude) wrote most of the code as co-author.
 
@@ -183,7 +183,7 @@ A cell in the Sheet never changes a file by itself, "Pending" is never an approv
 
 ## Tests
 
-2,437 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+2,440 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 
