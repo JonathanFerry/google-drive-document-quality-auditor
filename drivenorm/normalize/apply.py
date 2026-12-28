@@ -9,7 +9,7 @@ file itself whether the change was made, and does not make it twice.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from googleapiclient.errors import HttpError
@@ -60,9 +60,10 @@ HISTORY = "To go back, open the file in Google and choose File > Version history
 CHANGED = "the file has changed since this was proposed"
 MOVED = "the file is in another folder since this was proposed"
 UNSUPPORTED = (
-    "it rested on files that have moved since, are in a folder with another name or are no longer "
-    "in your own My Drive, and it does not follow any more"
+    "it rested on files or rules that have changed, moved or left your own My Drive since, and it "
+    "does not follow any more"
 )
+NOT_KNOWN = "the file could not be read, so it is not known whether this still follows"
 DEPENDS = ""  # on whether something had been sent before
 
 
@@ -102,8 +103,8 @@ class Choice:
     problems: list[str] = field(default_factory=list)
     policy: str = ""
     # Sent by an interrupted run, and no longer following from where the files are now. If it
-    # turns out that they never arrived, they are not sent again.
-    unsupported: frozenset[str] = frozenset()
+    # turns out that they never arrived, they are not sent again. What becomes of them, and why.
+    unsupported: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
     @property
     def code(self) -> str:
@@ -151,7 +152,7 @@ class Applier:
         self.reader, self._writer, self.ledger = reader, writer, ledger
         self.review, self.planner = review, planner
         self._follow = follow  # what was learned from a file goes on under another ID
-        self.unsupported: frozenset[str] = frozenset()
+        self.unsupported: Mapping[str, tuple[str, str]] = {}
         self.items: dict[str, Item] = {}
         self.touched: dict[str, str] = {}  # files that were changed, and what became of them
         self.begun: set[str] = set()  # what an earlier run had sent and not checked
@@ -262,7 +263,8 @@ class Applier:
         what they rested on has changed since. Returns those that can be done."""
         self._set_all(ids, PENDING)
         gone = [i for i in ids if i in self.unsupported]
-        self._set_all(gone, STALE, UNSUPPORTED)
+        for i in gone:
+            self._set(self.items[i], *self.unsupported[i])
         return [i for i in ids if i not in gone]
 
     def _fail(self, ids: Sequence[str], why: str, outcome: str) -> None:

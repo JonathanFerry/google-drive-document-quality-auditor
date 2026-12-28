@@ -14,16 +14,17 @@ from drivenorm.baseline import Baseline
 from drivenorm.compare import judge
 from drivenorm.drive import Drive, DriveError
 from drivenorm.facts import FileFacts, Place
+from drivenorm.readers.local import Unreadable
 from drivenorm.report import describe_baseline
 from drivenorm.rules import Exemption, Rules
 from drivenorm.store import Store
 from tests import test_files
-from tests.support import http_error, run
+from tests.support import SHEET, http_error, run
 from tests.test_fifth_audit import stop_at, texts, theirs
 from tests.test_fourth_review import DOC_ID
 from tests.test_normalize import apply, code_of, outcomes, touched
 from tests.test_scope import saved
-from tests.workspace import Para, SimDoc, look
+from tests.workspace import Cell, Para, SimBook, SimDoc, look
 
 home, world = test_files.home, test_files.world
 
@@ -290,7 +291,7 @@ def fonts(world):
 def test_an_approval_is_not_carried_out_when_its_evidence_moved_away(approved, capsys):
     put_in(approved, TOUR, "folder-Menu")
     code, said = run(capsys, "preview")
-    assert code == 0 and "rested on files that have moved" in said and "Lora" not in said
+    assert code == 0 and "rested on files" in said and "Lora" not in said
     code, _ = run(capsys, "apply", "--confirm", code_of(said))
     assert code == 1 and touched(approved) == [] and "Papyrus" in fonts(approved)
     assert outcomes(approved)[0].startswith("out of date")
@@ -451,6 +452,96 @@ def test_a_file_that_google_refuses_for_now_is_no_loss(world, home, capsys, monk
     assert "not now" in said and "would make" not in said and outcomes(world) == ["pending"]
     code, said = apply(capsys)
     assert code == 0 and world.content[DOC_ID].text == "a - b\n", said
+
+
+SECOND = "document-the-second"
+
+
+@pytest.fixture
+def two(world, home, capsys):
+    """Two approved changes, each in a file of its own."""
+    (home / "rules.toml").write_text(DASH.format("Old/*"), "utf-8")
+    assert run(capsys, "learn")[0] == 0
+    for n, fid in enumerate((DOC_ID, SECOND), 50):
+        world.add(fid, f"Day #{n}", texts("a — b"), "folder-Notes")
+    run(capsys, "review", DOC_ID, SECOND, "--rules-only")
+    world.decide("Approve")
+    world.writes.clear()
+    return world
+
+
+@pytest.mark.parametrize("error", [http_error(403, "insufficientFilePermissions"),
+                                   http_error(404), http_error(403, "domainPolicy"),
+                                   http_error(500)])  # fmt: skip
+def test_a_file_that_is_out_of_reach_does_not_keep_the_others_waiting(two, capsys, error):
+    two.metas[DOC_ID]["ownedByMe"] = False
+    two.fail["get", DOC_ID] = error
+    code, said = apply(capsys)
+    assert code == 1 and two.content[SECOND].text == "a - b\n", said
+    assert two.content[DOC_ID].text == "a — b\n"
+
+
+def test_a_check_that_read_fewer_rows_costs_no_approval(world, home, capsys):
+    (home / "rules.toml").write_text(DASH.format("Old/*"), "utf-8")
+    cells = {(r, 0): Cell("x") for r in range(15)} | {(14, 0): Cell("Start — end")}
+    world.add("spreadsheet-to-change", "Log #1", SimBook({"Log": cells}), "folder-Notes", SHEET)
+    run(capsys, "learn")
+    run(capsys, "review", "spreadsheet-to-change", "--rules-only")
+    world.decide("Approve")
+    run(capsys, "check", "--all", "--max-rows", "5")
+    code, said = apply(capsys)
+    assert code == 0 and "Start - end" in world.content["spreadsheet-to-change"].text, said
+
+
+def test_what_was_sent_waits_as_well_if_its_file_cannot_be_read(two, capsys, monkeypatch):
+    stop_at(monkeypatch, capsys, "edit")
+    two.metas["folder-Notes"]["name"] = "Papers"
+    two.fail["doc", DOC_ID] = http_error(400)
+    run(capsys, "check", "--all")
+    del two.fail["doc", DOC_ID]
+    real = Drive.read
+
+    def read(self, meta):
+        if meta["id"] == DOC_ID:
+            raise Unreadable("not now")
+        return real(self, meta)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Drive, "read", read)
+        said = run(capsys, "preview")[1]
+        assert "not now. If it has not arrived, it is not sent again" in said
+        run(capsys, "apply", "--confirm", code_of(said))
+    assert two.content[DOC_ID].text == "a — b\n" and two.content[SECOND].text == "a - b\n"
+    assert [o.partition(":")[0] for o in outcomes(two)] == ["pending", "applied and verified"]
+    code, said = apply(capsys)
+    assert code == 0 and two.content[DOC_ID].text == "a - b\n", said
+
+
+@pytest.mark.parametrize("what", ["rename", "move"])
+def test_a_new_name_or_place_that_never_arrived_is_said(world, home, capsys, monkeypatch, what):
+    rules = {"rename": '[[rule]]\nfeature = "name marker"\nforbidden = ["*"]\n',
+             "move": '[[place]]\nname = "Plan*"\nfolder = "Invoices"\n'}  # fmt: skip
+    exempt = '\n[[exempt]]\npath = "Old/*"\n'
+    (home / "rules.toml").write_text(rules[what] + exempt, "utf-8")
+    world.folder("Tour")
+    world.add(DOC_ID, "Plan*", texts("x"), "folder-Tour")
+    run(capsys, "learn")
+    run(capsys, "review", DOC_ID, "--rules-only")
+    world.decide("Approve")
+    stop_at(monkeypatch, capsys, what)
+    world.metas["folder-Tour"]["name"] = "Old"
+    said = run(capsys, "preview")[1]
+    assert "is approved, but" in said and "it is not sent again" in said
+    assert run(capsys, "apply", "--confirm", code_of(said))[0] == 1 and touched(world) == []
+    assert world.metas[DOC_ID]["name"] == "Plan*"
+    assert world.metas[DOC_ID]["parents"] == ["folder-Tour"]
+
+
+def test_the_preview_shows_the_path_of_a_file_that_the_list_left_out(two, capsys, monkeypatch):
+    two.metas["folder-Notes"]["name"] = "Papers"
+    hide(two, monkeypatch, DOC_ID)
+    said = run(capsys, "preview")[1]
+    assert "Papers/Day #50" in said and "Papers/Day #51" in said and "Notes/" not in said
 
 
 def test_a_move_by_name_is_not_made_when_the_file_has_another_name(world, home, capsys):

@@ -67,7 +67,7 @@ Of the 84 tests in `test_own_sheets`, 67 fail with the code of 0.5.1.
 
 ## The defect found in 0.6.0
 
-It was reported after the release. The tests are in `test_moved_files`. A reviewer (an AI agent that did not write the repair) then looked at it, and the last three rows are from there.
+It was reported after the release. The tests are in `test_moved_files`. A reviewer (an AI agent that did not write the repair) then looked at it twice, and the last four rows are from there.
 
 | Defect | Tests |
 |---|---|
@@ -78,6 +78,7 @@ It was reported after the release. The tests are in `test_moved_files`. A review
 | An approval was carried out although the folder had got a name that the rules exempt | `test_a_folder_that_became_exempt_by_its_new_name` |
 | The same was missed if a folder further up was another one of the same name, if the baseline was empty, or if Google's list left the file out | `test_an_exempt_file_is_not_changed_however_it_became_exempt` |
 | The first repair called an approval out of date if its file could not be read | `test_a_file_that_was_not_read_is_read_again_before_it_is_judged`, `test_what_cannot_be_judged_waits_and_stays_approved` |
+| The next one stopped a whole review if one file was not open to you any more, and gave up an approval after a check that read fewer rows | `test_a_file_that_is_out_of_reach_does_not_keep_the_others_waiting`, `test_a_check_that_read_fewer_rows_costs_no_approval` |
 | The first repair kept `learn --refresh` from replacing a damaged or very old baseline | `test_a_new_baseline_takes_the_place_of_one_that_cannot_be_used` |
 
 ## Defects found by the last audit of 0.5.0

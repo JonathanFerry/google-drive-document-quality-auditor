@@ -11,8 +11,9 @@ Fixes one defect of 0.6.0: files that moved after `learn` still spoke for their 
 - What was learned from a file, such as its font, stays as it was. Only where it counts follows the file. You don't need `learn` again.
 - After a folder got another name, findings and `drivenorm baseline` say the new one.
 - `check` with a link, `baseline`, `preview` and `apply` use the places of the file list that they ask for anyway, not those of the last scan.
-- **Every approval is judged again before it is carried out,** by where the files are then. Until now that was only done if some had left your own My Drive. If it no longer follows, because its evidence moved or because the file is now in a place that your rules exempt, it is out of date and nothing is changed. `review --renew` proposes it anew.
+- **Every approval is judged again before it is carried out,** by where the files are then. Until now that was only done if some had left your own My Drive. If it no longer follows, for example because its evidence moved or the file is now in a place that your rules exempt, it is out of date and nothing is changed. `review --renew` proposes it anew.
 - If a file cannot be read at that moment, its approval waits and is not called out of date.
+- A change that an interrupted run had sent, and that never arrived, is not sent again if its rule or habit is gone by then.
 - `preview` shows the path that a file has now.
 
 ### Good to know

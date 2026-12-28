@@ -305,7 +305,13 @@ class Store:
     def now_at(self, files: Iterable[Mapping[str, Any]]) -> None:
         """Take over where files are. The table of the last scan stays as it is, so that the
         next one reads the files that moved. What was learned stays as well."""
-        self._now = {f["id"]: Place(f["path"], tuple(f["folder_ids"]), f["name"]) for f in files}
+        self._now = {}
+        for f in files:
+            self.told(f)
+
+    def told(self, f: Mapping[str, Any]) -> None:
+        """Where one file is."""
+        self._now[f["id"]] = Place(f["path"], tuple(f["folder_ids"]), f["name"])
 
     def located(self, file_id: str) -> bool:
         """Was this run told where the file is?"""

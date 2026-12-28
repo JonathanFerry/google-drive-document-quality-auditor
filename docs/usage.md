@@ -82,7 +82,7 @@ For settings, exemptions and rules for one folder, write the [rules file](../exa
 - **`apply` was cut off:** run `preview` and `apply` again. What was sent is looked at first, and nothing is done twice.
 - **A file is called "CONVERTING - ...":** a conversion was cut off. Run `preview` and `apply` again. The Office file is still there.
 - **"Your baseline was recorded by another version":** run `drivenorm learn --refresh`.
-- **"... is approved, but it rested on files that have moved since ...":** the habit behind the approval is not there any more, or not in that folder. Nothing is changed. `drivenorm review --renew` proposes what follows now. The reasons in the review Sheet are those of the day it was made.
+- **"... is approved, but it rested on files or rules that have changed ...":** the habit or the rule behind the approval does not hold there any more. Nothing is changed. `drivenorm review --renew` proposes what follows now. The reasons in the review Sheet are those of the day it was made.
 - **"... files of your baseline are no longer in your own My Drive":** they were moved out, given away, trashed or deleted, and stopped counting. Nothing else in the baseline changed. `drivenorm learn --refresh` records a new one, if you want the files that came since to count.
 - **"... is inside the git repository":** choose a place outside it, or set `DRIVENORM_HOME` to one.
 - **"The file is damaged or in use":** the message names the file. Move it away and run `drivenorm learn`. Only the scan is lost, and your rules are in another file. But `changes.sqlite` holds your decisions and rejections: put back a copy from a backup if you can.
