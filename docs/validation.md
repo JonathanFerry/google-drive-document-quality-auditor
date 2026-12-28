@@ -7,7 +7,9 @@ python -m benchmark.run                 # development set
 python -m benchmark.run --set holdout   # held-out set
 ```
 
-Both run offline, in about 3 seconds each. CI runs them on every change and fails if any number differs from the published ones.
+Both run offline, in a few seconds each. CI runs them on every change and fails if any number differs from the published ones.
+
+**The tables up to "Are your rules carried out?" are the published results of version 0.5.3.** They stay as they are ([saved](../benchmark/results/holdout-0-5-3.json)). What the version after it does is in [folder habits](#folder-habits-the-plan-written-before-the-held-out-run).
 
 ## Result
 
@@ -176,7 +178,7 @@ The first run on the development set found 97.3% of the values. Two of the cause
 
 **Version 0.5.0 scores lower, on purpose.** It no longer takes a plain number, as in "Report 12", for the number of a series, because most such numbers are something else. The locked key was made before that and counts them. All 46 and 105 values that are missed are of this kind (`name numbering` and `name style`), and 13 of the files are reported with the name style "Title" where the key has "Title 1". Up to 0.4.0 every value was reported (2,590 and 5,059). The key was not changed, and no case was taken out. All other numbers of both sets, and all numbers of the first benchmark, stayed the same.
 
-**Not in this benchmark:** the checks that came with 0.4.0 and 0.5.0, because the held-out set was locked before. `several tab names`, `heading without text`, `separator`, `typed bullet`, `unresolved color`, `narrow column`, `import comment`, `bullet color` and `link without underline` are only tested in `test_requirements` and `test_fifth_audit`, on cases made by the author of the checks. How often they are right on other files has not been measured. [What each can't see](requirements.md)
+**Not in this benchmark:** the checks that came with 0.4.0 and 0.5.0, because the held-out set was locked before. `several tab names`, `heading without text`, `separator`, `typed bullet`, `unresolved color`, `narrow column`, `import comment`, `bullet color` and `link without underline` are only tested in `test_requirements` and `test_fifth_audit`, on cases made by the author of the checks. They have [a benchmark of their own](#rules-about-the-newer-checks) since. [What each can't see](requirements.md)
 
 What each rule meets, in the held-out set:
 
@@ -246,11 +248,158 @@ Version 0.5.3 found 36% of the departures from a habit. The change that follows 
 
 If 2, 3 or 4 fails, the old behaviour stays the default. If only 1 fails, that is said. The differences are given with 95% intervals, for which whole Drives are drawn.
 
+### Why mistakes were missed
+
+Every mistake that 0.5.3 missed without a rule, in the two older sets:
+
+| Cause | Development | Held-out | What it is |
+|---|---|---|---|
+| Too few comparable files | 67 | 113 | A limit that can be moved: a folder or the whole Drive may have enough |
+| More than 10% of the files do the same | 81 | 72 | Mostly the nature of the method: common is not the same as wrong |
+| No baseline, because files could not be read at the first scan | 17 | 61 | A safeguard, kept. `learn --allow-incomplete` is the way around it |
+| Rows beyond the row limit | 3 | 13 | Not read, and the report says so |
+| No clear habit | 0 | 4 | The nature of the method |
+| A flaw of the benchmark | 10 | 7 | Row heights that the stand-in for Google left out, and one mistake that was pushed beyond the row limit |
+| **All** | **178** | **270** | |
+
+No defect of the program was among them. Deliberate exceptions do not cause misses, but nearly all wrong flags.
+
+### Result on the held-out Drives
+
+120 Drives with 4,940 files, run once with each version.
+
+| | 0.5.3 | New version |
+|---|---|---|
+| **Learned conventions:** precision | 74.0% (69.5% to 78.4%) | 76.6% (72.9% to 80.1%) |
+| recall | 51.8% (45.6% to 57.3%) | 63.9% (57.9% to 69.3%) |
+| F1 | 60.9% | 69.7% |
+| right, wrong, missed | 1,228, 431, 1,144 | 1,516, 462, 856 |
+| not judged, of 39,831 properties | 12,320 | 9,153 |
+| missed ones that are "not judged" | 1,140 | 849 |
+| **Explicit rules:** precision | 100.0% (100.0% to 100.0%) | 100.0% (100.0% to 100.0%) |
+| recall | 99.6% (98.8% to 100.0%) | 99.6% (98.8% to 100.0%) |
+| F1 | 99.8% | 99.8% |
+| right, wrong, missed | 440, 0, 2 | 440, 0, 2 |
+| not judged, of 2,081 properties | 50 | 50 |
+| missed ones that are "not judged" | 2 | 2 |
+| **Combined:** precision | 79.5% (75.2% to 83.5%) | 80.9% (77.5% to 84.1%) |
+| recall | 59.3% (53.3% to 64.9%) | 69.5% (63.8% to 74.7%) |
+| F1 | 67.9% | 74.8% |
+| right, wrong, missed | 1,668, 431, 1,146 | 1,956, 462, 858 |
+| not judged, of 41,912 properties | 12,370 | 9,203 |
+| missed ones that are "not judged" | 1,142 | 851 |
+
+The difference, new version against 0.5.3 on the same Drives, with 95% intervals:
+
+| | Precision | Recall |
+|---|---|---|
+| Learned conventions | +2.6 points (+1.2 to +4.2) | +12.1 points (+10.0 to +14.7) |
+| Combined | +1.4 points (+0.3 to +2.8) | +10.2 points (+8.5 to +12.3) |
+
+| Criterion | Result |
+|---|---|
+| 1. At least 50% of the departures from a habit | Met: 63.9%. **0.5.3 also passes it here, with 51.8%** |
+| 2. Precision for habits not lower | Met: 76.6% against 74.0% |
+| 3. Rules: no fewer found, none wrongly reported | Met: 440 of 442 in both, no false positives. The older benchmark of rules gives the same numbers as before |
+| 4. Combined: precision not lower, recall higher | Met: 80.9% against 79.5%, and 69.5% against 59.3% |
+
+**What to make of it:**
+
+- **The gain is about 12 points, not "36% to 64%".** 0.5.3 also does better on these Drives. A likely reason: in the older set 61 mistakes are in Drives that got no baseline because of unread files, and unread files are rarer here. The 36.0% was measured on other files and stays the published result of 0.5.3.
+- **On the older held-out set the new version stays below 50%:** 36.0% became 48.1%, with precision 82.6% and then 83.9%. That set is not unseen any more.
+- **There are more wrong flags in absolute numbers,** 462 instead of 431, for 288 more mistakes found. 434 of the 462 are deliberate exceptions. The other 28 are about the names of files that are not in their usual folder, 25 of them by mistake.
+- **On the development sets precision did not always rise.** Habits: 74.2% to 75.4% in the mixed set, 90.2% to 89.8% in the older one. Combined: 82.8% to 82.6%, and 91.5% to 90.8%.
+- **More than a third of the mistakes are still missed,** nearly all of them "not judged". That is a gap and no detection. In Drives with fewer than 12 files, 57 of 62 are missed.
+- The two broken rules that were missed are in rows beyond the row limit. Both files are marked as read in part.
+
+**Weaker signs** (`--hints`) are in none of these numbers. 225 of 283 were mistakes (80%), about as many as among the findings. They stay apart all the same: `rare_share` promises that nothing more common is reported, and this was no criterion of the plan. Nobody should take one benchmark with made-up mistakes as a reason to raise it for everybody.
+
+**What was tried on the development sets and left out:** a higher `rare_share` for everybody, which alone gave less precise findings, a minimum of 4 files that agree instead of 5, and one file of a type as enough to lean on the whole Drive. Files that you name as a model were not built: a rule says the same, exactly.
+
+| Format | Units | 0.5.3: tp, fp, fn | Precision, recall, F1 | New: tp, fp, fn | Precision, recall, F1 |
+|---|---|---|---|---|---|
+| Excel | 2,296 | 62, 26, 85 | 70.5%, 42.2%, 52.8% | 85, 32, 62 | 72.7%, 57.8%, 64.4% |
+| Google Doc | 17,425 | 587, 217, 422 | 73.0%, 58.2%, 64.8% | 659, 209, 350 | 75.9%, 65.3%, 70.2% |
+| Google Sheet | 10,815 | 337, 103, 348 | 76.6%, 49.2%, 59.9% | 438, 125, 247 | 77.8%, 63.9%, 70.2% |
+| Google Slides | 5,321 | 129, 44, 188 | 74.6%, 40.7%, 52.6% | 199, 53, 118 | 79.0%, 62.8%, 70.0% |
+| PowerPoint | 1,144 | 22, 8, 35 | 73.3%, 38.6%, 50.6% | 35, 10, 22 | 77.8%, 61.4%, 68.6% |
+| Word | 2,830 | 91, 33, 66 | 73.4%, 58.0%, 64.8% | 100, 33, 57 | 75.2%, 63.7%, 69.0% |
+
+| Files in the Drive | Units | 0.5.3: tp, fp, fn | Precision, recall, F1 | New: tp, fp, fn | Precision, recall, F1 |
+|---|---|---|---|---|---|
+| 1. under 12 | 1,447 | 0, 0, 62 | -, 0.0%, 0.0% | 5, 0, 57 | 100.0%, 8.1%, 14.9% |
+| 2. 12 to 29 | 5,158 | 72, 17, 261 | 80.9%, 21.6%, 34.1% | 156, 34, 177 | 82.1%, 46.9%, 59.7% |
+| 3. 30 or more | 33,226 | 1156, 414, 821 | 73.6%, 58.5%, 65.2% | 1355, 428, 622 | 76.0%, 68.5%, 72.1% |
+
+| Property | Units | 0.5.3: tp, fp, fn | Precision, recall, F1 | New: tp, fp, fn | Precision, recall, F1 |
+|---|---|---|---|---|---|
+| bullets | 2,060 | 64, 30, 53 | 68.1%, 54.7%, 60.7% | 82, 31, 35 | 72.6%, 70.1%, 71.3% |
+| color | 1,964 | 71, 13, 50 | 84.5%, 58.7%, 69.3% | 94, 15, 27 | 86.2%, 77.7%, 81.7% |
+| dash | 3,209 | 96, 40, 105 | 70.6%, 47.8%, 57.0% | 126, 53, 75 | 70.4%, 62.7%, 66.3% |
+| error | 1,507 | 38, 11, 50 | 77.5%, 43.2%, 55.5% | 50, 12, 38 | 80.7%, 56.8%, 66.7% |
+| font | 4,511 | 177, 57, 85 | 75.6%, 67.6%, 71.4% | 206, 58, 56 | 78.0%, 78.6%, 78.3% |
+| hidden | 4,590 | 120, 38, 183 | 75.9%, 39.6%, 52.1% | 162, 41, 141 | 79.8%, 53.5%, 64.0% |
+| location | 1,483 | 31, 16, 49 | 66.0%, 38.8%, 48.8% | 31, 16, 49 | 66.0%, 38.8%, 48.8% |
+| name | 4,922 | 175, 56, 95 | 75.8%, 64.8%, 69.9% | 198, 56, 72 | 78.0%, 73.3%, 75.6% |
+| placeholder | 4,484 | 96, 58, 177 | 62.3%, 35.2%, 45.0% | 139, 58, 134 | 70.6%, 50.9%, 59.2% |
+| quotes | 3,273 | 82, 26, 107 | 75.9%, 43.4%, 55.2% | 111, 27, 78 | 80.4%, 58.7%, 67.9% |
+| size | 3,914 | 146, 37, 81 | 79.8%, 64.3%, 71.2% | 165, 45, 62 | 78.6%, 72.7%, 75.5% |
+| spacing | 3,914 | 132, 49, 109 | 72.9%, 54.8%, 62.6% | 152, 50, 89 | 75.2%, 63.1%, 68.6% |
+
+These three tables are about habits only.
+
+| The mistake | Cases | Flagged by 0.5.3 | By the new version |
+|---|---|---|---|
+| a common mistake | 118 | 18 | 30 |
+| all through | 1551 | 805 | 1019 |
+| another numbering | 270 | 175 | 198 |
+| beyond the row limit | 13 | 0 | 0 |
+| in another folder | 80 | 31 | 31 |
+| in one paragraph | 239 | 152 | 175 |
+| one among several right ones | 101 | 47 | 63 |
+
+| Right on purpose | Cases | Flagged by 0.5.3 | By the new version |
+|---|---|---|---|
+| a brand color | 20 | 13 | 15 |
+| a checklist with its own marks | 23 | 16 | 18 |
+| a folder with its own style | 380 | 54 | 50 |
+| a folder with names of all sorts | 135 | 7 | 7 |
+| a form with its own spacing | 59 | 40 | 41 |
+| a letter in its own font | 61 | 47 | 52 |
+| a name that others gave it | 52 | 21 | 21 |
+| a no-break space before a unit | 57 | 38 | 41 |
+| a poster in large type | 51 | 34 | 41 |
+| a quotation with its own dash | 53 | 32 | 43 |
+| a template that is meant to have it | 44 | 20 | 27 |
+| an error that is explained | 24 | 11 | 12 |
+| exempted by the owner | 37 | 0 | 0 |
+| filed with its project | 14 | 5 | 5 |
+| in the folder of templates | 133 | 49 | 42 |
+| straight quotes in code | 35 | 16 | 19 |
+
+### Rules about the newer checks
+
+Nine checks came after the benchmark of rules was locked. [new_rules.py](../benchmark/new_rules.py) has files that break a rule about them, and files that only look like it. The program was not changed for this, so both versions give the same numbers. Held-out set: 24 Drives, 720 files, 1,811 of 1,864 found (97.2%), no false positives.
+
+| Check | Values | tp | fp | fn |
+|---|---|---|---|---|
+| bullet color | 528 | 266 | 0 | 0 |
+| heading without text | 343 | 162 | 0 | 0 |
+| import comment | 192 | 101 | 0 | 0 |
+| link without underline | 528 | 290 | 0 | 0 |
+| narrow column | 192 | 89 | 0 | 0 |
+| separator | 343 | 190 | 0 | 0 |
+| several tab names | 343 | 158 | 0 | 0 |
+| typed bullet | 528 | 202 | 0 | 53 |
+| unresolved color | 720 | 353 | 0 | 0 |
+
+All 53 misses are a single line that starts with a typed dash. That is [a known limit](requirements.md): one such line can be anything, so it takes two. The first run on the development set also missed every narrow column, because the stand-in for Google left out the widths. That was repaired before the held-out set was made. The cases come from the author of the checks, and each is clear-cut, so this shows that the checks work, and not how they do on the odd cases of real files. The sets are not added to the 97.9% above.
+
 ## How it was made
 
 - **The answer key is independent of the tool.** [corpus.py](../benchmark/corpus.py) decides which files get a mistake, writes that down, and knows none of the tool's limits. It does not import the tool, and a test enforces that. [render.py](../benchmark/render.py) then makes real Office files and answers in Google's format.
 - **The tool runs as a user would run it:** its command line, against an in-memory Google Drive, and its JSON report is compared with the key.
-- **A mistake is a departure from the owner's house style,** however small the Drive is and however many files share it. That is stricter than what the tool promises: it stays silent below 10 files, and about anything that more than 10% of the files do.
+- **A mistake is a departure from the owner's house style,** however small the Drive is and however many files share it. That is stricter than what the tool promises: it stays silent if there are too few files, and about anything that more than 10% of the files do.
 - **Hard cases are in it:** small Drives, mistakes shared by many files, folders with their own style, code with straight quotes, templates, letters, exemptions, rules against the majority, unread files, sheets beyond the row limit, one wrong place in a file that is otherwise right.
 - **Two sets.** The development set was used while the tool was repaired. The held-out set has other words, fonts, sizes, bullets, seeds and mixes of mistakes. Its fingerprint was committed in [holdout.lock.json](../benchmark/holdout.lock.json). It was first run when the program was finished, and nothing was changed because of its result. One crash was repaired later, after [a scan of a real Drive](testing.md#found-by-the-first-scan-of-a-real-drive-with-this-version). The results stayed the same.
 
@@ -274,7 +423,7 @@ The stand-in for Google left out the row heights of Google Sheets, so in the fir
 - **These files are synthetic,** and simpler than real ones. Real Drives mix languages, templates and old habits.
 - **The same author (and AI co-author) made the tool and the benchmark.** The key is independent of the code, but not of the author's idea of what matters.
 - **How common mistakes are is made up.** Precision depends on it: in a Drive with fewer mistakes, more of the flags are wrong.
-- **The held-out set has 16 Drives.** Rows with few cases say little.
+- **The first held-out set has 16 Drives.** Rows with few cases say little.
 - **The limits (10 files, 60%, 10%) are conventions.** They were not optimized on either set.
 - **How often a correction is right on real Google files.** That has not been measured. The two benchmarks are about finding, not about changing. [The plan for a real test](live-test.md)
 - **It is not a validation in the regulatory sense.**

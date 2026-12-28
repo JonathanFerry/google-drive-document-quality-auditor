@@ -54,3 +54,35 @@ def test_a_comparison_needs_the_same_set():
 def test_the_drives_are_the_same_every_time():
     one, other = (new_rules.build("new-development", "1", 2) for _ in range(2))
     assert fingerprint(one) == fingerprint(other)
+
+
+def test_the_held_out_sets_are_those_that_were_locked_and_measured():
+    said = (ROOT / "docs/validation.md").read_text("utf-8")
+    readme = (ROOT / "README.md").read_text("utf-8")
+    sets = {"mixed-holdout": mixed_run, "new-holdout": new_rules}
+    for which, module in sets.items():
+        lock = json.loads(module.LOCK.read_text("utf-8"))
+        module.drives(which)  # stops if it is not the one that was locked
+        name = which.replace("new-", "new-rules-")
+        for version in ("-0-5-3", ""):
+            result = json.loads((RESULTS / f"{name}{version}.json").read_text("utf-8"))
+            assert result["corpus"] == lock["corpus"]
+            if module is new_rules:
+                for check, r in result["by check"].items():
+                    row = f"| {check} | {r['units']} | {r['tp']} | {r['fp']} | {r['fn']} |"
+                    assert row in said, row
+                continue
+            for part in ("learned conventions", "combined"):
+                r = result[part]
+                assert f"{r['tp']:,}, {r['fp']}, {r['fn']:,}" in said
+                assert f"{r['precision']:.1%}" in said and f"{r['recall']:.1%}" in said
+            r = result["learned conventions"]
+            assert f"{r['precision']:.1%}" in readme and f"{r['recall']:.1%}" in readme
+
+
+def test_the_published_difference_is_the_measured_one():
+    old, new = (json.loads((RESULTS / f"mixed-holdout{v}.json").read_text("utf-8"))
+                for v in ("-0-5-3", ""))  # fmt: skip
+    said = (ROOT / "docs/validation.md").read_text("utf-8")
+    for line in mixed_run.compare(old, new).splitlines():
+        assert line.partition(": ")[2] in said, line

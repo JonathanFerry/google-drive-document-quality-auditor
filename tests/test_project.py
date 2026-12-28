@@ -32,7 +32,7 @@ def text(name):
 # --- the benchmark ---
 
 
-@pytest.mark.parametrize("name", ["corpus.py", "render.py", "rules_corpus.py"])
+@pytest.mark.parametrize("name", ["corpus.py", "render.py", "rules_corpus.py", "mixed_corpus.py"])
 def test_the_answer_key_is_made_without_the_tool(name):
     imported = set()
     for node in ast.walk(ast.parse(text(f"benchmark/{name}"))):

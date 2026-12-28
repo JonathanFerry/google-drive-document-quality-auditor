@@ -5,7 +5,7 @@
 | Judged by | Level | Means |
 |---|---|---|
 | your rule | to fix, or to review if the rule says so | It breaks a requirement that you wrote down. |
-| baseline | to review, always | Few of your files do this. That is a fact about your files, not a mistake. |
+| baseline | to review, always | Few of the files it is compared with do this. That is a fact about your files, not a mistake. |
 | note | for information | Something about the check itself, such as a file that could not be read. |
 
 A common practice is never presented as a requirement. That is why the baseline cannot say "to fix", and why its advice ends with "unless this is deliberate".
@@ -31,7 +31,15 @@ A share is always *files that show it* out of *files that could have shown it*:
 
 Each bullet level has its own habit, so a correct ○ on level 2 is not compared with the ● of level 1.
 
-Every finding shows both numbers: "39 of 40 comparable Google Docs (98%) mainly use hyphen; 1 uses em dash".
+**Which files a file is compared with:**
+
+1. **Its folder,** if the other files of its type there have a clear habit (`min_folder_files`, `folder_share`). If the folder has another habit than the rest of the Drive, a file that follows either of them is not reported.
+2. **All files of its type,** if there are `min_files` of them, or `min_folder_files` that all do the same.
+3. **All Google files,** if there are fewer than `min_files` of its type. That takes a clear habit of the whole Drive (`folder_share`), and at least two files of its own type, most of which share it. Documents say nothing about what only a spreadsheet can have.
+
+Something that at least two and half of the other files in its folder also do is never reported. The file itself is in none of these counts, so it can't be the evidence for its own habit.
+
+Every finding shows both numbers, and says which files they are about: "39 of 40 comparable Google Docs (98%) mainly use hyphen; 1 uses em dash".
 
 ## When it speaks
 
@@ -40,11 +48,13 @@ Every finding shows both numbers: "39 of 40 comparable Google Docs (98%) mainly 
 | `min_files` | 10 | Fewer comparable files are "not enough to judge". |
 | `norm_share` | 0.6 | A norm needs at least this share of the files. |
 | `rare_share` | 0.1 | A value is unusual if no more than this share of the files uses it. |
-| `min_folder_files` | 5 | The minimum for one folder or one category of names. |
-| `folder_share` | 0.8 | A folder's name style, or a category's home, needs this share. |
+| `min_folder_files` | 5 | The minimum for one folder or one category of names, and for all files of a type if every one does the same. |
+| `folder_share` | 0.8 | The habit of a folder, the home of a category, or a habit of the whole Drive needs this share. |
 | `learn_since` |  | A date such as 2024-01-01. Files last changed before it are checked but not learned from, so an old habit does not outvote the present one. |
 
 These are conventions, chosen to be cautious. They are not significance tests, and there is no error rate behind them. [The benchmark](validation.md) shows what they catch and miss.
+
+**Weaker signs.** `drivenorm check --hints` also lists what a few more files do than `rare_share` allows: as many more as chance could add to a tenth (one standard deviation), and always less than a third. They are in a list of their own. They are no findings, count as none, leave the check at "too common to report", and `review` never proposes them.
 
 ## What it stays silent about, and how it tells you
 

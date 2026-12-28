@@ -13,9 +13,9 @@ It works like statistical quality control, applied to documents: measure the pop
 
 - **Two separate capabilities:** a deterministic check against rules you wrote, and a statistical check against conventions learned from your files. Every finding says which one it rests on.
 - **Rule compliance:** 32 types of rules in six file formats. In a held-out benchmark with synthetic files, 4,954 of 5,059 violations were reported (97.9%), with no false positives.
-- **Learned conventions are weaker:** 82.6% precision and 36.0% recall in a separate held-out benchmark. Most of what is missed is marked "not judged". [Both benchmarks and their limits](#how-good-is-it)
+- **Learned conventions are weaker:** 82.6% precision and 36.0% recall in a separate held-out benchmark. Most of what is missed is marked "not judged". On a newer set of test Drives, 0.5.3 found 51.8% and the version in this repository 63.9%. [All benchmarks and their limits](#how-good-is-it)
 - **Controlled changes:** each finding shows its evidence, a person approves each change, and the file is read again afterwards to verify it. A record of every change is kept. This was tested against a simulated Google only, not yet on real Google files.
-- **Tests:** 2,349, covering 96% of the code, branches included, on Linux, macOS and Windows.
+- **Tests:** 2,375, covering 96% of the code, branches included, on Linux, macOS and Windows.
 
 Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code) (Anthropic's Claude) wrote most of the code as co-author.
 
@@ -104,11 +104,11 @@ The files and the tasks differ, so don't average or compare the two results. In 
 
 - **The 105 misses are a deliberate disagreement with the key.** All are plain numbers in names, such as "Report 12". Since version 0.5 the tool no longer takes them for the number of a series. The locked key still does, so they count as misses.
 - **In 13 of those 105, the tool reported another value than the key has:** the name style "Title" instead of "Title 1". They count neither as correct nor as false positives.
-- **Limits:** nine checks were added after the set was locked and are not in it. The result says nothing about how well learned conventions are recognized. [Details, and what changed since the first run](docs/validation.md#are-your-rules-carried-out)
+- **Limits:** nine checks were added after the set was locked and are not in it. They have [a small benchmark of their own](docs/validation.md#rules-about-the-newer-checks). The result says nothing about how well learned conventions are recognized. [Details, and what changed since the first run](docs/validation.md#are-your-rules-carried-out)
 
 ### Anomaly detection
 
-This benchmark plants mistakes in made-up Drives. Most can only be found by learning what is normal there. Some, 63 of the 485 in the held-out set, break an explicit rule for quotation marks. All 63 were found, so the combined result is better than the result for learned conventions alone:
+These are the published results of version 0.5.3. This benchmark plants mistakes in made-up Drives. Most can only be found by learning what is normal there. Some, 63 of the 485 in the held-out set, break an explicit rule for quotation marks. All 63 were found, so the combined result is better than the result for learned conventions alone:
 
 | | Development set | Held-out set |
 |---|---|---|
@@ -131,6 +131,15 @@ What became of the 485 mistakes in the held-out set:
 | Missed, and not marked | 5 (1.0%) |
 
 **More than half of the mistakes were missed.** Recall is lowest in small collections, and a mistake that many files share looks normal. If the evidence is too thin, the tool says "not judged" instead of guessing. That is a deliberate, conservative choice, but it is a real gap in coverage and not a detection. It is not a warning either: about 35% of the correct properties (2,185 of 6,236) were also not judged.
+
+**Since 0.5.3 (not released yet)** a file is compared with its own folder first, and small groups with the whole Drive. Both versions were run once on the same 120 new made-up Drives (4,940 files), which were locked before. Learned conventions only:
+
+| New held-out set | 0.5.3 | This version | Difference |
+|---|---|---|---|
+| Precision | 74.0% | 76.6% | +2.6 points (+1.2 to +4.2) |
+| Recall | 51.8% | 63.9% | +12.1 points (+10.0 to +14.7) |
+
+0.5.3 also does better here than on the older set, so only the difference counts, not the step from 36.0%. On the older held-out set, which is no longer unseen, recall went from 36.0% to 48.1%. [Everything about this run](docs/validation.md#folder-habits-the-plan-written-before-the-held-out-run)
 
 ### What neither benchmark shows
 
@@ -174,7 +183,7 @@ A cell in the Sheet never changes a file by itself, "Pending" is never an approv
 
 ## Tests
 
-2,349 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
+2,375 tests cover 96% of the code, branches included. They need no account and no network. CI runs them on Linux (Python 3.11 to 3.14), macOS and Windows, along with lint, type, dependency, package, benchmark and private-data checks. [Strategy, and every defect found with its test](docs/testing.md)
 
 ## More
 

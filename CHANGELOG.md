@@ -2,6 +2,25 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a new middle number can change behaviour.
 
+## Unreleased
+
+Finds more departures from your habits, without a lower limit for what counts as unusual.
+
+### Changed
+- **A file is compared with its own folder first,** if the folder has a clear habit. Until now only names and places were. If a folder does something else than the rest of the Drive, its files are not reported for it.
+- **Small groups are judged more often:** five files of a type are enough if all of them do the same, and fewer than ten can lean on the habit of the whole Drive if they share it.
+- Something that half of a folder does is no longer reported.
+- The evidence of a finding says whether it is about the folder, the type or the whole Drive.
+- Expect more findings "to review" than before, also in the next `review`. Each still needs your approval.
+
+### Added
+- `drivenorm check --hints` also lists weaker signs, apart from the findings. They are never proposed as a change.
+
+### Measured
+- On 120 new made-up Drives that were locked before, against 0.5.3 on the same files: precision for habits 74.0% and now 76.6%, recall 51.8% and now 63.9%. Rules are found as before. [Plan, result and limits](docs/validation.md#folder-habits-the-plan-written-before-the-held-out-run)
+- The results of 0.5.3 stay published. The older sets have new results next to them, and were used for development this time.
+- A benchmark for rules about the nine newer checks.
+
 ## 0.5.3 - 2026-12-27
 
 Closes two gaps in `review` and `apply` that were found after 0.5.2. There are no new functions.
