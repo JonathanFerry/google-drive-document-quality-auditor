@@ -3,6 +3,8 @@ purpose: these are the breaks that no other test noticed."""
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 
 from drivenorm import publish, report
@@ -129,7 +131,7 @@ def test_a_mistake_that_many_files_share_is_listed():
 
 def test_each_kind_of_file_is_listed_apart():
     files = [make(n, dash="em dash" if n < 3 else "hyphen") for n in range(20)]
-    sheets = [make(50 + n, kind="sheet", fmt="Google Sheet", dash="hyphen") for n in range(4)]
+    sheets = [make(50 + n, kind="sheet", fmt="Google Sheet", dash="en dash") for n in range(4)]
     common, unjudged = shared(*files, *sheets)
     assert list(common) == ["doc"] and unjudged == {"sheet": ["dash"]}
 
@@ -170,7 +172,7 @@ def test_the_summary_counts_files_not_findings():
 
 
 def test_one_file_alone_says_what_could_not_be_judged():
-    files = [make(n, dash="hyphen") for n in range(9)]
+    files = [make(n, dash="hyphen") for n in range(4)]
     alone = run_audit("x", [status_of(NEW)], Baseline(Rules(), files), None, max_rows=5)
     assert [f.found for f in alone.findings] == ["dash"]
     both = [status_of(NEW), status_of(files[0])]
@@ -196,7 +198,9 @@ def test_about_tells_which_baseline_and_what_it_misses():
 
 
 def test_a_baseline_in_words():
-    files = [make(n, folder="", name=f"Bill: {n}", dash="hyphen") for n in range(8)]
+    files = [make(n, folder="", name=f"Bill: {n}", dash="hyphen", quotes="curly")
+             for n in range(8)]  # fmt: skip
+    files[0].counts["quotes"] = Counter({"straight": 1})
     files += [make(20 + n, folder="A/B", font=f"Font {n % 6}") for n in range(12)]
     rules = Rules(exemptions=[Exemption("A/B/F20")])
     info = BaselineInfo("a", "2026-01-02", 20, 0, 2)
@@ -205,7 +209,8 @@ def test_a_baseline_in_words():
     assert "  8 files at the top of the Drive" in said
     assert "  1 folders with files, up to 2 deep" in said
     assert "  'Bill: …' files: 8 of 8 in (top)" in said
-    assert "  dash: not enough to judge (8 files)" in said
+    assert "  quotes: not enough to judge (8 files)" in said
+    assert "  dash: hyphen (8 of 8 files, 100%)" in said  # few, but all of them
     assert "  font: no single habit in 11 files, so nothing is reported" in said
 
 

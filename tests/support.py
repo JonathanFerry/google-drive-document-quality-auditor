@@ -229,6 +229,8 @@ class FakeGoogle:
                 part = {"rowData": rows, "startRow": first - 1}
                 if self.row_heights:
                     part["rowMetadata"] = data[title].get("rowMetadata", [])[first - 1 : last]
+                if "columnMetadata" in data[title]:
+                    part["columnMetadata"] = data[title]["columnMetadata"]
                 out.append({"properties": {"title": title}, "data": [part]})
             return {"sheets": out}
 

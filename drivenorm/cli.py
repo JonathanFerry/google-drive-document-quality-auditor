@@ -110,6 +110,9 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--csv", type=_path, metavar="FILE", help="save the findings as CSV")
     check.add_argument("--json", type=_path, metavar="FILE", help="save the full record as JSON")
     check.add_argument("--sheet", action="store_true", help="save it as a new Google Sheet")
+    check.add_argument("--hints", action="store_true",
+                       help="also list weaker signs, apart from the findings; only here and in "
+                            "--json, and never proposed as a change")  # fmt: skip
 
     review = commands.add_parser("review", help="propose changes in a temporary Google Sheet")
     review.add_argument("target", nargs="*", help="a Drive link to a file of your own")
@@ -355,7 +358,7 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
 
     audit = run_audit(
         scope, files, baseline, info, max_rows=args.max_rows, duplicates=needs_scan,
-        whole=args.all,
+        whole=args.all, hints=args.hints,
         unsupported=session.store.unsupported if args.all else None,
     )  # fmt: skip
     if args.csv:
@@ -373,6 +376,8 @@ def run_check(session: Session, args: argparse.Namespace) -> int:
         print("Saved" if new else "The same report was already saved:", link)
     if not (args.csv or args.json or args.sheet):
         print(report.to_text(audit.findings) + "\n")
+    if args.hints and not args.json:
+        print(report.hints_text(audit) + "\n")
     print(report.summary(audit))
     return 0 if audit.complete and (info or not missed) else 1
 

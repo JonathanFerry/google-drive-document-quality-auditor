@@ -21,6 +21,7 @@ from drivenorm.compare import (
     DIFFERS,
     EXEMPT,
     IN_PART,
+    NEARBY,
     NOT_CHECKED,
     NOTE,
     SPLIT,
@@ -105,6 +106,8 @@ class Audit:
     unsupported: dict[str, int] = field(default_factory=dict)  # other types of file
     coverage: list[Coverage] = field(default_factory=list)
     ambiguous: list[str] = field(default_factory=list)  # rules that fit folders of one name
+    # Weaker signs, in a list of their own. They are no findings and count as none.
+    hints: list[Finding] = field(default_factory=list)
     created: str = field(default_factory=now)
 
     @property
@@ -178,7 +181,7 @@ class Audit:
                 for f in self.files
             ],
             "findings": [{"finding_id": f.finding_id, **f.__dict__} for f in self.findings],
-        }  # fmt: skip
+        } | ({"hints": [f.__dict__ for f in self.hints]} if self.hints else {})  # fmt: skip
 
     def to_json(self) -> str:
         head = {"report_id": self.report_id, "created": self.created}
@@ -195,6 +198,7 @@ def run_audit(
     unsupported: Mapping[str, int] | None = None,
     duplicates: bool = False,
     whole: bool = False,
+    hints: bool = False,
 ) -> Audit:
     rules = baseline.rules
     files = [
@@ -208,14 +212,16 @@ def run_audit(
     common: defaultdict[str, set[str]] = defaultdict(set)
     gaps: dict[str, list[Gap]] = {}
     checks: dict[str, dict[str, str]] = {}
+    weak: list[Finding] = []
     for facts in readable:
         verdict = judge(facts, baseline)
         findings += verdict.findings
+        weak += verdict.hints if hints else []
         gaps[facts.file_id], checks[facts.file_id] = verdict.gaps, verdict.checks
         if len(files) == 1:  # otherwise it is said once for all files
             findings += not_judged(facts, verdict.gaps)
         for gap in verdict.gaps:
-            if gap.why == COMMON:
+            if gap.why in (COMMON, NEARBY):
                 common[facts.kind].add(_with_numbers(gap, facts.kind, baseline))
             else:
                 unjudged[facts.kind].add(gap.track)
@@ -253,7 +259,7 @@ def run_audit(
         {k: sorted(v) for k, v in sorted(unjudged.items())},
         {k: sorted(v) for k, v in sorted(common.items())}, gaps,
         rules.without_files([(f.path, f.name, f.ids) for f in files]) if whole else [],
-        dict(unsupported or {}), coverage, _same_name(rules, files),
+        dict(unsupported or {}), coverage, _same_name(rules, files), weak,
     )  # fmt: skip
 
 

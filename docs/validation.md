@@ -229,6 +229,23 @@ What each rule meets, in the held-out set:
 | unused grid | 88 | 40 | 0 | 0 |
 | yes/no text | 186 | 88 | 0 | 0 |
 
+## Folder habits: the plan, written before the held-out run
+
+Version 0.5.3 found 36% of the departures from a habit. The change that follows it compares a file with its folder, its type or the whole Drive, whichever has a clear habit. The two older sets were used to find out why mistakes were missed, so **neither of them is unseen for this change.** New sets were made, and this was written down and committed together with the program, the generator of the files and the scoring, before the held-out files existed:
+
+- **The held-out sets** are drawn by [mixed_corpus.py](../benchmark/mixed_corpus.py) (120 Drives) and [new_rules.py](../benchmark/new_rules.py) (24 Drives). Their seed is the hash of the commit that has this plan in it, so nobody could choose it. Their fingerprints are committed before the first run.
+- **Both versions are run on them once:** 0.5.3 and the new one. The program is not changed because of the result.
+- **Everything that is flagged counts,** also a check that has nothing to do with what was planted. Deliberate exceptions that are flagged are false positives. What was "not judged" and is a mistake counts as missed. Weaker signs (`--hints`) count as nothing.
+
+| | The new version is accepted if, on the same held-out files, |
+|---|---|
+| 1 | it finds at least 50% of the departures from a habit |
+| 2 | its precision for habits is not lower than that of 0.5.3 |
+| 3 | it finds no fewer broken rules than 0.5.3, and reports none that is not broken, here and in the older benchmark of rules |
+| 4 | for both together, its precision is not lower and its recall is higher |
+
+If 2, 3 or 4 fails, the old behaviour stays the default. If only 1 fails, that is said. The differences are given with 95% intervals, for which whole Drives are drawn.
+
 ## How it was made
 
 - **The answer key is independent of the tool.** [corpus.py](../benchmark/corpus.py) decides which files get a mistake, writes that down, and knows none of the tool's limits. It does not import the tool, and a test enforces that. [render.py](../benchmark/render.py) then makes real Office files and answers in Google's format.

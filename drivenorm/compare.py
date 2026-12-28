@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
-from drivenorm.baseline import Baseline, Norm
+from drivenorm.baseline import ANY, Baseline, Norm
 from drivenorm.colors import nearest
 from drivenorm.facts import FileFacts
 from drivenorm.features import (
@@ -38,6 +38,7 @@ RULE, LEARNED, NOTE = "your rule", "baseline", "note"
 FEW = "too few comparable files"
 MIXED = "no clear habit"
 COMMON = "too common to be unusual"
+NEARBY = "others in its folder do the same"
 AGAINST = "your rule forbids the usual value"
 MISPLACED = "the file belongs in another folder"
 ELSEWHERE = "its folder is not in your Drive"
@@ -108,6 +109,8 @@ class Verdict:
     findings: list[Finding] = field(default_factory=list)
     gaps: list[Gap] = field(default_factory=list)
     checks: dict[str, str] = field(default_factory=dict)  # what became of each check
+    # Signs too weak for a finding. They are never counted, proposed or applied.
+    hints: list[Finding] = field(default_factory=list)
 
 
 def percent(share: float) -> str:
@@ -129,6 +132,18 @@ def share(n: int, total: int, kind: str) -> str:
     return f"{n:,} of {total:,} comparable {KIND_NAMES[kind]} ({percent(n / total)})"
 
 
+def of_norm(norm: Norm, kind: str) -> str:
+    """The same for a norm, which can be that of a folder or of the whole Drive."""
+    if norm.group == ANY:
+        return (
+            f"{norm.files:,} of {norm.total:,} comparable Google files of all types "
+            f"({percent(norm.files / norm.total)})"
+        )
+    if norm.group in ("", kind):
+        return share(norm.files, norm.total, kind)
+    return f"{norm.files:,} of the {norm.total:,} other {KIND_NAMES[kind]} in this folder"
+
+
 BY_CHARACTER = {"font", "body text size", "text color", "highlight color"}
 
 
@@ -145,6 +160,7 @@ class _File:
     def __init__(self, facts: FileFacts, baseline: Baseline) -> None:
         self.facts, self.baseline, self.rules = facts, baseline, baseline.rules
         self.gaps: list[Gap] = []
+        self.hints: list[Finding] = []
         self.counts = self._counts()
         self.at_home = False  # it is where its category, or a rule, wants it
 
@@ -252,41 +268,55 @@ class _File:
         rules = self.rules.find(kind, self.facts.path, feature, self.facts.ids)
         if all(any(r.breaks(value) for r in rules) for value in values):
             return  # already reported
-        norm = self.baseline.norm(kind, track)
+        folder, wide = self.baseline.usual(self.facts, track)
+        # A folder with a habit of its own is measured by that.
+        norm = folder if folder and (not wide or folder.value != wide.value) else wide
         if norm is None:
             self.gaps.append(self.no_norm(track, self.baseline.total(kind, track),
                                           self.rules.settings.min_files))  # fmt: skip
             return
-        if any(r.breaks(norm.value) for r in rules):
+        if any(r.breaks(n.value) for r in rules for n in (folder, wide) if n):
             self.gaps.append(Gap(track, AGAINST))  # so it is no measure for the rest
             return
-        most = share(norm.files, norm.total, kind)
         for value, n in _by_count(values):
             if any(r.breaks(value) for r in rules):
                 continue  # already reported
-            if feature in PRESENCE:
-                if self.baseline.is_rare(norm.total - norm.files, norm.total):
-                    yield self.finding("review", feature, self.said(feature, value, n),
-                                       f"{most} have none",
-                                       "Remove or fix it, unless it is deliberate", LEARNED,
-                                       value, ())  # fmt: skip
-                else:
-                    self.gaps.append(Gap(track, COMMON))
+            has = feature in PRESENCE
+            learned = "" if has else learned_value(feature, value)
+            if not has and learned == norm.value:
                 continue
-            learned = learned_value(feature, value)
-            used = self.baseline.using(kind, track, learned)
-            if learned == norm.value:
-                continue
-            if not self.baseline.is_rare(used, norm.total):
+            if not has and wide and learned == wide.value:  # the folder differs, not the file
                 self.gaps.append(Gap(track, COMMON, learned))
-            else:
-                others = "none use" if not used else "1 uses" if used == 1 else f"{used:,} use"
-                evidence = f"{most} mainly use {norm.value}; {others}"
-                wanted = nearest(value) if norm.value == PICKER else norm.value
-                yield self.finding("review", feature, self.said(feature, value, n),
-                                   f"{evidence} {learned}",
-                                   f"Use {norm.value}, unless this is deliberate", LEARNED,
-                                   value, (wanted,))  # fmt: skip
+                continue
+            if self.baseline.shared_nearby(self.facts, track, learned):
+                self.gaps.append(Gap(track, NEARBY, learned))
+                continue
+            by = next((x for x in (norm, folder) if x and self._rare(x, track, learned)), None)
+            if by:
+                yield self.unusual(feature, value, n, learned, by, track)
+                continue
+            self.gaps.append(Gap(track, COMMON, learned))
+            if self.baseline.is_uncommon(self.baseline.using(norm.group, track, learned),
+                                         norm.total):  # fmt: skip
+                self.hints.append(self.unusual(feature, value, n, learned, norm, track))
+
+    def _rare(self, norm: Norm, track: str, learned: str) -> bool:
+        return self.baseline.is_rare(self.baseline.using(norm.group, track, learned), norm.total)
+
+    def unusual(self, feature: str, value: str, n: int, learned: str, norm: Norm,
+                track: str) -> Finding:  # fmt: skip
+        most = of_norm(norm, self.facts.kind)
+        if feature in PRESENCE:
+            return self.finding("review", feature, self.said(feature, value, n),
+                                f"{most} have none", "Remove or fix it, unless it is deliberate",
+                                LEARNED, value, ())  # fmt: skip
+        used = self.baseline.using(norm.group, track, learned)
+        others = "none use" if not used else "1 uses" if used == 1 else f"{used:,} use"
+        wanted = nearest(value) if norm.value == PICKER else norm.value
+        return self.finding("review", feature, self.said(feature, value, n),
+                            f"{most} mainly use {norm.value}; {others} {learned}",
+                            f"Use {norm.value}, unless this is deliberate", LEARNED,
+                            value, (wanted,))  # fmt: skip
 
     @staticmethod
     def no_norm(track: str, total: int, needed: int) -> Gap:
@@ -366,8 +396,8 @@ class _File:
         """What became of each check. "Nothing found" is only said of what was looked at."""
         f = self.facts
         differs = {x.feature for x in found if x.basis != NOTE}
-        split = {g.feature for g in self.gaps if g.why == COMMON}
-        open_ = {g.feature for g in self.gaps if g.why != COMMON}
+        split = {g.feature for g in self.gaps if g.why in (COMMON, NEARBY)}
+        open_ = {g.feature for g in self.gaps if g.why not in (COMMON, NEARBY)}
         for check in CHECKS:
             if f.kind not in KINDS_WITH.get(check, (f.kind,)) or (
                 check in GOOGLE_ONLY and not f.is_google
@@ -411,7 +441,7 @@ def judge(facts: FileFacts, baseline: Baseline) -> Verdict:
     with baseline.without(facts.file_id):
         file = _File(facts, baseline)
         found = sorted(file.all(), key=lambda f: LEVELS.index(f.level))
-    return Verdict(found, sorted(set(file.gaps), key=str), dict(file.coverage(found)))
+    return Verdict(found, sorted(set(file.gaps), key=str), dict(file.coverage(found)), file.hints)
 
 
 def not_judged(facts: FileFacts, gaps: Iterable[Gap]) -> list[Finding]:

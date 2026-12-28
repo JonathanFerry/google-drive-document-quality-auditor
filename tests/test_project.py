@@ -152,7 +152,8 @@ def test_the_published_numbers_are_the_measured_ones():
     said = text("docs/validation.md")
     readme = text("README.md")
     for which in ("development", "holdout"):
-        result = json.loads(text(f"benchmark/results/{which}.json"))
+        # The tables are those of 0.5.3, when the held-out set was still unseen.
+        result = json.loads(text(f"benchmark/results/{which}-0-5-3.json"))
         r = result["all"]
         for name in ("precision", "recall", "f1"):
             assert f"{r[name]:.1%}" in said, (which, name)

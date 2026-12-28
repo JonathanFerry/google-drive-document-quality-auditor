@@ -95,14 +95,14 @@ def local(tmp_path):
 
 
 def test_the_habit_changes_with_the_files_that_leave(world, home, capsys):
-    """Seven of the twelve go to a new owner, and then nothing is unusual about the font."""
+    """Eight of the twelve go to a new owner, and then nothing is unusual about the font."""
     world.add(ODD, "Day #50", SimDoc(Para.of(("a - b", look("Papyrus", 12)))), "folder-Notes")
     run(capsys, "learn")
     assert "Papyrus" in run(capsys, "check", ODD)[1]
-    for fid in TWELVE[:7]:
+    for fid in TWELVE[:8]:
         world.metas[fid]["ownedByMe"] = False
     said = run(capsys, "check", ODD)[1]
-    assert "Papyrus" not in said and "7 files of your baseline" in said
+    assert "Papyrus" not in said and "8 files of your baseline" in said
 
 
 def test_what_changed_in_the_files_that_stay_is_not_learned(world, home, capsys, learned):
@@ -244,7 +244,7 @@ def approved(world, home, capsys):
 
 
 def test_an_approval_that_rested_on_files_that_left_is_not_carried_out(approved, home, capsys):
-    for fid in TWELVE[:7]:
+    for fid in TWELVE[:8]:  # four are left, too few to say anything
         approved.metas[fid]["ownedByMe"] = False
     code, said = run(capsys, "preview")
     assert code == 0 and "make these 1 changes" in said and "rested on files" in said

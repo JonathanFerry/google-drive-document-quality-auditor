@@ -88,6 +88,8 @@ jobs:
           python -m benchmark.run --set holdout --check
           python -m benchmark.rules_run --check
           python -m benchmark.rules_run --set rules-holdout --check
+          python -m benchmark.mixed_run --check
+          python -m benchmark.new_rules --check
 
   lowest-versions:
     runs-on: ubuntu-latest
