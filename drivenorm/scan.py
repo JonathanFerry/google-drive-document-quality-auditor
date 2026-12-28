@@ -43,10 +43,9 @@ def listed(drive: Drive, store: Store) -> list[dict[str, Any]]:
 
 
 def refresh_scope(drive: Drive, store: Store) -> None:
-    """For what uses the baseline without a scan. No file is read."""
-    if store.baseline_ids():
-        with store.scanning():
-            listed(drive, store)
+    """For what uses the baseline, or where files are, without a scan. No file is read."""
+    with store.scanning():
+        listed(drive, store)
 
 
 def scan(drive: Drive, store: Store, record: Literal["no", "if complete", "yes"] = "no") -> int:

@@ -36,7 +36,7 @@ from drivenorm.normalize.proposal import (
 from drivenorm.readers.local import Unreadable
 from drivenorm.report import printable
 from drivenorm.scan import refresh_scope, scan
-from drivenorm.store import FileStatus, now
+from drivenorm.store import FileStatus, now, status_of
 
 if TYPE_CHECKING:
     from drivenorm.cli import Session
@@ -282,48 +282,64 @@ def _choice(session: Session, current: Review, items: Sequence[Item]) -> Choice:
 
 
 def _supported(session: Session, choice: Choice) -> Choice:
-    """An approval rests on what was found, and that can rest on files that have left the Drive
-    since, or are in another folder now. Then it is judged again by where they are, and what no
-    longer follows is not done. The same goes for a file that is to be changed, when it or a
-    folder around it has another name or place: other rules and habits may hold there."""
-    info, places = session.baseline_info(), session.store.places()
+    """An approval rests on what was found, and that rests on the rules and on other files. They
+    can have moved or left the Drive since, and so can the file itself, or a folder around it has
+    another name. So each approval is judged again by where everything is now, and what does not
+    follow any more is not done. What cannot be judged is not done either, but stays approved."""
     asked = {i.id: i for i in choice.approved}
-    if info is None:
-        return choice
-    if not (info.left_out or session.store.moved):
-        asked = {k: i for k, i in asked.items() if i.outcome != SENT and _elsewhere(i, places)}
-    if not asked:
+    if session.baseline_info() is None or not asked:
         return choice
     ids = {i.proposal.file_id for i in asked.values()}
+    places = session.store.places()
     files = {f.file_id: _placed(f, places) for f in session.store.files() if f.file_id in ids}
+    gone, unread = set[str](), dict[str, str]()
+    for fid in sorted(ids):
+        if fid in files and files[fid].facts and session.store.located(fid):
+            continue
+        try:  # not read by the last scan, or missing from the list: then only Google knows
+            files[fid] = status_of(session.drive.read(session.drive.get_file(fid)))
+        except ConnectionLost:
+            raise
+        except Unreadable as error:
+            unread[fid] = str(error)
+        except DriveError as error:
+            if session.drive.whereabouts(fid) is None:
+                gone.add(fid)  # nothing is changed there: apply looks itself, and says why
+            else:
+                unread[fid] = str(error)
     baseline, info = session.learned()
     found = defaultdict(list)
-    for f in run_audit("", [*files.values()], baseline, info, max_rows=session.max_rows).findings:
+    judged = [f for fid, f in files.items() if fid not in unread and fid not in gone]
+    for f in run_audit("", judged, baseline, info, max_rows=session.max_rows).findings:
         found[f.file_id].append(f)
     planner = Planner(session.drive, baseline)
     items, sent = [], set()
     for i in choice.items:
-        fid = i.proposal.file_id
-        if i.id in asked and not (
-            fid in files and planner.still_follows(files[fid], found[fid], i.proposal)
+        p = i.proposal
+        lost = p.file_id in unread
+        if (
+            i.id in asked
+            and p.file_id not in gone
+            and (lost or not planner.still_follows(files[p.file_id], found[p.file_id], p))
         ):
-            now = places.get(fid)
-            why = MOVED if now and [*now.folder_ids[:1]] != [i.proposal.home] else UNSUPPORTED
-            choice.problems.append(f"{i.proposal.name}: [{i.id}] is approved, but {why}")
+            said = f"{p.name}: [{i.id}] is approved, but "
             if i.outcome == SENT:  # it may have arrived, so it has to be looked at first
-                choice.problems[-1] += ". If it has not arrived, it is not sent again"
                 sent.add(i.id)
+                facts = None if lost else files[p.file_id].facts
+                if facts and p.value in facts.counts.get(p.check, ()):
+                    said += f"{UNSUPPORTED}. If it has not arrived, it is not sent again"
+                    choice.problems.append(said)
+            elif lost:  # it is asked again next time
+                said += "the file could not be read, so it is not known whether it still follows: "
+                choice.problems.append(said + unread[p.file_id])
+                i = replace(i, decision="")
             else:
+                there = [*files[p.file_id].folder_ids[:1]] == [p.home]
+                why = UNSUPPORTED if there else MOVED
+                choice.problems.append(said + why)
                 i = replace(i, decision="", outcome=STALE, detail=why)
         items.append(i)
     return replace(choice, items=items, unsupported=frozenset(sent))
-
-
-def _elsewhere(item: Item, places: Mapping[str, Place]) -> bool:
-    """Has the file another name, path or folder than when this was proposed?"""
-    p, now = item.proposal, places.get(item.proposal.file_id)
-    then = f"{p.folder}/{p.name}" if p.folder else p.name
-    return now is not None and (now.path, *now.folder_ids[:1]) != (then, p.home)
 
 
 def _placed(status: FileStatus, places: Mapping[str, Place]) -> FileStatus:
@@ -348,14 +364,15 @@ def run_preview(session: Session) -> int:
     counts = Counter(SAID_DECISION[i.decision] for i in choice.items if not i.resolved)
     _say("Decisions: " + (", ".join(f"{n:,} {w}" for w, n in sorted(counts.items())) or "all done"))
     _problems(choice)
-    waiting = {i.id for i in choice.waiting()}
+    waiting, now_at = {i.id for i in choice.waiting()}, session.store.places()
     approved = [i for i in choice.approved if i.id not in waiting]
     if approved:
         _say(f"\ndrivenorm apply would make these {len(approved):,} changes:")
     last = ""
     for i in approved:
         p = i.proposal
-        path = f"{p.folder}/{p.name}".strip("/")
+        now = now_at.get(p.file_id)
+        path = now.path if now else f"{p.folder}/{p.name}".strip("/")
         if path != last:
             _say(f"\n{path}")
             last = path

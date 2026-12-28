@@ -304,21 +304,12 @@ class Store:
 
     def now_at(self, files: Iterable[Mapping[str, Any]]) -> None:
         """Take over where files are. The table of the last scan stays as it is, so that the
-        next one reads the files that moved. What was learned stays as well, but it is noted for
-        good that a file of the baseline has moved: see ``moved``."""
+        next one reads the files that moved. What was learned stays as well."""
         self._now = {f["id"]: Place(f["path"], tuple(f["folder_ids"]), f["name"]) for f in files}
-        for fid, raw in self.db.execute("SELECT id, facts FROM baseline").fetchall():
-            then, now = _loaded(raw), self._now.get(fid)
-            if now and (now.path, [*now.folder_ids]) != (then["path"], then["folder_ids"]):
-                with self.db:
-                    self._set("moved", "yes")
-                return
 
-    @property
-    def moved(self) -> bool:
-        """Was a file of the baseline ever seen in another place than where it was learned? It
-        may be back by now, and what was found in between rested on where it was then."""
-        return self._get("moved") is not None
+    def located(self, file_id: str) -> bool:
+        """Was this run told where the file is?"""
+        return file_id in self._now
 
     def places(self) -> dict[str, Place]:
         """Where each file is, as far as this run was told, or else since the last scan."""

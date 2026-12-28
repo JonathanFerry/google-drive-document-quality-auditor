@@ -67,7 +67,7 @@ Of the 84 tests in `test_own_sheets`, 67 fail with the code of 0.5.1.
 
 ## The defect found in 0.6.0
 
-It was reported after the release. The tests are in `test_moved_files`. Each part of the repair was undone once on its own, and at least one of them failed every time.
+It was reported after the release. The tests are in `test_moved_files`. A reviewer (an AI agent that did not write the repair) then looked at it, and the last three rows are from there.
 
 | Defect | Tests |
 |---|---|
@@ -76,6 +76,9 @@ It was reported after the release. The tests are in `test_moved_files`. Each par
 | `check` with a link, `baseline`, `preview` and `apply` went by the places of the last scan | `test_each_check_goes_by_where_the_files_are`, `test_a_file_that_the_list_forgot_is_where_google_says` |
 | An approval was carried out although the files it rested on were in another folder by then | `test_an_approval_is_not_carried_out_when_its_evidence_moved_away`, `test_an_approval_from_while_the_files_were_elsewhere`, `test_a_run_that_was_stopped_and_evidence_that_moved_since` |
 | An approval was carried out although the folder had got a name that the rules exempt | `test_a_folder_that_became_exempt_by_its_new_name` |
+| The same was missed if a folder further up was another one of the same name, if the baseline was empty, or if Google's list left the file out | `test_an_exempt_file_is_not_changed_however_it_became_exempt` |
+| The first repair called an approval out of date if its file could not be read | `test_a_file_that_was_not_read_is_read_again_before_it_is_judged`, `test_what_cannot_be_judged_waits_and_stays_approved` |
+| The first repair kept `learn --refresh` from replacing a damaged or very old baseline | `test_a_new_baseline_takes_the_place_of_one_that_cannot_be_used` |
 
 ## Defects found by the last audit of 0.5.0
 

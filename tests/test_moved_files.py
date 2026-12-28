@@ -5,14 +5,18 @@ where it had been, and said "in this folder" of files that were not in it any mo
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
 
 from drivenorm.baseline import Baseline
 from drivenorm.compare import judge
+from drivenorm.drive import Drive, DriveError
 from drivenorm.facts import FileFacts, Place
 from drivenorm.report import describe_baseline
 from drivenorm.rules import Exemption, Rules
+from drivenorm.store import Store
 from tests import test_files
 from tests.support import http_error, run
 from tests.test_fifth_audit import stop_at, texts, theirs
@@ -241,21 +245,7 @@ def test_a_file_that_the_list_forgot_is_where_google_says(
     tour, home, capsys, tmp_path, monkeypatch
 ):
     put_in(tour, TOUR[:2], "folder-Menu")
-    real = tour._list
-
-    def listed(q="", **more):
-        request = real(q, **more)
-        go = request.answer
-
-        def answer():
-            page = go()
-            page["files"] = [f for f in page["files"] if f["id"] not in TOUR[:2]]
-            return page
-
-        request.answer = answer
-        return request
-
-    monkeypatch.setattr(tour, "_list", listed)
+    hide(tour, monkeypatch, *TOUR[:2])
     assert not any(FONT in e for e in found_in(capsys, tmp_path, DOC_ID))  # four are left
     assert saved(home)[0]["files"] == 19  # but it counts
 
@@ -365,6 +355,149 @@ def test_a_folder_that_became_exempt_by_its_new_name(world, home, capsys):
     world.metas["folder-Tour"]["name"] = "Old"
     code, _ = apply(capsys)
     assert code == 1 and touched(world) == [] and outcomes(world)[0].startswith("out of date")
+
+
+DASH = '[[rule]]\nfeature = "dash"\nallowed = ["hyphen"]\n\n[[exempt]]\npath = "{}"\n'
+
+
+def hide(world, monkeypatch, *fids):
+    """Google's list leaves these out, although they are there."""
+    real = world._list
+
+    def listed(q="", **more):
+        request = real(q, **more)
+        go = request.answer
+
+        def answer():
+            page = go()
+            page["files"] = [f for f in page["files"] if f["id"] not in fids]
+            return page
+
+        request.answer = answer
+        return request
+
+    monkeypatch.setattr(world, "_list", listed)
+
+
+@pytest.mark.parametrize("how", ["another parent", "empty baseline", "not in the list", "name"])
+def test_an_exempt_file_is_not_changed_however_it_became_exempt(
+    world, home, capsys, monkeypatch, how
+):
+    if how == "empty baseline":
+        for fid in TWELVE:
+            del world.metas[fid]
+    for n in (1, 2):
+        world.metas[f"folder-P{n}"] = world.metas["folder-Notes"] | {
+            "id": f"folder-P{n}", "name": "P"}  # fmt: skip
+    world.folder("Tour", "folder-P1")
+    exempt = {"another parent": "id:folder-P2", "name": "P/Tour/Old*"}.get(how, "P/Old/*")
+    (home / "rules.toml").write_text(DASH.format(exempt), "utf-8")
+    assert run(capsys, "learn")[0] == 0
+    world.add(DOC_ID, "Stop #50", texts("a — b"), "folder-Tour")  # no part of the baseline
+    assert run(capsys, "review", DOC_ID, "--rules-only")[0] == 0
+    world.decide("Approve")
+    world.writes.clear()
+    if how == "another parent":  # the path and the nearest folder are the same as before
+        world.metas["folder-Tour"]["parents"] = ["folder-P2"]
+    elif how == "name":
+        world.metas[DOC_ID]["name"] = "Old stop"
+    else:
+        world.metas["folder-Tour"]["name"] = "Old"
+    if how == "not in the list":
+        hide(world, monkeypatch, DOC_ID)
+    code, _ = apply(capsys)
+    assert code == 1 and touched(world) == [] and outcomes(world)[0].startswith("out of date")
+
+
+def test_a_file_that_was_not_read_is_read_again_before_it_is_judged(approved, capsys):
+    """A failed reading says nothing about an approval."""
+    approved.metas["folder-Tour"]["name"] = "Journey"
+    approved.fail["doc", DOC_ID] = [http_error(400)]
+    run(capsys, "check", "--all")
+    said = run(capsys, "preview")[1]
+    assert "make these 1 changes" in said and "Journey/Stop #50" in said
+    code, said = apply(capsys)
+    assert code == 0 and "Lora" in fonts(approved), said
+
+
+def test_what_cannot_be_judged_waits_and_stays_approved(approved, capsys):
+    approved.metas["folder-Tour"]["name"] = "Journey"
+    approved.fail["doc", DOC_ID] = http_error(400)
+    run(capsys, "check", "--all")
+    said = run(capsys, "preview")[1]
+    assert "could not be read" in said and "would make" not in said
+    assert run(capsys, "apply", "--confirm", code_of(said))[0] == 1
+    assert touched(approved) == [] and outcomes(approved) == ["pending"]
+    del approved.fail["doc", DOC_ID]
+    code, said = apply(capsys)
+    assert code == 0 and "Lora" in fonts(approved), said
+
+
+def test_a_file_that_google_refuses_for_now_is_no_loss(world, home, capsys, monkeypatch):
+    """It is there, but the list left it out and it cannot be looked up in the usual way."""
+    (home / "rules.toml").write_text(DASH.format("Old/*"), "utf-8")
+    assert run(capsys, "learn")[0] == 0
+    world.add(DOC_ID, "Day #50", texts("a — b"), "folder-Notes")  # no part of the baseline
+    run(capsys, "review", DOC_ID, "--rules-only")
+    world.decide("Approve")
+    hide(world, monkeypatch, DOC_ID)
+
+    def refuse(self, target):
+        raise DriveError("not now")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Drive, "get_file", refuse)
+        said = run(capsys, "preview")[1]
+    assert "not now" in said and "would make" not in said and outcomes(world) == ["pending"]
+    code, said = apply(capsys)
+    assert code == 0 and world.content[DOC_ID].text == "a - b\n", said
+
+
+def test_a_move_by_name_is_not_made_when_the_file_has_another_name(world, home, capsys):
+    world.add(DOC_ID, "Invoice 7", texts("x"), "folder-Notes")
+    test_files.review(world, home, capsys, test_files.PLACE)
+    world.decide("Approve")
+    world.metas[DOC_ID]["name"] = "Letter 7"
+    code, _ = apply(capsys)
+    assert code == 1 and world.metas[DOC_ID]["parents"] == ["folder-Notes"]
+    assert outcomes(world)[0].startswith("out of date")
+
+
+def test_the_tools_own_move_that_arrived_gives_no_warning(world, home, capsys, monkeypatch):
+    world.add(DOC_ID, "Invoice 7", texts("x"), "folder-Notes")
+    test_files.review(world, home, capsys, test_files.PLACE)
+    world.decide("Approve")
+    stop_at(monkeypatch, capsys, "move", after=True)
+    said = run(capsys, "preview")[1]
+    assert "is approved, but" not in said
+    code, said = run(capsys, "apply", "--confirm", code_of(said))
+    assert code == 0 and world.metas[DOC_ID]["parents"] == ["folder-Invoices"], said
+
+
+@pytest.mark.parametrize("raw", ["{", "without folders"])
+def test_a_new_baseline_takes_the_place_of_one_that_cannot_be_used(tour, home, capsys, raw):
+    """One is damaged. The other is from a version that did not note the folders."""
+    (path,) = home.glob("accounts/*/drive.sqlite")
+    with closing(sqlite3.connect(path)) as db, db:
+        for fid, facts in db.execute("SELECT id, facts FROM baseline").fetchall():
+            old = {k: v for k, v in json.loads(facts).items() if k != "folder_ids"}
+            db.execute("UPDATE baseline SET facts = ? WHERE id = ?",
+                       (raw if raw == "{" else json.dumps(old), fid))  # fmt: skip
+    code, said = run(capsys, "learn", "--refresh")
+    assert code == 0 and "Baseline of 19 files" in said
+
+
+def test_the_store_knows_where_files_are_after_each_step(tmp_path):
+    store = Store(tmp_path / "s.sqlite", "x")
+    [now] = moved(FIVE[:1], "B").values()
+    store.save(FIVE[0], 5)
+    store.now_at([{"id": "file 0", "path": now.path, "folder_ids": now.folder_ids, "name": "N0"}])
+    assert store.places()["file 0"].path == "B/N0" and store.located("file 0")
+    store.save(FIVE[0], 5)  # read again, after this tool changed it
+    assert store.places()["file 0"].path == "A/N0"
+    store.forget("file 0")
+    assert store.places() == {} and not store.located("file 0")
+    store.close()
 
 
 def test_a_rule_holds_wherever_the_other_files_are(world, home, capsys):
