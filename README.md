@@ -13,8 +13,9 @@ It works like statistical quality control, applied to documents: measure the pop
 
 - **Two separate capabilities:** a deterministic check against rules you wrote, and a statistical check against conventions learned from your files. Every finding says which one it rests on.
 - **Rule compliance:** 32 types of rules in six file formats. In a held-out benchmark with synthetic files, 4,954 of 5,059 violations were reported (97.9%), with no false positives.
-- **Learned conventions are weaker:** 82.6% precision and 36.0% recall in a separate held-out benchmark. Most of what is missed is marked "not judged". On a newer set of test Drives, 0.5.3 found 51.8% and 0.6.0 finds 63.9%. [All benchmarks and their limits](#how-good-is-it)
-- **Controlled changes:** each finding shows its evidence, a person approves each change, and the file is read again afterwards to verify it. A record of every change is kept. This was tested against a simulated Google only, not yet on real Google files.
+- **Learned conventions:** 76.6% precision and 63.9% recall on 120 held-out synthetic Drives. Version 0.5.3 had 74.0% and 51.8% on the same Drives. With the explicit rules in that set included, precision went from 79.5% to 80.9% and recall from 59.3% to 69.5%. Version 0.6.1 keeps these results.
+- **This is still the weaker part:** more than a third of the deviations from learned conventions are missed. Nearly all of those are marked "not judged". [All benchmarks and their limits](#how-good-is-it)
+- **Controlled changes:** each finding shows its evidence, a person approves each change, and the file is read again afterwards to verify it. A record of every change is kept. The tests for this use a simulated Google. Corrections of live Google files have not been validated.
 - **Tests:** 2,440, covering 96% of the code, branches included, on Linux, macOS and Windows.
 
 Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code) (Anthropic's Claude) wrote most of the code as co-author.
@@ -89,7 +90,7 @@ The tool does two different jobs, and each has its own benchmark:
 |---|---|---|
 | Question | Does a file break a rule that you wrote? | Does a file differ from what your other files do? |
 | Method | Deterministic comparison with an explicit rule | Statistical comparison with conventions learned from your files |
-| Held-out result | 97.9% of violations reported, no false positives | 82.6% precision, 36.0% recall |
+| Latest held-out result | 97.9% of violations reported, no false positives | 76.6% precision, 63.9% recall |
 
 The files and the tasks differ, so don't average or compare the two results. In both, the answer key is made without the tool, and the held-out set was locked before the tool was first run on it.
 
@@ -108,7 +109,26 @@ The files and the tasks differ, so don't average or compare the two results. In 
 
 ### Anomaly detection
 
-These are the published results of version 0.5.3. This benchmark plants mistakes in made-up Drives. Most can only be found by learning what is normal there. Some, 63 of the 485 in the held-out set, break an explicit rule for quotation marks. All 63 were found, so the combined result is better than the result for learned conventions alone:
+This benchmark plants mistakes in made-up Drives. Most can only be found by learning what is normal there. The others break an explicit rule, so the combined result is better than the one for learned conventions alone.
+
+**Latest comparison.** Both versions were run once on the same 120 Drives (4,940 files), which were locked before. Version 0.6.0 compares a file with its own folder first, and small groups with the whole Drive. Version 0.6.1 gives exactly the same results. No file moves in this set, so it does not show the one defect that 0.6.1 repaired.
+
+| 120 held-out Drives | 0.5.3 | 0.6.0 and 0.6.1 | Difference |
+|---|---|---|---|
+| **Learned conventions only:** precision | 74.0% (69.5% to 78.4%) | **76.6%** (72.9% to 80.1%) | +2.6 points (+1.2 to +4.2) |
+| **Learned conventions only:** recall | 51.8% (45.6% to 57.3%) | **63.9%** (57.9% to 69.3%) | +12.1 points (+10.0 to +14.7) |
+| Combined: precision | 79.5% (75.2% to 83.5%) | 80.9% (77.5% to 84.1%) | +1.4 points (+0.3 to +2.8) |
+| Combined: recall | 59.3% (53.3% to 64.9%) | 69.5% (63.8% to 74.7%) | +10.2 points (+8.5 to +12.3) |
+
+Precision is the share of flags that were right, recall the share of mistakes that were flagged. In brackets: 95% intervals.
+
+- **856 of 2,372 deviations from learned conventions were missed (36.1%).** 849 of them are marked "not judged". That is a gap and not a detection: 23% of all properties that were checked against learned conventions (9,153 of 39,831) were not judged.
+- **About one in four flags for learned conventions was wrong:** 462, against 431 in 0.5.3. Most of them (434) are deliberate exceptions.
+- **Small collections do badly.** In Drives with fewer than 12 files, 57 of 62 deviations were missed.
+
+[Everything about this run](docs/validation.md#folder-habits-the-plan-written-before-the-held-out-run)
+
+**Older benchmark, version 0.5.3.** These are the results that were published for 0.5.3, on another and smaller set of Drives:
 
 | | Development set | Held-out set |
 |---|---|---|
@@ -120,9 +140,9 @@ These are the published results of version 0.5.3. This benchmark plants mistakes
 | Combined: recall | 53.5% (32.7% to 71.6%) | 44.3% (19.7% to 67.7%) |
 | Combined: misses listed as "not judged" | 168 of 178 | 265 of 270 |
 
-Precision is the share of flags that were right, recall the share of mistakes that were flagged. In brackets: 95% intervals, which were calculated for the combined result only.
+**36.0% and 63.9% can't be compared:** they were measured on different Drives. Version 0.5.3 also does better on the 120 new ones. On this older held-out set, which is no longer unseen, recall went from 36.0% to 48.1% and precision from 82.6% to 83.9%.
 
-What became of the 485 mistakes in the held-out set:
+What became of the 485 mistakes in this held-out set with 0.5.3. 63 of them break an explicit rule for quotation marks, and all 63 were found:
 
 | Outcome | Mistakes |
 |---|---|
@@ -130,21 +150,12 @@ What became of the 485 mistakes in the held-out set:
 | Missed, and marked as "not judged" (or as not read in full) | 265 (54.6%) |
 | Missed, and not marked | 5 (1.0%) |
 
-**More than half of the mistakes were missed.** Recall is lowest in small collections, and a mistake that many files share looks normal. If the evidence is too thin, the tool says "not judged" instead of guessing. That is a deliberate, conservative choice, but it is a real gap in coverage and not a detection. It is not a warning either: about 35% of the correct properties (2,185 of 6,236) were also not judged.
-
-**Since version 0.6.0** a file is compared with its own folder first, and small groups with the whole Drive. Both versions were run once on the same 120 new made-up Drives (4,940 files), which were locked before. Learned conventions only:
-
-| New held-out set | 0.5.3 | 0.6.0 | Difference |
-|---|---|---|---|
-| Precision | 74.0% | 76.6% | +2.6 points (+1.2 to +4.2) |
-| Recall | 51.8% | 63.9% | +12.1 points (+10.0 to +14.7) |
-
-0.5.3 also does better here than on the older set, so only the difference counts, not the step from 36.0%. On the older held-out set, which is no longer unseen, recall went from 36.0% to 48.1%. [Everything about this run](docs/validation.md#folder-habits-the-plan-written-before-the-held-out-run)
+**More than half of the mistakes in this set were missed.** A mistake that many files share looks normal. If the evidence is too thin, the tool says "not judged" instead of guessing. That is a deliberate, conservative choice, but it is no warning either: about 35% of the correct properties (2,185 of 6,236) were also not judged.
 
 ### What neither benchmark shows
 
 - **Results on real files.** All files are synthetic, simpler than real ones, and come from the same author as the tool. Expect other numbers on a real Drive.
-- **Whether corrections succeed.** Both measure finding, not changing. Corrections were tested against a simulated Google only, and the [test on live Google files](docs/live-test.md) is still outstanding.
+- **Whether corrections succeed.** Both measure finding, not changing. The tests for corrections use a simulated Google. Corrections of live Google files have not been validated ([test plan](docs/live-test.md)).
 
 [Method, every number and the limits](docs/validation.md)
 
@@ -175,7 +186,7 @@ A cell in the Sheet never changes a file by itself, "Pending" is never an approv
 ## Privacy and limits
 
 - For checking, it asks Google for permission to read your files and to manage files it made itself, such as a report. Google does not let it change anything else. `apply` needs a second sign-in that may change files, and no other command uses it. Nothing is sent anywhere but to Google. [Details](docs/security.md)
-- **Changing files was tested against a simulated Google only.** No real file has been changed with it yet. There is a [plan for a test in a separate account](docs/live-test.md). Until that is done, start with a few unimportant files.
+- **Corrections of live Google files have not been validated.** The tests for them use a simulated Google. There is a [plan for a test in a separate account](docs/live-test.md). Start with a few unimportant files.
 - "Unusual" is not "wrong". Handouts and forms often differ on purpose, and you can exempt them.
 - A mistake that most of your files share looks normal. Only a rule can catch it.
 - Charts, pictures and drawings are not read. [What is read in which format](docs/method.md#formats-and-limits)
