@@ -9,6 +9,14 @@ A Python command-line tool that checks the documents in your Google Drive for co
 
 It works like statistical quality control, applied to documents: measure the population, set limits, flag what falls outside, and keep "unusual" apart from "breaks a requirement". There is no AI model in it.
 
+## At a glance
+
+- **Two separate capabilities:** a deterministic check against rules you wrote, and a statistical check against conventions learned from your files. Every finding says which one it rests on.
+- **Rule compliance:** 32 types of rules in six file formats. In a held-out benchmark with synthetic files, 4,954 of 5,059 violations were reported (97.9%), with no false positives.
+- **Learned conventions are weaker:** 82.6% precision and 36.0% recall in a separate held-out benchmark. Most of what is missed is marked "not judged". [Both benchmarks and their limits](#how-good-is-it)
+- **Controlled changes:** each finding shows its evidence, a person approves each change, and the file is read again afterwards to verify it. A record of every change is kept. This was tested against a simulated Google only, not yet on real Google files.
+- **Tests:** 2,349, covering 96% of the code, branches included, on Linux, macOS and Windows.
+
 Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code) (Anthropic's Claude) wrote most of the code as co-author.
 
 ![The review Sheet: one row for each finding with the file, the issue, the location, why it was flagged, the proposed fix and a decision, and a second tab with one row for each file](docs/images/review-sheet.svg)
