@@ -481,6 +481,59 @@ def test_a_file_that_is_out_of_reach_does_not_keep_the_others_waiting(two, capsy
     assert two.content[DOC_ID].text == "a — b\n"
 
 
+@pytest.fixture
+def unread(two, capsys):
+    """The last scan could not read one of the two, so it is looked up again."""
+    two.metas["folder-Notes"]["name"] = "Papers"
+    two.fail["doc", DOC_ID] = http_error(400)
+    run(capsys, "check", "--all")
+    del two.fail["doc", DOC_ID]
+    return two
+
+
+@pytest.mark.parametrize("status", [403, 500])
+def test_a_folder_that_cannot_be_looked_up_does_not_keep_the_others_waiting(unread, capsys, status):
+    unread.folder("Tour")
+    put_in(unread, [DOC_ID], "folder-Tour")
+    unread.fail["get", "folder-Tour"] = http_error(status)
+    code, said = apply(capsys)
+    assert code == 1 and "could not be read" in said, said
+    assert unread.content[SECOND].text == "a - b\n" and unread.content[DOC_ID].text == "a — b\n"
+
+
+def test_an_answer_that_every_file_would_get_ends_the_run(unread, capsys):
+    unread.fail["get", DOC_ID] = http_error(401)
+    code, said = run(capsys, "preview")
+    assert code == 2 and "login again" in said and "is approved" not in said
+
+
+@pytest.mark.parametrize("step", ["stage", "edit"])
+def test_a_conversion_waits_as_well_if_its_file_cannot_be_read(
+    world, home, capsys, monkeypatch, step
+):
+    test_files.add_office(world)
+    test_files.review(world, home, capsys, test_files.GOOGLE)
+    world.decide("Approve")
+    stop_at(monkeypatch, capsys, step, after=True)
+    (path,) = home.glob("accounts/*/drive.sqlite")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE files SET facts = NULL WHERE id = ?", (test_files.OLD,))
+    real = Drive.read
+
+    def read(self, meta):
+        if meta["id"] == test_files.OLD:
+            raise Unreadable("not now")
+        return real(self, meta)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Drive, "read", read)
+        apply(capsys)
+        assert not any(o.startswith("out of date") for o in outcomes(world))
+        assert not world.metas[test_files.OLD].get("trashed")
+    code, said = apply(capsys)
+    assert code == 0 and world.metas[test_files.OLD]["trashed"], said
+
+
 def test_a_check_that_read_fewer_rows_costs_no_approval(world, home, capsys):
     (home / "rules.toml").write_text(DASH.format("Old/*"), "utf-8")
     cells = {(r, 0): Cell("x") for r in range(15)} | {(14, 0): Cell("Start — end")}
@@ -532,6 +585,7 @@ def test_a_new_name_or_place_that_never_arrived_is_said(world, home, capsys, mon
     world.metas["folder-Tour"]["name"] = "Old"
     said = run(capsys, "preview")[1]
     assert "is approved, but" in said and "it is not sent again" in said
+    assert "would make" not in said
     assert run(capsys, "apply", "--confirm", code_of(said))[0] == 1 and touched(world) == []
     assert world.metas[DOC_ID]["name"] == "Plan*"
     assert world.metas[DOC_ID]["parents"] == ["folder-Tour"]

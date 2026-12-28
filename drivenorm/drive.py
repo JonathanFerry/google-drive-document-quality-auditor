@@ -97,6 +97,8 @@ NO_WRITING = (
 class DriveError(RuntimeError):
     """Something the person has to put right, said in plain words. It stops the run."""
 
+    for_every_file = False  # would any other request get this answer as well?
+
 
 class StorageFull(DriveError):
     """Google refused to store another file. Changes in files that exist still work."""
@@ -237,7 +239,7 @@ def execute(
                 raise
             if (once and not limited) or attempt >= ATTEMPTS["rate" if limited else "server"]:
                 if limited:
-                    raise DriveError(
+                    raise _for_every_file(
                         "Google is limiting requests. Run this again later to go on from here"
                     ) from error
                 raise
@@ -248,19 +250,25 @@ def execute(
         (sleep or time.sleep)(max(wait, least))
 
 
+def _for_every_file(said: str) -> DriveError:
+    error = DriveError(said)
+    error.for_every_file = True
+    return error
+
+
 def _stop_for_good(error: HttpError) -> None:
     """Errors that every other file would meet too."""
     text = str(error)
     if error.resp.status == 401:
-        raise DriveError("Google no longer accepts the sign-in. Run drivenorm login again")
+        raise _for_every_file("Google no longer accepts the sign-in. Run drivenorm login again")
     if error.resp.status == 403 and any(r in text for r in API_OFF):
-        raise DriveError(
+        raise _for_every_file(
             "Turn on the Drive, Docs, Sheets and Slides APIs in your Google Cloud project, "
             "then run this again"
         )
     if error.resp.status in (403, 429) and any(r in text for r in USED_UP):
-        kind = StorageFull if "storageQuotaExceeded" in text else DriveError
-        raise kind("The daily limit or the storage of this Google account is used up")
+        said = "The daily limit or the storage of this Google account is used up"
+        raise StorageFull(said) if "storageQuotaExceeded" in text else _for_every_file(said)
 
 
 def file_id(target: str) -> str:

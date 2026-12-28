@@ -291,7 +291,8 @@ def _supported(session: Session, choice: Choice) -> Choice:
     can have moved or left the Drive since, and so can the file itself, or a folder around it has
     another name. So each approval is judged again by where everything is now, and what does not
     follow any more is not done. What cannot be judged is not done either, but stays approved."""
-    asked = [i for i in choice.approved]
+    asked = choice.approved
+    ours = {i.id for i in asked}
     if session.baseline_info() is None or not asked:
         return choice
     ids, places = {i.proposal.file_id for i in asked}, session.store.places()
@@ -331,7 +332,7 @@ def _supported(session: Session, choice: Choice) -> Choice:
     items, sent = [], dict[str, tuple[str, str]]()
     for i in choice.items:
         p = i.proposal
-        if i in asked and (i.id in off or p.file_id in unread):
+        if i.id in off or (i.id in ours and p.file_id in unread):
             if p.file_id in unread:  # it is asked again next time
                 outcome, why = PENDING, f"{NOT_KNOWN}: {unread[p.file_id]}"
             else:
@@ -357,18 +358,24 @@ def _read_now(session: Session, fid: str) -> FileStatus | str | None:
         meta = session.drive.get_file(fid)
         session.store.told(meta)
         return status_of(session.drive.read(meta))
-    except ConnectionLost:
-        raise
     except Unreadable as error:
         return str(error)
     except (DriveError, HttpError) as error:
-        why = f"Google answered {error.resp.status}" if isinstance(error, HttpError) else str(error)
+        why = _about_this_file(error)
     try:
         return why if session.drive.whereabouts(fid) else None
-    except ConnectionLost:
-        raise
-    except DriveError:
+    except (DriveError, HttpError) as error:  # also about a folder around it
+        _about_this_file(error)
         return why
+
+
+def _about_this_file(error: DriveError | HttpError) -> str:
+    """What is said of one file. What would keep every other one waiting too ends the run."""
+    if isinstance(error, HttpError):
+        return f"Google answered {error.resp.status}"
+    if isinstance(error, ConnectionLost) or error.for_every_file:
+        raise error
+    return str(error)
 
 
 def _as_before(p: Proposal, now: FileStatus) -> bool:
@@ -405,7 +412,7 @@ def run_preview(session: Session) -> int:
     _say("Decisions: " + (", ".join(f"{n:,} {w}" for w, n in sorted(counts.items())) or "all done"))
     _problems(choice)
     waiting, now_at = {i.id for i in choice.waiting()}, session.store.places()
-    approved = [i for i in choice.approved if i.id not in waiting]
+    approved = [i for i in choice.approved if i.id not in {*waiting, *choice.unsupported}]
     if approved:
         _say(f"\ndrivenorm apply would make these {len(approved):,} changes:")
     last = ""

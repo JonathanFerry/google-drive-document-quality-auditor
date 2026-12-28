@@ -627,9 +627,10 @@ class Applier:
             raise Failed(why, STALE)
         begun = [i for i in ids if self.items[i].outcome == SENT]
         if len(self._never_arrived(begun)) < len(begun):
-            self._set_all([i for i in ids if self.items[i].outcome == PENDING], STALE,
-                          "a change that was approved with it no longer follows from the files "
-                          "that are left")  # fmt: skip
+            if any(self.items[i].outcome == STALE for i in begun):  # or else it is not known yet
+                self._set_all([i for i in ids if self.items[i].outcome == PENDING], STALE,
+                              "a change that was approved with it no longer follows from the "
+                              "files that are left")  # fmt: skip
             return
         self._open(p.file_id, "canTrash")  # it may be in another folder by now
         data, why, facts = self.planner.convertible(source, self.writer, self._look(p.file_id))
