@@ -75,20 +75,61 @@ flowchart TD
 
 ## How good is it?
 
-Measured on made-up Drives whose mistakes are known. The answer key is made without the tool, and the held-out set was locked before the tool was run on it:
+The tool does two different jobs, and each has its own benchmark:
+
+| | Rule compliance | Anomaly detection |
+|---|---|---|
+| Question | Does a file break a rule that you wrote? | Does a file differ from what your other files do? |
+| Method | Deterministic comparison with an explicit rule | Statistical comparison with conventions learned from your files |
+| Held-out result | 97.9% of violations reported, no false positives | 82.6% precision, 36.0% recall |
+
+The files and the tasks differ, so don't average or compare the two results. In both, the answer key is made without the tool, and the held-out set was locked before the tool was first run on it.
+
+### Rule compliance
+
+32 types of rules, tried in six file formats: Google Docs, Sheets and Slides, Word, Excel and PowerPoint.
+
+| Held-out set: 122 made-up Drives, 3,660 files | Result |
+|---|---|
+| Violations correctly reported (recall) | **4,954 of 5,059 (97.9%)** |
+| Allowed values reported by mistake (false positives) | **0 of 6,847** |
+
+- **The 105 misses are a deliberate disagreement with the key.** All are plain numbers in names, such as "Report 12". Since version 0.5 the tool no longer takes them for the number of a series. The locked key still does, so they count as misses.
+- **In 13 of those 105, the tool reported another value than the key has:** the name style "Title" instead of "Title 1". They count neither as correct nor as false positives.
+- **Limits:** nine checks were added after the set was locked and are not in it. The result says nothing about how well learned conventions are recognized. [Details, and what changed since the first run](docs/validation.md#are-your-rules-carried-out)
+
+### Anomaly detection
+
+This benchmark plants mistakes in made-up Drives. Most can only be found by learning what is normal there. Some, 63 of the 485 in the held-out set, break an explicit rule for quotation marks. All 63 were found, so the combined result is better than the result for learned conventions alone:
 
 | | Development set | Held-out set |
 |---|---|---|
 | Made-up Drives, files | 15, 656 | 16, 773 |
-| Precision: flags that were right | 91.5% | **87.0%** (95% interval 81% to 92%) |
-| Recall: mistakes that were flagged | 53.5% | **44.3%** (20% to 68%) |
-| Missed mistakes the report lists as "not judged" | 168 of 178 | 265 of 270 |
+| Planted mistakes | 383 | 485 |
+| **Learned conventions only:** precision | 90.2% | **82.6%** |
+| **Learned conventions only:** recall | 49.6% | **36.0%** |
+| Combined: precision | 91.5% (83.1% to 95.3%) | 87.0% (80.8% to 92.3%) |
+| Combined: recall | 53.5% (32.7% to 71.6%) | 44.3% (19.7% to 67.7%) |
+| Combined: misses listed as "not judged" | 168 of 178 | 265 of 270 |
 
-In words: a flag is right about seven times in eight, but more than half of the mistakes are missed, mostly in small collections and where a mistake is common. That is the price of not guessing. The report lists nearly all of those gaps, and also about a third of the correct properties, so "not judged" is not a warning.
+Precision is the share of flags that were right, recall the share of mistakes that were flagged. In brackets: 95% intervals, which were calculated for the combined result only.
 
-Your own rules are another matter, because they leave little to guess. 32 kinds were tried in all six formats, and 4,954 of 5,059 broken values in a held-out set were reported. The other 105 are plain numbers in names, such as "Report 12". Since version 0.5 the tool deliberately no longer takes them for the number of a series, but the locked answer key does.
+What became of the 485 mistakes in the held-out set:
 
-These files are synthetic and come from the same author as the tool, so expect other numbers on a real Drive. [Method, every number and the limits](docs/validation.md)
+| Outcome | Mistakes |
+|---|---|
+| Correctly flagged | 215 (44.3%); 63 of them broke the explicit rule |
+| Missed, and marked as "not judged" (or as not read in full) | 265 (54.6%) |
+| Missed, and not marked | 5 (1.0%) |
+
+**More than half of the mistakes were missed.** Recall is lowest in small collections, and a mistake that many files share looks normal. If the evidence is too thin, the tool says "not judged" instead of guessing. That is a deliberate, conservative choice, but it is a real gap in coverage and not a detection. It is not a warning either: about 35% of the correct properties (2,185 of 6,236) were also not judged.
+
+### What neither benchmark shows
+
+- **Results on real files.** All files are synthetic, simpler than real ones, and come from the same author as the tool. Expect other numbers on a real Drive.
+- **Whether corrections succeed.** Both measure finding, not changing. Corrections were tested against a simulated Google only, and the [test on live Google files](docs/live-test.md) is still outstanding.
+
+[Method, every number and the limits](docs/validation.md)
 
 ## Use it on your own Drive
 
