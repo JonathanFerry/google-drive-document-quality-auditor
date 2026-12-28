@@ -5,27 +5,27 @@
  "files": 773,
  "all": {
   "units": 6721,
-  "tp": 215,
-  "fp": 32,
-  "fn": 270,
-  "tn": 6204,
-  "precision": 0.8704,
-  "recall": 0.4433,
-  "f1": 0.5874,
-  "false positive rate": 0.0051,
-  "false negative rate": 0.5567,
+  "tp": 266,
+  "fp": 39,
+  "fn": 219,
+  "tn": 6197,
+  "precision": 0.8721,
+  "recall": 0.5485,
+  "f1": 0.6734,
+  "false positive rate": 0.0063,
+  "false negative rate": 0.4515,
   "precision interval": [
-   0.8077,
-   0.9226
+   0.8086,
+   0.9224
   ],
   "recall interval": [
-   0.197,
-   0.6765
+   0.3128,
+   0.7717
   ]
  },
  "basis stated correctly": [
-  215,
-  215
+  266,
+  266
  ],
  "same findings in another file order": [
   6,
@@ -40,25 +40,25 @@
   "flags outside the key": 0
  },
  "missed": {
-  "in all": 270,
-  "listed as not judged for that file": 265
+  "in all": 219,
+  "listed as not judged for that file": 214
  },
  "listed as not judged, of all without a deviation": [
-  2185,
+  1628,
   6236
  ],
  "by basis": {
   "baseline": {
    "units": 6618,
-   "tp": 152,
-   "fp": 32,
-   "fn": 270,
-   "tn": 6164,
-   "precision": 0.8261,
-   "recall": 0.3602,
-   "f1": 0.5017,
-   "false positive rate": 0.0052,
-   "false negative rate": 0.6398
+   "tp": 203,
+   "fp": 39,
+   "fn": 219,
+   "tn": 6157,
+   "precision": 0.8388,
+   "recall": 0.481,
+   "f1": 0.6114,
+   "false positive rate": 0.0063,
+   "false negative rate": 0.519
   },
   "your rule": {
    "units": 103,
@@ -76,39 +76,39 @@
  "by property": {
   "bullets": {
    "units": 322,
-   "tp": 4,
+   "tp": 10,
    "fp": 0,
-   "fn": 10,
+   "fn": 4,
    "tn": 308,
    "precision": 1.0,
-   "recall": 0.2857,
-   "f1": 0.4444,
+   "recall": 0.7143,
+   "f1": 0.8333,
    "false positive rate": 0.0,
-   "false negative rate": 0.7143
+   "false negative rate": 0.2857
   },
   "color": {
    "units": 326,
-   "tp": 7,
+   "tp": 10,
    "fp": 0,
-   "fn": 14,
+   "fn": 11,
    "tn": 305,
    "precision": 1.0,
-   "recall": 0.3333,
-   "f1": 0.5,
+   "recall": 0.4762,
+   "f1": 0.6452,
    "false positive rate": 0.0,
-   "false negative rate": 0.6667
+   "false negative rate": 0.5238
   },
   "dash": {
    "units": 627,
-   "tp": 18,
+   "tp": 26,
    "fp": 0,
-   "fn": 29,
+   "fn": 21,
    "tn": 580,
    "precision": 1.0,
-   "recall": 0.383,
-   "f1": 0.5538,
+   "recall": 0.5532,
+   "f1": 0.7123,
    "false positive rate": 0.0,
-   "false negative rate": 0.617
+   "false negative rate": 0.4468
   },
   "error": {
    "units": 243,
@@ -124,27 +124,27 @@
   },
   "font": {
    "units": 765,
-   "tp": 22,
+   "tp": 26,
    "fp": 15,
-   "fn": 19,
+   "fn": 15,
    "tn": 709,
-   "precision": 0.5946,
-   "recall": 0.5366,
-   "f1": 0.5641,
+   "precision": 0.6341,
+   "recall": 0.6341,
+   "f1": 0.6341,
    "false positive rate": 0.0207,
-   "false negative rate": 0.4634
+   "false negative rate": 0.3659
   },
   "hidden": {
    "units": 765,
-   "tp": 16,
+   "tp": 22,
    "fp": 0,
-   "fn": 41,
+   "fn": 35,
    "tn": 708,
    "precision": 1.0,
-   "recall": 0.2807,
-   "f1": 0.4384,
+   "recall": 0.386,
+   "f1": 0.557,
    "false positive rate": 0.0,
-   "false negative rate": 0.7193
+   "false negative rate": 0.614
   },
   "location": {
    "units": 269,
@@ -160,63 +160,63 @@
   },
   "name": {
    "units": 765,
-   "tp": 19,
+   "tp": 28,
    "fp": 3,
-   "fn": 19,
+   "fn": 10,
    "tn": 724,
-   "precision": 0.8636,
-   "recall": 0.5,
-   "f1": 0.6333,
+   "precision": 0.9032,
+   "recall": 0.7368,
+   "f1": 0.8116,
    "false positive rate": 0.0041,
-   "false negative rate": 0.5
+   "false negative rate": 0.2632
   },
   "placeholder": {
    "units": 765,
-   "tp": 20,
-   "fp": 8,
-   "fn": 46,
-   "tn": 691,
-   "precision": 0.7143,
-   "recall": 0.303,
-   "f1": 0.4255,
-   "false positive rate": 0.0114,
-   "false negative rate": 0.697
+   "tp": 22,
+   "fp": 13,
+   "fn": 44,
+   "tn": 686,
+   "precision": 0.6286,
+   "recall": 0.3333,
+   "f1": 0.4356,
+   "false positive rate": 0.0186,
+   "false negative rate": 0.6667
   },
   "quotes": {
    "units": 612,
-   "tp": 70,
-   "fp": 6,
-   "fn": 30,
-   "tn": 506,
-   "precision": 0.9211,
-   "recall": 0.7,
-   "f1": 0.7955,
-   "false positive rate": 0.0117,
-   "false negative rate": 0.3
+   "tp": 77,
+   "fp": 8,
+   "fn": 23,
+   "tn": 504,
+   "precision": 0.9059,
+   "recall": 0.77,
+   "f1": 0.8324,
+   "false positive rate": 0.0156,
+   "false negative rate": 0.23
   },
   "size": {
    "units": 631,
-   "tp": 11,
+   "tp": 15,
    "fp": 0,
-   "fn": 18,
+   "fn": 14,
    "tn": 602,
    "precision": 1.0,
-   "recall": 0.3793,
-   "f1": 0.55,
+   "recall": 0.5172,
+   "f1": 0.6818,
    "false positive rate": 0.0,
-   "false negative rate": 0.6207
+   "false negative rate": 0.4828
   },
   "spacing": {
    "units": 631,
-   "tp": 14,
+   "tp": 16,
    "fp": 0,
-   "fn": 19,
+   "fn": 17,
    "tn": 598,
    "precision": 1.0,
-   "recall": 0.4242,
-   "f1": 0.5957,
+   "recall": 0.4848,
+   "f1": 0.6531,
    "false positive rate": 0.0,
-   "false negative rate": 0.5758
+   "false negative rate": 0.5152
   }
  },
  "by format": {
@@ -234,63 +234,63 @@
   },
   "Google Doc": {
    "units": 2918,
-   "tp": 111,
-   "fp": 18,
-   "fn": 97,
-   "tn": 2692,
-   "precision": 0.8605,
-   "recall": 0.5337,
-   "f1": 0.6588,
-   "false positive rate": 0.0066,
-   "false negative rate": 0.4663
+   "tp": 127,
+   "fp": 19,
+   "fn": 81,
+   "tn": 2691,
+   "precision": 0.8699,
+   "recall": 0.6106,
+   "f1": 0.7175,
+   "false positive rate": 0.007,
+   "false negative rate": 0.3894
   },
   "Google Sheet": {
    "units": 1914,
-   "tp": 56,
-   "fp": 6,
-   "fn": 79,
-   "tn": 1773,
-   "precision": 0.9032,
-   "recall": 0.4148,
-   "f1": 0.5685,
-   "false positive rate": 0.0034,
-   "false negative rate": 0.5852
+   "tp": 66,
+   "fp": 9,
+   "fn": 69,
+   "tn": 1770,
+   "precision": 0.88,
+   "recall": 0.4889,
+   "f1": 0.6286,
+   "false positive rate": 0.0051,
+   "false negative rate": 0.5111
   },
   "Google Slides": {
    "units": 812,
-   "tp": 19,
-   "fp": 2,
-   "fn": 52,
-   "tn": 739,
-   "precision": 0.9048,
-   "recall": 0.2676,
-   "f1": 0.413,
-   "false positive rate": 0.0027,
-   "false negative rate": 0.7324
+   "tp": 35,
+   "fp": 6,
+   "fn": 36,
+   "tn": 735,
+   "precision": 0.8537,
+   "recall": 0.493,
+   "f1": 0.625,
+   "false positive rate": 0.0081,
+   "false negative rate": 0.507
   },
   "PowerPoint": {
    "units": 139,
-   "tp": 3,
+   "tp": 7,
    "fp": 1,
-   "fn": 11,
+   "fn": 7,
    "tn": 124,
-   "precision": 0.75,
-   "recall": 0.2143,
-   "f1": 0.3333,
+   "precision": 0.875,
+   "recall": 0.5,
+   "f1": 0.6364,
    "false positive rate": 0.008,
-   "false negative rate": 0.7857
+   "false negative rate": 0.5
   },
   "Word": {
    "units": 593,
-   "tp": 15,
-   "fp": 2,
-   "fn": 19,
-   "tn": 557,
-   "precision": 0.8824,
-   "recall": 0.4412,
-   "f1": 0.5882,
-   "false positive rate": 0.0036,
-   "false negative rate": 0.5588
+   "tp": 20,
+   "fp": 1,
+   "fn": 14,
+   "tn": 558,
+   "precision": 0.9524,
+   "recall": 0.5882,
+   "f1": 0.7273,
+   "false positive rate": 0.0018,
+   "false negative rate": 0.4118
   }
  },
  "by files in the Drive": {
@@ -308,27 +308,27 @@
   },
   "2. 12 to 29": {
    "units": 488,
-   "tp": 11,
-   "fp": 0,
-   "fn": 33,
-   "tn": 444,
-   "precision": 1.0,
-   "recall": 0.25,
-   "f1": 0.4,
-   "false positive rate": 0.0,
-   "false negative rate": 0.75
+   "tp": 32,
+   "fp": 1,
+   "fn": 12,
+   "tn": 443,
+   "precision": 0.9697,
+   "recall": 0.7273,
+   "f1": 0.8312,
+   "false positive rate": 0.0023,
+   "false negative rate": 0.2727
   },
   "3. 30 or more": {
    "units": 6082,
-   "tp": 204,
-   "fp": 32,
-   "fn": 222,
-   "tn": 5624,
-   "precision": 0.8644,
-   "recall": 0.4789,
-   "f1": 0.6163,
-   "false positive rate": 0.0057,
-   "false negative rate": 0.5211
+   "tp": 234,
+   "fp": 38,
+   "fn": 192,
+   "tn": 5618,
+   "precision": 0.8603,
+   "recall": 0.5493,
+   "f1": 0.6705,
+   "false positive rate": 0.0067,
+   "false negative rate": 0.4507
   }
  },
  "by Drive": {
@@ -346,27 +346,27 @@
   },
   "large": {
    "units": 833,
-   "tp": 13,
-   "fp": 4,
-   "fn": 4,
-   "tn": 812,
-   "precision": 0.7647,
-   "recall": 0.7647,
-   "f1": 0.7647,
-   "false positive rate": 0.0049,
-   "false negative rate": 0.2353
+   "tp": 15,
+   "fp": 5,
+   "fn": 2,
+   "tn": 811,
+   "precision": 0.75,
+   "recall": 0.8824,
+   "f1": 0.8108,
+   "false positive rate": 0.0061,
+   "false negative rate": 0.1176
   },
   "large, systematic": {
    "units": 1321,
-   "tp": 69,
+   "tp": 70,
    "fp": 13,
-   "fn": 21,
+   "fn": 20,
    "tn": 1218,
-   "precision": 0.8415,
-   "recall": 0.7667,
-   "f1": 0.8023,
+   "precision": 0.8434,
+   "recall": 0.7778,
+   "f1": 0.8092,
    "false positive rate": 0.0106,
-   "false negative rate": 0.2333
+   "false negative rate": 0.2222
   },
   "large, unread files": {
    "units": 798,
@@ -382,75 +382,75 @@
   },
   "medium": {
    "units": 287,
-   "tp": 4,
+   "tp": 7,
    "fp": 1,
-   "fn": 3,
+   "fn": 0,
    "tn": 279,
-   "precision": 0.8,
-   "recall": 0.5714,
-   "f1": 0.6667,
+   "precision": 0.875,
+   "recall": 1.0,
+   "f1": 0.9333,
    "false positive rate": 0.0036,
-   "false negative rate": 0.4286
+   "false negative rate": 0.0
   },
   "medium, common systematic mistake": {
    "units": 453,
-   "tp": 12,
-   "fp": 3,
-   "fn": 82,
-   "tn": 356,
-   "precision": 0.8,
-   "recall": 0.1277,
-   "f1": 0.2202,
-   "false positive rate": 0.0084,
-   "false negative rate": 0.8723
+   "tp": 18,
+   "fp": 4,
+   "fn": 76,
+   "tn": 355,
+   "precision": 0.8182,
+   "recall": 0.1915,
+   "f1": 0.3103,
+   "false positive rate": 0.0111,
+   "false negative rate": 0.8085
   },
   "medium, messy": {
    "units": 297,
-   "tp": 21,
+   "tp": 27,
    "fp": 0,
-   "fn": 30,
+   "fn": 24,
    "tn": 246,
    "precision": 1.0,
-   "recall": 0.4118,
-   "f1": 0.5833,
+   "recall": 0.5294,
+   "f1": 0.6923,
    "false positive rate": 0.0,
-   "false negative rate": 0.5882
+   "false negative rate": 0.4706
   },
   "medium, own font and archive": {
    "units": 471,
-   "tp": 11,
-   "fp": 4,
-   "fn": 6,
-   "tn": 450,
-   "precision": 0.7333,
-   "recall": 0.6471,
-   "f1": 0.6875,
-   "false positive rate": 0.0088,
-   "false negative rate": 0.3529
+   "tp": 14,
+   "fp": 5,
+   "fn": 3,
+   "tn": 449,
+   "precision": 0.7368,
+   "recall": 0.8235,
+   "f1": 0.7778,
+   "false positive rate": 0.011,
+   "false negative rate": 0.1765
   },
   "medium, rule agrees and archive": {
    "units": 457,
-   "tp": 12,
-   "fp": 1,
-   "fn": 12,
-   "tn": 432,
-   "precision": 0.9231,
-   "recall": 0.5,
-   "f1": 0.6486,
-   "false positive rate": 0.0023,
-   "false negative rate": 0.5
+   "tp": 19,
+   "fp": 2,
+   "fn": 5,
+   "tn": 431,
+   "precision": 0.9048,
+   "recall": 0.7917,
+   "f1": 0.8444,
+   "false positive rate": 0.0046,
+   "false negative rate": 0.2083
   },
   "medium, rule conflicts and own font": {
    "units": 457,
-   "tp": 62,
+   "tp": 64,
    "fp": 5,
-   "fn": 3,
+   "fn": 1,
    "tn": 387,
-   "precision": 0.9254,
-   "recall": 0.9538,
-   "f1": 0.9394,
+   "precision": 0.9275,
+   "recall": 0.9846,
+   "f1": 0.9552,
    "false positive rate": 0.0128,
-   "false negative rate": 0.0462
+   "false negative rate": 0.0154
   },
   "medium, systematic and unread": {
    "units": 420,
@@ -467,50 +467,50 @@
   "medium, tidy": {
    "units": 288,
    "tp": 0,
-   "fp": 1,
+   "fp": 3,
    "fn": 0,
-   "tn": 287,
+   "tn": 285,
    "precision": 0.0,
    "recall": null,
    "f1": 0.0,
-   "false positive rate": 0.0035,
+   "false positive rate": 0.0104,
    "false negative rate": null
   },
   "small": {
    "units": 165,
-   "tp": 0,
-   "fp": 0,
-   "fn": 18,
-   "tn": 147,
-   "precision": null,
-   "recall": 0.0,
-   "f1": 0.0,
-   "false positive rate": 0.0,
-   "false negative rate": 1.0
+   "tp": 9,
+   "fp": 1,
+   "fn": 9,
+   "tn": 146,
+   "precision": 0.9,
+   "recall": 0.5,
+   "f1": 0.6429,
+   "false positive rate": 0.0068,
+   "false negative rate": 0.5
   },
   "small, rule conflicts": {
    "units": 163,
-   "tp": 11,
+   "tp": 19,
    "fp": 0,
-   "fn": 9,
+   "fn": 1,
    "tn": 143,
    "precision": 1.0,
-   "recall": 0.55,
-   "f1": 0.7097,
+   "recall": 0.95,
+   "f1": 0.9744,
    "false positive rate": 0.0,
-   "false negative rate": 0.45
+   "false negative rate": 0.05
   },
   "small, systematic": {
    "units": 160,
-   "tp": 0,
+   "tp": 4,
    "fp": 0,
-   "fn": 6,
+   "fn": 2,
    "tn": 154,
-   "precision": null,
-   "recall": 0.0,
-   "f1": 0.0,
+   "precision": 1.0,
+   "recall": 0.6667,
+   "f1": 0.8,
    "false positive rate": 0.0,
-   "false negative rate": 1.0
+   "false negative rate": 0.3333
   },
   "tiny": {
    "units": 53,
@@ -532,11 +532,11 @@
   },
   "all through the file": {
    "cases": 275,
-   "flagged": 95
+   "flagged": 129
   },
   "another numbering": {
    "cases": 38,
-   "flagged": 19
+   "flagged": 28
   },
   "beyond the row limit": {
    "cases": 14,
@@ -548,25 +548,25 @@
   },
   "in one paragraph": {
    "cases": 44,
-   "flagged": 18
+   "flagged": 23
   },
   "one among several right ones": {
    "cases": 22,
-   "flagged": 12
+   "flagged": 15
   }
  },
  "flagged, though on purpose": {
   "a folder with its own font": {
    "cases": 9,
-   "flagged": 4
+   "flagged": 3
   },
   "a letter in its own font": {
    "cases": 17,
-   "flagged": 11
+   "flagged": 12
   },
   "a template that is meant to have it": {
    "cases": 17,
-   "flagged": 8
+   "flagged": 13
   },
   "exempted by the owner": {
    "cases": 7,
@@ -574,15 +574,15 @@
   },
   "straight quotes in code": {
    "cases": 15,
-   "flagged": 6
+   "flagged": 8
   }
  },
  "flagged for no reason": 3,
  "run": {
-  "seconds": 3.5,
-  "peak memory in MB": 152,
+  "seconds": 5.9,
+  "peak memory in MB": 161,
   "python": "3.12.13",
   "system": "Darwin",
-  "drivenorm": "0.2.0"
+  "drivenorm": "0.5.3"
  }
 }

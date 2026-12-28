@@ -1,0 +1,588 @@
+{
+ "set": "holdout",
+ "corpus": "c2a978771252e20fa3da054ab0b6d07088e0221424f0c44c008432f5d9b1e4f5",
+ "drives": 16,
+ "files": 773,
+ "all": {
+  "units": 6721,
+  "tp": 215,
+  "fp": 32,
+  "fn": 270,
+  "tn": 6204,
+  "precision": 0.8704,
+  "recall": 0.4433,
+  "f1": 0.5874,
+  "false positive rate": 0.0051,
+  "false negative rate": 0.5567,
+  "precision interval": [
+   0.8077,
+   0.9226
+  ],
+  "recall interval": [
+   0.197,
+   0.6765
+  ]
+ },
+ "basis stated correctly": [
+  215,
+  215
+ ],
+ "same findings in another file order": [
+  6,
+  6
+ ],
+ "completeness": {
+  "unread files": 8,
+  "unread files disclosed": 8,
+  "deviations in unread files": 4,
+  "files read in part": 34,
+  "files read in part disclosed": 31,
+  "flags outside the key": 0
+ },
+ "missed": {
+  "in all": 270,
+  "listed as not judged for that file": 265
+ },
+ "listed as not judged, of all without a deviation": [
+  2185,
+  6236
+ ],
+ "by basis": {
+  "baseline": {
+   "units": 6618,
+   "tp": 152,
+   "fp": 32,
+   "fn": 270,
+   "tn": 6164,
+   "precision": 0.8261,
+   "recall": 0.3602,
+   "f1": 0.5017,
+   "false positive rate": 0.0052,
+   "false negative rate": 0.6398
+  },
+  "your rule": {
+   "units": 103,
+   "tp": 63,
+   "fp": 0,
+   "fn": 0,
+   "tn": 40,
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1": 1.0,
+   "false positive rate": 0.0,
+   "false negative rate": 0.0
+  }
+ },
+ "by property": {
+  "bullets": {
+   "units": 322,
+   "tp": 4,
+   "fp": 0,
+   "fn": 10,
+   "tn": 308,
+   "precision": 1.0,
+   "recall": 0.2857,
+   "f1": 0.4444,
+   "false positive rate": 0.0,
+   "false negative rate": 0.7143
+  },
+  "color": {
+   "units": 326,
+   "tp": 7,
+   "fp": 0,
+   "fn": 14,
+   "tn": 305,
+   "precision": 1.0,
+   "recall": 0.3333,
+   "f1": 0.5,
+   "false positive rate": 0.0,
+   "false negative rate": 0.6667
+  },
+  "dash": {
+   "units": 627,
+   "tp": 18,
+   "fp": 0,
+   "fn": 29,
+   "tn": 580,
+   "precision": 1.0,
+   "recall": 0.383,
+   "f1": 0.5538,
+   "false positive rate": 0.0,
+   "false negative rate": 0.617
+  },
+  "error": {
+   "units": 243,
+   "tp": 6,
+   "fp": 0,
+   "fn": 4,
+   "tn": 233,
+   "precision": 1.0,
+   "recall": 0.6,
+   "f1": 0.75,
+   "false positive rate": 0.0,
+   "false negative rate": 0.4
+  },
+  "font": {
+   "units": 765,
+   "tp": 22,
+   "fp": 15,
+   "fn": 19,
+   "tn": 709,
+   "precision": 0.5946,
+   "recall": 0.5366,
+   "f1": 0.5641,
+   "false positive rate": 0.0207,
+   "false negative rate": 0.4634
+  },
+  "hidden": {
+   "units": 765,
+   "tp": 16,
+   "fp": 0,
+   "fn": 41,
+   "tn": 708,
+   "precision": 1.0,
+   "recall": 0.2807,
+   "f1": 0.4384,
+   "false positive rate": 0.0,
+   "false negative rate": 0.7193
+  },
+  "location": {
+   "units": 269,
+   "tp": 8,
+   "fp": 0,
+   "fn": 21,
+   "tn": 240,
+   "precision": 1.0,
+   "recall": 0.2759,
+   "f1": 0.4324,
+   "false positive rate": 0.0,
+   "false negative rate": 0.7241
+  },
+  "name": {
+   "units": 765,
+   "tp": 19,
+   "fp": 3,
+   "fn": 19,
+   "tn": 724,
+   "precision": 0.8636,
+   "recall": 0.5,
+   "f1": 0.6333,
+   "false positive rate": 0.0041,
+   "false negative rate": 0.5
+  },
+  "placeholder": {
+   "units": 765,
+   "tp": 20,
+   "fp": 8,
+   "fn": 46,
+   "tn": 691,
+   "precision": 0.7143,
+   "recall": 0.303,
+   "f1": 0.4255,
+   "false positive rate": 0.0114,
+   "false negative rate": 0.697
+  },
+  "quotes": {
+   "units": 612,
+   "tp": 70,
+   "fp": 6,
+   "fn": 30,
+   "tn": 506,
+   "precision": 0.9211,
+   "recall": 0.7,
+   "f1": 0.7955,
+   "false positive rate": 0.0117,
+   "false negative rate": 0.3
+  },
+  "size": {
+   "units": 631,
+   "tp": 11,
+   "fp": 0,
+   "fn": 18,
+   "tn": 602,
+   "precision": 1.0,
+   "recall": 0.3793,
+   "f1": 0.55,
+   "false positive rate": 0.0,
+   "false negative rate": 0.6207
+  },
+  "spacing": {
+   "units": 631,
+   "tp": 14,
+   "fp": 0,
+   "fn": 19,
+   "tn": 598,
+   "precision": 1.0,
+   "recall": 0.4242,
+   "f1": 0.5957,
+   "false positive rate": 0.0,
+   "false negative rate": 0.5758
+  }
+ },
+ "by format": {
+  "Excel": {
+   "units": 345,
+   "tp": 11,
+   "fp": 3,
+   "fn": 12,
+   "tn": 319,
+   "precision": 0.7857,
+   "recall": 0.4783,
+   "f1": 0.5946,
+   "false positive rate": 0.0093,
+   "false negative rate": 0.5217
+  },
+  "Google Doc": {
+   "units": 2918,
+   "tp": 111,
+   "fp": 18,
+   "fn": 97,
+   "tn": 2692,
+   "precision": 0.8605,
+   "recall": 0.5337,
+   "f1": 0.6588,
+   "false positive rate": 0.0066,
+   "false negative rate": 0.4663
+  },
+  "Google Sheet": {
+   "units": 1914,
+   "tp": 56,
+   "fp": 6,
+   "fn": 79,
+   "tn": 1773,
+   "precision": 0.9032,
+   "recall": 0.4148,
+   "f1": 0.5685,
+   "false positive rate": 0.0034,
+   "false negative rate": 0.5852
+  },
+  "Google Slides": {
+   "units": 812,
+   "tp": 19,
+   "fp": 2,
+   "fn": 52,
+   "tn": 739,
+   "precision": 0.9048,
+   "recall": 0.2676,
+   "f1": 0.413,
+   "false positive rate": 0.0027,
+   "false negative rate": 0.7324
+  },
+  "PowerPoint": {
+   "units": 139,
+   "tp": 3,
+   "fp": 1,
+   "fn": 11,
+   "tn": 124,
+   "precision": 0.75,
+   "recall": 0.2143,
+   "f1": 0.3333,
+   "false positive rate": 0.008,
+   "false negative rate": 0.7857
+  },
+  "Word": {
+   "units": 593,
+   "tp": 15,
+   "fp": 2,
+   "fn": 19,
+   "tn": 557,
+   "precision": 0.8824,
+   "recall": 0.4412,
+   "f1": 0.5882,
+   "false positive rate": 0.0036,
+   "false negative rate": 0.5588
+  }
+ },
+ "by files in the Drive": {
+  "1. under 12": {
+   "units": 151,
+   "tp": 0,
+   "fp": 0,
+   "fn": 15,
+   "tn": 136,
+   "precision": null,
+   "recall": 0.0,
+   "f1": 0.0,
+   "false positive rate": 0.0,
+   "false negative rate": 1.0
+  },
+  "2. 12 to 29": {
+   "units": 488,
+   "tp": 11,
+   "fp": 0,
+   "fn": 33,
+   "tn": 444,
+   "precision": 1.0,
+   "recall": 0.25,
+   "f1": 0.4,
+   "false positive rate": 0.0,
+   "false negative rate": 0.75
+  },
+  "3. 30 or more": {
+   "units": 6082,
+   "tp": 204,
+   "fp": 32,
+   "fn": 222,
+   "tn": 5624,
+   "precision": 0.8644,
+   "recall": 0.4789,
+   "f1": 0.6163,
+   "false positive rate": 0.0057,
+   "false negative rate": 0.5211
+  }
+ },
+ "by Drive": {
+  "at the border": {
+   "units": 98,
+   "tp": 0,
+   "fp": 0,
+   "fn": 9,
+   "tn": 89,
+   "precision": null,
+   "recall": 0.0,
+   "f1": 0.0,
+   "false positive rate": 0.0,
+   "false negative rate": 1.0
+  },
+  "large": {
+   "units": 833,
+   "tp": 13,
+   "fp": 4,
+   "fn": 4,
+   "tn": 812,
+   "precision": 0.7647,
+   "recall": 0.7647,
+   "f1": 0.7647,
+   "false positive rate": 0.0049,
+   "false negative rate": 0.2353
+  },
+  "large, systematic": {
+   "units": 1321,
+   "tp": 69,
+   "fp": 13,
+   "fn": 21,
+   "tn": 1218,
+   "precision": 0.8415,
+   "recall": 0.7667,
+   "f1": 0.8023,
+   "false positive rate": 0.0106,
+   "false negative rate": 0.2333
+  },
+  "large, unread files": {
+   "units": 798,
+   "tp": 0,
+   "fp": 0,
+   "fn": 37,
+   "tn": 761,
+   "precision": null,
+   "recall": 0.0,
+   "f1": 0.0,
+   "false positive rate": 0.0,
+   "false negative rate": 1.0
+  },
+  "medium": {
+   "units": 287,
+   "tp": 4,
+   "fp": 1,
+   "fn": 3,
+   "tn": 279,
+   "precision": 0.8,
+   "recall": 0.5714,
+   "f1": 0.6667,
+   "false positive rate": 0.0036,
+   "false negative rate": 0.4286
+  },
+  "medium, common systematic mistake": {
+   "units": 453,
+   "tp": 12,
+   "fp": 3,
+   "fn": 82,
+   "tn": 356,
+   "precision": 0.8,
+   "recall": 0.1277,
+   "f1": 0.2202,
+   "false positive rate": 0.0084,
+   "false negative rate": 0.8723
+  },
+  "medium, messy": {
+   "units": 297,
+   "tp": 21,
+   "fp": 0,
+   "fn": 30,
+   "tn": 246,
+   "precision": 1.0,
+   "recall": 0.4118,
+   "f1": 0.5833,
+   "false positive rate": 0.0,
+   "false negative rate": 0.5882
+  },
+  "medium, own font and archive": {
+   "units": 471,
+   "tp": 11,
+   "fp": 4,
+   "fn": 6,
+   "tn": 450,
+   "precision": 0.7333,
+   "recall": 0.6471,
+   "f1": 0.6875,
+   "false positive rate": 0.0088,
+   "false negative rate": 0.3529
+  },
+  "medium, rule agrees and archive": {
+   "units": 457,
+   "tp": 12,
+   "fp": 1,
+   "fn": 12,
+   "tn": 432,
+   "precision": 0.9231,
+   "recall": 0.5,
+   "f1": 0.6486,
+   "false positive rate": 0.0023,
+   "false negative rate": 0.5
+  },
+  "medium, rule conflicts and own font": {
+   "units": 457,
+   "tp": 62,
+   "fp": 5,
+   "fn": 3,
+   "tn": 387,
+   "precision": 0.9254,
+   "recall": 0.9538,
+   "f1": 0.9394,
+   "false positive rate": 0.0128,
+   "false negative rate": 0.0462
+  },
+  "medium, systematic and unread": {
+   "units": 420,
+   "tp": 0,
+   "fp": 0,
+   "fn": 24,
+   "tn": 396,
+   "precision": null,
+   "recall": 0.0,
+   "f1": 0.0,
+   "false positive rate": 0.0,
+   "false negative rate": 1.0
+  },
+  "medium, tidy": {
+   "units": 288,
+   "tp": 0,
+   "fp": 1,
+   "fn": 0,
+   "tn": 287,
+   "precision": 0.0,
+   "recall": null,
+   "f1": 0.0,
+   "false positive rate": 0.0035,
+   "false negative rate": null
+  },
+  "small": {
+   "units": 165,
+   "tp": 0,
+   "fp": 0,
+   "fn": 18,
+   "tn": 147,
+   "precision": null,
+   "recall": 0.0,
+   "f1": 0.0,
+   "false positive rate": 0.0,
+   "false negative rate": 1.0
+  },
+  "small, rule conflicts": {
+   "units": 163,
+   "tp": 11,
+   "fp": 0,
+   "fn": 9,
+   "tn": 143,
+   "precision": 1.0,
+   "recall": 0.55,
+   "f1": 0.7097,
+   "false positive rate": 0.0,
+   "false negative rate": 0.45
+  },
+  "small, systematic": {
+   "units": 160,
+   "tp": 0,
+   "fp": 0,
+   "fn": 6,
+   "tn": 154,
+   "precision": null,
+   "recall": 0.0,
+   "f1": 0.0,
+   "false positive rate": 0.0,
+   "false negative rate": 1.0
+  },
+  "tiny": {
+   "units": 53,
+   "tp": 0,
+   "fp": 0,
+   "fn": 6,
+   "tn": 47,
+   "precision": null,
+   "recall": 0.0,
+   "f1": 0.0,
+   "false positive rate": 0.0,
+   "false negative rate": 1.0
+  }
+ },
+ "found, by how the mistake looks": {
+  "against a rule": {
+   "cases": 63,
+   "flagged": 63
+  },
+  "all through the file": {
+   "cases": 275,
+   "flagged": 95
+  },
+  "another numbering": {
+   "cases": 38,
+   "flagged": 19
+  },
+  "beyond the row limit": {
+   "cases": 14,
+   "flagged": 0
+  },
+  "in another folder": {
+   "cases": 29,
+   "flagged": 8
+  },
+  "in one paragraph": {
+   "cases": 44,
+   "flagged": 18
+  },
+  "one among several right ones": {
+   "cases": 22,
+   "flagged": 12
+  }
+ },
+ "flagged, though on purpose": {
+  "a folder with its own font": {
+   "cases": 9,
+   "flagged": 4
+  },
+  "a letter in its own font": {
+   "cases": 17,
+   "flagged": 11
+  },
+  "a template that is meant to have it": {
+   "cases": 17,
+   "flagged": 8
+  },
+  "exempted by the owner": {
+   "cases": 7,
+   "flagged": 0
+  },
+  "straight quotes in code": {
+   "cases": 15,
+   "flagged": 6
+  }
+ },
+ "flagged for no reason": 3,
+ "run": {
+  "seconds": 3.5,
+  "peak memory in MB": 152,
+  "python": "3.12.13",
+  "system": "Darwin",
+  "drivenorm": "0.2.0"
+ }
+}

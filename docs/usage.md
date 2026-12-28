@@ -43,6 +43,7 @@ Options of `check`:
 |---|---|
 | `--csv FILE` | For a spreadsheet program. The first column tells the rows apart: "run" (what was checked, with which result), findings, and "coverage" (how far each file was checked). |
 | `--json FILE` | The full record, for another program. [What is in it](architecture.md#the-record-of-an-audit) |
+| `--hints` | Also lists weaker signs, apart from the findings: things that a few more files do than `rare_share` allows. They appear only here and in `--json` under `hints`, count as no finding, and are never proposed by `review`. [When it speaks](method.md#when-it-speaks) |
 | `--sheet` | A new Google Sheet to read: FINDINGS (file, issue, location, why flagged, suggested fix) and FILES (file, findings, checked). Nothing is decided in it; for that there is `review`. The full record is in the hidden tabs Findings details, Files details, Coverage and About. |
 | `--max-rows N` | Reads the first N rows of each spreadsheet tab (default 5000). Also for `learn`, `review`, `preview` and `apply`: use the same number for one review. |
 

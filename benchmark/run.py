@@ -79,7 +79,8 @@ def fingerprint(drives: Iterable[Drive]) -> str:
 
 
 def run_tool(d: Drive, order: Callable[[list[Any]], None] = lambda _: None, *,
-             row_heights: bool = False) -> dict[str, Any]:  # fmt: skip
+             row_heights: bool = False, prepare: Callable[[Any], None] = lambda _: None,
+             more: Iterable[str] = ()) -> dict[str, Any]:  # fmt: skip
     """The tool's JSON report on one made-up Drive.
 
     ``row_heights``: when these two sets were first measured, the stand-in for Google left
@@ -99,6 +100,7 @@ def run_tool(d: Drive, order: Callable[[list[Any]], None] = lambda _: None, *,
         if f.unread:
             google.fail["doc", f.id] = google.fail["deck", f.id] = http_error(500)
             google.fail["book", f.id] = google.fail["media", f.id] = http_error(403)
+    prepare(google)
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as patches:
         home, out = Path(folder), Path(folder) / "report.json"
         token = {"token": "made-up", "scopes": drive.SCOPES}
@@ -113,7 +115,7 @@ def run_tool(d: Drive, order: Callable[[list[Any]], None] = lambda _: None, *,
             contextlib.redirect_stderr(io.StringIO()),
         ):
             patches.enter_context(patch)
-        code = cli.main(["check", "--all", "--max-rows", str(MAX_ROWS), "--json", str(out)])
+        code = cli.main(["check", "--all", "--max-rows", str(MAX_ROWS), "--json", str(out), *more])
         report: dict[str, Any] = json.loads(out.read_text("utf-8"))
     assert code == (1 if any(f.unread for f in d.files) else 0), (d.spec.name, code)
     return report

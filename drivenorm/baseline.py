@@ -7,6 +7,9 @@ Word files" is worth saying, but they are what gets compared.
 A share always has the same two parts: the files that show something, out of the
 files that could have shown it. Left out of both are exempt files, files that could
 not be read and, for things a file may simply not have, files read only in part.
+
+Files are compared in groups: the files of one type in one folder, all files of that type, and
+all files of the Drive. ``Baseline.usual`` says which of them speaks for a file.
 """
 
 from __future__ import annotations
@@ -14,13 +17,29 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from math import sqrt
 from typing import NamedTuple
 
 from drivenorm.facts import FileFacts
-from drivenorm.features import FOLDER, NAME_PRESENCE, PRESENCE, learned_value, tracks
+from drivenorm.features import (
+    FOLDER,
+    KINDS_WITH,
+    NAME_PRESENCE,
+    PRESENCE,
+    learned_value,
+    tracks,
+)
 from drivenorm.rules import Rules
 
-Key = tuple[str, str]  # (kind, track). A track is a feature, or one level of the bullets.
+# (group, track). A group is a kind such as "doc", ANY, or in_folder(). A track is a feature, or
+# one level of the bullets.
+Key = tuple[str, str]
+ANY = "any"  # the Google files of every type together
+
+
+def in_folder(kind: str, folder: str) -> str:
+    """The group of the files of one kind in one folder (by ID)."""
+    return f"{kind}/{folder}"
 
 
 class Norm(NamedTuple):
@@ -29,6 +48,7 @@ class Norm(NamedTuple):
     value: str
     files: int
     total: int
+    group: str = ""  # which files these are
 
 
 def top(counter: Counter[str]) -> tuple[str, int] | None:
@@ -86,10 +106,15 @@ class Baseline:
             return
         if facts.placed and facts.category and not exempt("location"):
             self.category_folders[facts.category][facts.home] += sign
+        groups = [facts.kind, ANY]
+        if facts.placed:
+            groups.append(in_folder(facts.kind, facts.home))
         for feature in PRESENCE:
             # Not finding something in half a file does not show that it is not there.
             if not exempt(feature) and (feature in NAME_PRESENCE or not facts.partial):
-                self.could_have[facts.kind, feature] += sign
+                for group in groups:
+                    if group != ANY or facts.kind in KINDS_WITH.get(feature, (facts.kind,)):
+                        self.could_have[group, feature] += sign
         for feature, raw in facts.counts.items():
             if exempt(feature):
                 continue
@@ -103,13 +128,14 @@ class Baseline:
                 learned: Counter[str] = Counter()
                 for value, n in values.items():
                     learned[learned_value(feature, value)] += n
-                key = (facts.kind, track)
-                self.files_with[key] += sign
                 main = top(learned)
-                if main:
-                    self.main_value[key][main[0]] += sign
-                for value in learned:
-                    self.files_using[key][value] += sign
+                for group in groups:
+                    key = (group, track)
+                    self.files_with[key] += sign
+                    if main:
+                        self.main_value[key][main[0]] += sign
+                    for value in learned:
+                        self.files_using[key][value] += sign
 
     @contextmanager
     def without(self, file_id: str) -> Iterator[None]:
@@ -123,37 +149,89 @@ class Baseline:
             if known:
                 self._count(known, 1)
 
-    def total(self, kind: str, track: str) -> int:
+    def total(self, group: str, track: str) -> int:
         """How many files can say something about this: the number every share is out of."""
         feature = track.partition(",")[0]
         return (
-            self.could_have[kind, feature] if feature in PRESENCE else self.files_with[kind, track]
+            self.could_have[group, feature]
+            if feature in PRESENCE
+            else self.files_with[group, track]
         )
 
-    def norm(self, kind: str, track: str) -> Norm | None:
-        """The value most files mainly use, if there are enough files to say so."""
-        total = self.total(kind, track)
-        settings = self.rules.settings
-        if total < settings.min_files:
-            return None
+    def most(self, group: str, track: str) -> Norm:
+        """What most files of a group do, whether that is enough to judge by or not."""
+        total = self.total(group, track)
         if track.partition(",")[0] in PRESENCE:
-            best = ("none", total - self.files_with[kind, track])
-        else:
-            best = top(self.main_value[kind, track]) or ("", 0)
-        return Norm(*best, total) if best[1] / total >= settings.norm_share else None
+            return Norm("none", total - self.files_with[group, track], total, group)
+        value, files = top(self.main_value[group, track]) or ("", 0)
+        return Norm(value, files, total, group)
 
-    def using(self, kind: str, track: str, value: str) -> int:
-        return self.files_using[kind, track][value]
+    def norm(self, kind: str, track: str) -> Norm | None:
+        """The value most files mainly use, if there are enough files to say so. Fewer files
+        are enough if every one of them does the same."""
+        most, settings = self.most(kind, track), self.rules.settings
+        needed = settings.min_files
+        if most.files == most.total:
+            needed = min(needed, settings.min_folder_files)
+        enough = most.total >= max(needed, 1) and most.files / most.total >= settings.norm_share
+        return most if enough else None
+
+    def usual(self, facts: FileFacts, track: str) -> tuple[Norm | None, Norm | None]:
+        """What this file is compared with: the habit of its folder, and the wider one.
+
+        The wider one is that of all files of its type. If there are too few of them, it is that
+        of the whole Drive, but only where the few there are do the same: what holds for
+        documents need not hold for spreadsheets."""
+        settings = self.rules.settings
+        folder = None
+        if facts.placed:
+            near = self.most(in_folder(facts.kind, facts.home), track)
+            if self._is_clear(near):
+                folder = near
+        wide = self.norm(facts.kind, track)
+        few = self.most(facts.kind, track)
+        if wide is None and few.total < settings.min_files:
+            whole = self.most(ANY, track)
+            same = few.value == whole.value and few.files / max(few.total, 1) >= settings.norm_share
+            if few.total > 1 and same and whole.total >= settings.min_files and (
+                whole.files / whole.total >= settings.folder_share
+            ):  # fmt: skip
+                wide = whole
+        return folder, wide
+
+    def shared_nearby(self, facts: FileFacts, track: str, value: str) -> bool:
+        """Do half of the other files in its folder, and more than one, have this too? Then it
+        is a habit there, though maybe not a clear one."""
+        if not facts.placed:
+            return False
+        group = in_folder(facts.kind, facts.home)
+        using = self.using(group, track, value)
+        return using > 1 and using / self.total(group, track) >= 0.5
+
+    def using(self, group: str, track: str, value: str) -> int:
+        """How many files have this value. For what a file has or has not: how many have any."""
+        if track.partition(",")[0] in PRESENCE:
+            return self.files_with[group, track]
+        return self.files_using[group, track][value]
 
     def is_rare(self, files: int, total: int) -> bool:
         return files / total <= self.rules.settings.rare_share
 
-    def _clear(self, counter: Counter[str]) -> Norm | None:
-        total, best = sum(counter.values()), top(counter)
+    def is_uncommon(self, files: int, total: int) -> bool:
+        """A weaker sign: more files than ``is_rare`` allows, but no more than chance could add
+        to a share that is just rare (one standard deviation), and always under a third."""
+        rare = self.rules.settings.rare_share
+        return files <= rare * total + sqrt(rare * (1 - rare) * total) and files < total / 3
+
+    def _is_clear(self, norm: Norm) -> bool:
         settings = self.rules.settings
-        if not best or total < settings.min_folder_files or best[1] / total < settings.folder_share:
-            return None
-        return Norm(*best, total)
+        enough = norm.total >= max(settings.min_folder_files, 1)
+        return enough and norm.files / norm.total >= settings.folder_share
+
+    def _clear(self, counter: Counter[str]) -> Norm | None:
+        best = top(counter)
+        norm = Norm(*best, sum(counter.values())) if best else None
+        return norm if norm and self._is_clear(norm) else None
 
     def folder_norm(self, folder: str) -> Norm | None:
         """The name style of a folder (by ID), when it has a clear one."""

@@ -17,7 +17,7 @@ Google Docs
   body text size: 12 pt (40 of 40 files, 100%)
   line spacing: 1.15 (40 of 40 files, 100%)
   tab name: Tab 1 (40 of 40 files, 100%)
-  name separator: not enough to judge (9 files)
+  name separator: colon (9 of 9 files, 100%)
   name numbering: #1 (30 of 31 files, 97%)
 
 
@@ -56,7 +56,7 @@ Packing List: Trip Fjord.docx
       do: Consider putting it in Trips/Packing
   [info] not judged: name style
       why: The file belongs in another folder
-  [info] not judged: bullet, level 1, name separator
+  [info] not judged: bullet, level 1
       why: Too few comparable files
 
 
@@ -87,8 +87,8 @@ Notes/Packing List: Trip Weald
 
 40 files checked, 3 with differences: 0 to fix, 5 to review
 Not judged (too few files, or no clear habit):
-  Google Docs: name separator, name style
-Report 02b0ed2d81e63930 · baseline made-up · rules e3b0c44298fc
+  Google Docs: name style
+Report 075114b8a0d2ee3f · baseline made-up · rules e3b0c44298fc
 
 
 4. Rules in the person's own words, which outrank the baseline
@@ -137,5 +137,5 @@ Packing List: Trip Fjord.docx
       do: Fill in the missing text, or delete the tag
   [info] not judged: name style
       why: The file belongs in another folder
-  [info] not judged: bullet, level 1, name separator
+  [info] not judged: bullet, level 1
       why: Too few comparable files

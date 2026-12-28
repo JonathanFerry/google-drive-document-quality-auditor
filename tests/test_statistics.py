@@ -34,8 +34,16 @@ NEW = make(999, dash="em dash")
 
 @pytest.mark.parametrize(("count", "judged"), [(9, False), (10, True)])
 def test_a_norm_needs_ten_files(count, judged):
-    files = [make(n, dash="hyphen") for n in range(count)]
+    files = [make(n, folder=f"T{n}", dash="hyphen" if n else "en dash") for n in range(count)]
     assert ("dash" in flagged(NEW, files)) == judged
+
+
+@pytest.mark.parametrize(("count", "judged"), [(4, False), (5, True)])
+def test_five_files_are_enough_if_all_of_them_agree(count, judged):
+    files = [make(n, folder=f"T{n}", dash="hyphen") for n in range(count)]
+    assert ("dash" in flagged(NEW, files)) == judged
+    strict = Rules(settings=Settings(min_folder_files=10))
+    assert "dash" not in flagged(NEW, files, strict)
 
 
 @pytest.mark.parametrize(("main", "norm"), [(59, False), (60, True)])
@@ -70,7 +78,8 @@ def test_a_folder_style_needs_eighty_percent(style, clear):
 
 def test_leaving_a_file_out_moves_it_across_the_border():
     """Ten files with the feature are nine others for each of them: too few."""
-    files = [make(n, dash="hyphen") for n in range(9)] + [NEW]
+    files = [make(n, folder=f"T{n}", dash="hyphen" if n else "en dash") for n in range(9)]
+    files.append(NEW)
     assert flagged(NEW, files) == {}
 
 

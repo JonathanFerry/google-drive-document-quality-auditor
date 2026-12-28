@@ -169,6 +169,15 @@ def to_text(findings: Sequence[Finding]) -> str:
     return "\n".join(printable(line) for line in lines).lstrip("\n")
 
 
+def hints_text(audit: Audit) -> str:
+    """The weaker signs, under words that say what they are."""
+    if not audit.hints:
+        return "No weaker signs"
+    said = to_text(audit.hints).replace("  [review] ", "  [hint] ")
+    return (f"{len(audit.hints):,} weaker signs. These are not findings: more files do the same "
+            f"than your rare_share allows.\n\n{said}")  # fmt: skip
+
+
 def exact(text: str) -> str:
     """Text for a cell, in which every character can be seen and is stored as it is. A
     file name with a line break or a bell in it stays different from one without."""
@@ -443,7 +452,7 @@ def describe_baseline(baseline: Baseline, info: BaselineInfo | None = None) -> s
 
 def _habit(baseline: Baseline, kind: str, track: str) -> str:
     total, norm = baseline.total(kind, track), baseline.norm(kind, track)
-    if total < baseline.rules.settings.min_files:
+    if total < baseline.rules.settings.min_files and not norm:
         return f"not enough to judge ({total:,} file{'' if total == 1 else 's'})"
     if track in PRESENCE:
         having = baseline.files_with[kind, track]

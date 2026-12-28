@@ -80,6 +80,7 @@ Every output shows the same record. `--json` writes all of it:
 | `not_judged`, `too_common_to_report`, `limits` | What the findings do not cover, in all. Each file also has its own list |
 | `files` | Per file: ID, status, reason, modification time, scan time |
 | `findings` | Per finding: `finding_id`, file ID, level, basis, value, evidence, place, example |
+| `hints` | Only with `--hints`: weaker signs, which are no findings |
 
 A `finding_id` stays the same for as long as the file has the same deviation, even when the numbers around it change. Two reports can be compared by it.
 

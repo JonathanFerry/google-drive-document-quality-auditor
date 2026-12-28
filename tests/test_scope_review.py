@@ -129,7 +129,7 @@ def test_a_change_that_never_arrived_is_not_sent_when_its_reason_is_gone(
     approved, home, capsys, monkeypatch
 ):
     stop_at(monkeypatch, capsys, "edit")
-    for fid in TWELVE[:7]:
+    for fid in TWELVE[:8]:
         approved.metas[fid]["ownedByMe"] = False
     said = run(capsys, "preview")[1]
     assert "it is not sent again" in said

@@ -37,6 +37,8 @@ MIME = {
 
 
 def render(f: File) -> Any:
+    if _more(f, "raw"):  # new_rules.py writes its files itself
+        return f.raw
     return {
         "Google Doc": google_doc, "Google Sheet": google_sheet, "Google Slides": google_slides,
         "Word": word, "Excel": excel, "PowerPoint": powerpoint,
